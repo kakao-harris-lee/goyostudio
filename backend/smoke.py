@@ -3,7 +3,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import database
 
@@ -156,6 +156,25 @@ def main():
 
     scenario("데모", demo_client, DEMO, True)
     ids = scenario("A", ca, "studio-a", False)
+
+    def care_soft():
+        return next(t["body"] for t in call(ca, "GET", "/api/templates", "studio-a")[1] if t["code"] == "CARE_OVERDUE" and t["tone"] == "soft")
+
+    _, before = call(ca, "GET", "/api/studio", "studio-a")
+    soft_before = care_soft()
+    _, after = call(ca, "POST", "/api/studio", "studio-a", {"remind_days": before["remind_days"] + 3})
+    same = all(after[k] == before[k] for k in before if k != "remind_days")
+    soft_same = care_soft() == soft_before
+    call(ca, "POST", "/api/studio", "studio-a", {"msg_soft": "바뀐 문구 {name}"})
+    check("설정 부분 수정은 보낸 필드만 바꾸고 템플릿 본문은 msg_soft를 보낼 때만 바뀐다",
+          after["remind_days"] == before["remind_days"] + 3 and same and soft_same and care_soft() == "바뀐 문구 {name}", (before, after))
+
+    _, period = call(ca, "POST", "/api/members", "studio-a", {"name": "기간권", "phone": "010-3333-4444", "pass_type": "PERIOD", "total_count": 10, "weekly_limit": 2, "end_date": ""})
+    _, weekly = call(ca, "POST", "/api/members", "studio-a", {"name": "주간권", "phone": "010-3333-5555", "pass_type": "WEEKLY", "total_count": 10})
+    p, w = period["pass"], weekly["pass"]
+    check("회원 추가는 수강권 유형에 맞지 않는 횟수·주당 한도를 비우고 빈 만료일은 오늘+30일",
+          (p["total_count"], p["weekly_limit"], p["end_date"]) == (None, None, (date.today() + timedelta(days=30)).isoformat())
+          and w["total_count"] is None and w["weekly_limit"] == 2, (p, w))
 
     instructor_calls = [
         ("GET", "/api/dashboard", None), ("GET", "/api/studio", None), ("POST", "/api/studio", {"name": "x"}),

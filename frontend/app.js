@@ -1504,7 +1504,7 @@ function renderMessageRecipients() {
         <button class="btn xs" onclick="selectMessageRows(false)">선택 해제</button>
       </span>
     </div>
-    <div style="max-height:260px; overflow-y:auto;">
+    <div id="msgList" style="max-height:260px; overflow-y:auto;">
       ${rows.map(r => `
         <div class="row" style="padding:8px 0; border-bottom:1px solid var(--line); cursor:pointer;" onclick='toggleMessageRow(${jsArg(r.key)})'>
           <div>
@@ -1540,12 +1540,23 @@ function renderMessagePreviews() {
   }).join('');
 }
 
-function paintMessageParts() {
+function paintMessageParts(withRecipients = true) {
   const recipients = document.getElementById('msgRecipients');
   const previews = document.getElementById('msgPreviews');
   if (!recipients || !previews) return;
-  recipients.innerHTML = renderMessageRecipients();
+  if (withRecipients) {
+    const scrollTop = document.getElementById('msgList')?.scrollTop || 0;
+    recipients.innerHTML = renderMessageRecipients();
+    const list = document.getElementById('msgList');
+    if (list) list.scrollTop = scrollTop;
+  }
   previews.innerHTML = renderMessagePreviews();
+}
+
+function onMessageBody(value) {
+  state.msgBody = value;
+  state.msgSent.clear();
+  paintMessageParts(false);
 }
 
 function pickMessageTpl(id) {
@@ -1569,9 +1580,14 @@ function selectMessageRows(on) {
   paintMessageParts();
 }
 
+function repaintMessageRows() {
+  paintMessageParts();
+  document.getElementById('msgList').scrollTop = 0;
+}
+
 function setMessageFilter(filter) {
   state.msgFilter = filter;
-  paintMessageParts();
+  repaintMessageRows();
 }
 
 function openMessageFor(memberId) {
@@ -1605,11 +1621,11 @@ function renderMessageTab() {
       </div>
       <label>보낼 내용 (이번 발송에만 적용돼요)</label>
       <div class="chip-row">${TPL_VARS.map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('msgBody','${tok}')">${lbl}</button>`).join('')}</div>
-      <textarea id="msgBody" rows="5" oninput="state.msgBody=this.value;paintMessageParts()">${esc(state.msgBody)}</textarea>
+      <textarea id="msgBody" rows="5" oninput="onMessageBody(this.value)">${esc(state.msgBody)}</textarea>
     </div>
     <div class="card">
       <strong>② 받는 사람 고르기</strong>
-      <input id="msgQuery" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.msgQuery)}" oninput="state.msgQuery=this.value;paintMessageParts()" style="margin-top:6px;" />
+      <input id="msgQuery" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.msgQuery)}" oninput="state.msgQuery=this.value;repaintMessageRows()" style="margin-top:6px;" />
       <div id="msgRecipients">${renderMessageRecipients()}</div>
     </div>
     <div class="sec-title">③ 보내기</div>
@@ -1715,13 +1731,25 @@ const memberSteps = () => [
   {
     key: 'paste', title: '한 줄로 붙여넣을까요?', hint: '예: 이수진 010-5555-7777 10회권 2027-01-31 — 없으면 건너뛰세요.', kind: 'text', optional: true, hidden: true,
     parse: d => {
-      const parts = d.paste.split(/\s+/);
-      d.name = parts[0] || '';
-      d.phone = parts.find(p => /01\d/.test(p)) || '';
-      const count = d.paste.match(/(\d+)\s*회/);
-      if (count) { d.total_count = Number(count[1]); d.pass_type = 'BOTH'; }
-      const end = d.paste.match(/\d{4}-\d{2}-\d{2}/);
-      if (end) d.end_date = end[0];
+      let rest = d.paste;
+      const take = re => {
+        const m = rest.match(re);
+        rest = rest.replace(re, ' ');
+        return m;
+      };
+      const weekly = take(/주\s*(\d+)\s*회권?/);
+      const count = take(/(\d+)\s*회권?/);
+      const end = take(/\d{4}-\d{2}-\d{2}/);
+      const tokens = rest.split(/\s+/).filter(Boolean);
+      const phone = tokens.find(t => /^01\d[\d-]{7,}$/.test(t));
+      Object.assign(d, {
+        phone: phone || '',
+        name: tokens.find(t => /[^\d-]/.test(t)) || '',
+        pass_type: weekly ? 'WEEKLY' : count ? 'BOTH' : undefined,
+        weekly_limit: weekly ? Number(weekly[1]) : undefined,
+        total_count: !weekly && count ? Number(count[1]) : undefined,
+        end_date: end ? end[0] : undefined,
+      });
     },
   },
   { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text' },
@@ -1733,6 +1761,7 @@ const memberSteps = () => [
 ];
 
 const flowEmpty = v => v === undefined || v === null || v === '' || Number.isNaN(v);
+const flowMissing = () => flowActive().find(st => !st.optional && flowEmpty(state.flow.draft[st.key]));
 const flowActive = () => state.flow.steps.filter(st => !st.when || st.when(state.flow.draft));
 const flowStep = () => {
   const act = flowActive();
@@ -1837,7 +1866,7 @@ function flowAdvance() {
   const f = state.flow;
   const act = flowActive();
   if (f.fromSummary) {
-    const missing = act.find(st => !st.optional && flowEmpty(f.draft[st.key]));
+    const missing = flowMissing();
     f.fromSummary = !!missing;
     flowGo(missing ? missing.key : '_summary');
     return;
@@ -1911,6 +1940,13 @@ function flowEdit(key) {
 async function flowSubmit() {
   const f = state.flow;
   if (f.busy) return;
+  const missing = flowMissing();
+  if (missing) {
+    toast('빠진 항목이 있어요.');
+    f.fromSummary = true;
+    flowGo(missing.key);
+    return;
+  }
   f.busy = true;
   try {
     await f.submit(f.draft);

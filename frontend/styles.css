@@ -267,9 +267,6 @@ label { display: block; font-size: 11.5px; color: var(--muted); margin: 9px 0 4p
   border-radius: 20px 20px 0 0;
   padding: 18px 16px 26px;
 }
-.step-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 14px; }
-.step-bar div { height: 4px; border-radius: 99px; background: var(--line); }
-.step-bar div.on { background: var(--sage); }
 .toast {
   position: fixed;
   bottom: 74px;
