@@ -46,7 +46,7 @@
 ## 5. 1회 체험 신청 → 송금 연결 → 강사 수락/거절 → 전환 (`trial_bookings`)
 - 정원 점유 상태: `REQUESTED`, `PAID_REPORTED`(결제 상태), `CONFIRMED`, `ATTENDED` (거절/취소 시 즉시 좌석 반환).
 - 흐름:
-  1. 수강생이 `allow_trial=1` 수업과 날짜를 고르고 신청 → `status='REQUESTED'`, `payment_status='UNPAID'`, `price` 스냅샷 저장.
+  1. 수강생이 날짜를 먼저 고르면 그날 열리는 수업 가운데 `allow_trial=1`인 것만 나온다(체험을 받지 않는 수업은 보이지 않고, 체험 수업이 없는 날짜는 날짜 목록에 없다). 수업을 골라 신청 → `status='REQUESTED'`, `payment_status='UNPAID'`, `price` 스냅샷 저장.
   2. 즉시 입금 안내 카드 표시: 체험비 + 계좌 복사 + 토스 딥링크(`toss_link_enabled=1` 시) + 카카오페이 URL(입력 시).
   3. 수강생이 `[입금 완료했어요]` 클릭 → `payment_status='PAID_REPORTED'`, `depositor_name` 저장.
   4. 강사 `[할 일]` 탭:

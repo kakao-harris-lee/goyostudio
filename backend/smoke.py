@@ -105,6 +105,10 @@ def scenario(label, c, code, demo):
 
     _, slots = call(c, "GET", "/api/trials/slots", code)
     slot = next(s for s in slots["slots"] if s["class_id"] == a)
+    _, regular = call(c, "POST", "/api/classes", code, {"title": "정규 전용", "weekdays": "1,2,3,4,5,6,7", "start_time": "13:00", "allow_trial": False})
+    _, slots2 = call(c, "GET", "/api/trials/slots", code)
+    st_reg, _ = call(c, "POST", "/api/trials", code, {"name": "체험불가", "phone": "010-9999-3030", "class_id": regular["id"], "target_date": slot["target_date"], "privacy_agreed": True, "liability_agreed": True})
+    check(f"[{label}] 체험을 받지 않는 수업은 체험 슬롯에 없고 신청도 거절", len(slots2["slots"]) == len(slots["slots"]) and all(s["class_id"] != regular["id"] for s in slots2["slots"]) and st_reg == 404, (regular, st_reg))
     trial_body = {"name": "체험러", "phone": "010-9999-1020", "class_id": a, "target_date": slot["target_date"], "privacy_agreed": True, "liability_agreed": True}
     st1, t1 = call(c, "POST", "/api/trials", code, trial_body)
     st2, t2 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "체험거절"})

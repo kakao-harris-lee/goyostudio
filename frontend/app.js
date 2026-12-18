@@ -71,6 +71,7 @@ const state = {
   lastApprovalBanner: null,
   // trial mode
   trialSlots: [],
+  trialDate: null,
   selectedTrialSlot: null,
   trialSymptoms: new Set(),
   trialResult: null,
@@ -172,6 +173,8 @@ async function loadDashboard() {
 async function loadTrialSlots() {
   const data = await api('/api/trials/slots');
   state.trialSlots = data.slots;
+  const sel = state.selectedTrialSlot;
+  if (sel) state.selectedTrialSlot = data.slots.find(x => x.class_id === sel.class_id && x.target_date === sel.target_date && x.remaining > 0) || null;
 }
 
 async function loadSchedule() {
@@ -293,7 +296,7 @@ async function enterStudio(code, mode, studio = null) {
   Object.assign(state, {
     view: null, isInstructor: instructor, dashboard: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
-    selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
+    trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
   storeSet(LAST_STUDIO_KEY, code);
   storeSet(RECENT_STUDIOS_KEY, [{ code, name: state.studio.name }, ...recentStudios().filter(r => r.code !== code)].slice(0, 5));
@@ -599,6 +602,12 @@ function renderQrView() {
 }
 
 // ---------- 1회 체험 신청 ----------
+function selectTrialDate(targetDate) {
+  state.trialDate = targetDate;
+  if (state.selectedTrialSlot?.target_date !== targetDate) state.selectedTrialSlot = null;
+  render();
+}
+
 function selectTrialSlot(classId, targetDate) {
   const slot = state.trialSlots.find(x => x.class_id === classId && x.target_date === targetDate);
   if (!slot || slot.remaining <= 0) return;
@@ -613,7 +622,7 @@ function toggleTrialSym(label) {
 }
 
 async function submitTrialBooking() {
-  if (!state.selectedTrialSlot) { toast('참여할 수업 날짜·시간을 먼저 선택해 주세요.'); return; }
+  if (!state.selectedTrialSlot) { toast('날짜와 수업을 먼저 선택해 주세요.'); return; }
   const name = document.getElementById('trName').value.trim();
   const phone = document.getElementById('trPhone').value.trim();
   const freeMemo = document.getElementById('trMemo').value.trim();
@@ -709,14 +718,16 @@ function renderTrialView() {
       </div>`;
   }
 
-  const slotsHtml = state.trialSlots.slice(0, 12).map(sl => {
+  const dates = [...new Map(state.trialSlots.map(sl => [sl.target_date, sl.weekday]))];
+  const datesHtml = dates.map(([d, wd]) => `<button type="button" class="chip ${state.trialDate === d ? 'active' : ''}" onclick='selectTrialDate(${jsArg(d)})'>${esc(d.slice(5).replace('-', '/'))} (${WD_LABELS[wd]})</button>`).join('');
+  const slotsHtml = state.trialSlots.filter(sl => sl.target_date === state.trialDate).map(sl => {
     const full = sl.remaining <= 0;
     const active = state.selectedTrialSlot && state.selectedTrialSlot.class_id === sl.class_id && state.selectedTrialSlot.target_date === sl.target_date;
     return `
       <div class="slot-card ${active ? 'selected' : ''} ${full ? 'full' : ''}" onclick="selectTrialSlot(${sl.class_id}, '${sl.target_date}')">
         <div class="row">
           <div>
-            <strong>${esc(sl.target_date.slice(5))} (${WD_LABELS[sl.weekday]}) ${esc(sl.start_time)}</strong> · ${esc(sl.title)}
+            <strong>${esc(sl.start_time)}</strong> · ${esc(sl.title)}
             <div class="tiny">체험비 ${won(sl.trial_price)} · ${sl.duration_min}분</div>
           </div>
           <span class="badge ${full ? 'b-over' : 'b-ok'}">${full ? '마감' : `잔여 ${sl.remaining}/${sl.capacity}`}</span>
@@ -729,10 +740,13 @@ function renderTrialView() {
     <div class="card">
       <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(s.name)} · 1회 체험 신청</div>
       <h2 style="margin:5px 0 3px; font-size:19px;">수업을 먼저 경험해 보세요</h2>
-      <div class="tiny">날짜·시간을 고르면 다음 화면에서 송금 안내를 바로 볼 수 있어요.</div>
-      <div style="margin-top:10px; max-height:250px; overflow-y:auto;">
-        ${slotsHtml || '<div class="muted">현재 열린 체험 수업이 없어요.</div>'}
-      </div>
+      <div class="tiny">날짜와 수업을 고르면 다음 화면에서 송금 안내를 바로 볼 수 있어요.</div>
+      ${datesHtml ? `
+      <label>날짜 *</label>
+      <div class="chip-row">${datesHtml}</div>
+      <label>수업 *</label>
+      ${slotsHtml || '<div class="muted">날짜를 먼저 골라 주세요. 그날 체험할 수 있는 수업이 나와요.</div>'}`
+      : '<div class="muted" style="margin-top:10px;">현재 열린 체험 수업이 없어요.</div>'}
       <label>이름 *</label>
       <input id="trName" placeholder="예: 김체험" />
       <label>연락처 *</label>
