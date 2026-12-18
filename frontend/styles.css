@@ -304,6 +304,74 @@ label { display: block; font-size: 11.5px; color: var(--muted); margin: 9px 0 4p
   overflow-y: auto;
 }
 .qr-box { width: min(100%, 320px); margin-left: auto; margin-right: auto; }
+.btn.lg { padding: 15px 14px; font-size: 16px; border-radius: 14px; }
+.flow-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--card);
+  overflow-y: auto;
+}
+.flow-card { width: 100%; max-width: 560px; margin: 0 auto; padding: 14px 18px 28px; }
+.flow-head { display: flex; align-items: center; gap: 10px; }
+.flow-bar { flex: 1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.flow-bar div { height: 100%; background: var(--sage); transition: width 0.2s; }
+.flow-q { font-size: 22px; line-height: 1.3; margin: 28px 0 6px; }
+.flow-opts { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.flow-screen input, .flow-screen textarea { font-size: 17px; padding: 13px 14px; margin-top: 16px; }
+.flow-screen .chip { font-size: 14px; padding: 9px 14px; }
+.flow-sum { padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.flow-val { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; text-align: right; }
+
+@media (min-width: 768px) {
+  .phone { max-width: 520px; }
+  .phone.admin { max-width: 1080px; display: grid; grid-template-columns: 168px minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .phone.admin .topbar { grid-column: 1 / -1; }
+  .phone.admin .bottom-nav {
+    position: sticky;
+    top: 52px;
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    width: auto;
+    max-width: none;
+    padding: 12px 8px;
+    border-top: none;
+    border-right: 1px solid var(--line);
+    z-index: auto;
+  }
+  .phone.admin .bottom-nav button { font-size: 14px; text-align: left; padding: 12px 14px; border-radius: 10px; }
+  .phone.admin .bottom-nav button.active { background: var(--sage-soft); }
+  .phone.admin main {
+    grid-column: 2;
+    grid-row: 2;
+    padding-bottom: 24px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+    align-content: start;
+  }
+  .phone.admin main > .card { margin-bottom: 0; }
+  .phone.admin main > .sec-title,
+  .phone.admin main > .kpi-grid,
+  .phone.admin main > .notice-box,
+  .phone.admin main > .row,
+  .phone.admin main > .chip-row,
+  .phone.admin main > .btn-row,
+  .phone.admin main > input,
+  .phone.admin main > .card.wide { grid-column: 1 / -1; }
+  .phone.admin main > .kpi-grid { margin-bottom: 0; }
+  #msgPreviews { display: contents; }
+  .modal-backdrop { align-items: center; }
+  .modal-sheet { max-width: 520px; border-radius: 20px; }
+  .toast { bottom: 24px; }
+  .flow-screen { background: rgba(20, 24, 22, 0.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .flow-card { background: var(--card); border-radius: 20px; max-height: calc(100vh - 48px); overflow-y: auto; padding: 18px 28px 32px; }
+  .qr-poster .qr-box { width: min(70vmin, 520px); }
+}
 @media print {
   body:has(.qr-poster) > *:not(#modalRoot), .qr-poster .no-print { display: none !important; }
   .qr-poster { position: static; }

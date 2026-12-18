@@ -85,7 +85,6 @@ const state = {
   // schedule tab
   scheduleMonth: new Date().toISOString().slice(0, 7),
   scheduleSessions: [],
-  newClassWeekdays: new Set(['1', '3', '5']),
   // members tab
   memberQuery: '',
   msgTplId: null,
@@ -94,7 +93,6 @@ const state = {
   msgFilter: 'ALL',
   msgSelected: new Set(),
   msgSent: new Set(),
-  addPassType: 'BOTH',
   // history tab
   historyMonth: new Date().toISOString().slice(0, 7),
   historyFilter: 'ALL',
@@ -104,8 +102,7 @@ const state = {
   editingTplId: null,
   // modal
   modal: null,
-  wizardStep: 1,
-  wizardDraft: null,
+  flow: null,
 };
 
 const jsArg = v => esc(JSON.stringify(v));
@@ -270,7 +267,7 @@ function syncUrl() {
 }
 
 function showHome(forgetLast = true) {
-  Object.assign(state, { studio: null, studioCode: '', isInstructor: false, dashboard: null, view: 'home', homeQuery: '', homeResults: null, modal: null });
+  Object.assign(state, { studio: null, studioCode: '', isInstructor: false, dashboard: null, view: 'home', homeQuery: '', homeResults: null, modal: null, flow: null });
   if (forgetLast) storeSet(LAST_STUDIO_KEY, null);
   setBrand();
   renderModal();
@@ -296,7 +293,7 @@ async function enterStudio(code, mode, studio = null) {
   Object.assign(state, {
     view: null, isInstructor: instructor, dashboard: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
-    selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, trialResult: loadStoredTrial(),
+    selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
   storeSet(LAST_STUDIO_KEY, code);
   storeSet(RECENT_STUDIOS_KEY, [{ code, name: state.studio.name }, ...recentStudios().filter(r => r.code !== code)].slice(0, 5));
@@ -1068,40 +1065,6 @@ function renderCareTab() {
 }
 
 // ---------- 강사: 시간표 탭 ----------
-function setWdPreset(csv) {
-  state.newClassWeekdays = new Set(csv.split(','));
-  render();
-}
-
-function toggleNewWd(d) {
-  if (state.newClassWeekdays.has(d)) state.newClassWeekdays.delete(d);
-  else state.newClassWeekdays.add(d);
-  render();
-}
-
-async function addClassSubmit() {
-  const title = document.getElementById('clTitle').value.trim();
-  const start_time = document.getElementById('clTime').value;
-  const duration_min = Number(document.getElementById('clDur').value || 50);
-  const capacity = Number(document.getElementById('clCap').value || 4);
-  const trial_price = Number(document.getElementById('clPrice').value || 25000);
-  const allow_trial = document.getElementById('clTrial').checked;
-  const weekdays = Array.from(state.newClassWeekdays).sort().join(',');
-  try {
-    await api('/api/classes', {
-      method: 'POST',
-      body: JSON.stringify({ title, weekdays, start_time, duration_min, capacity, trial_price, allow_trial }),
-    });
-    document.getElementById('clTitle').value = '';
-    toast(`'${title}' 수업이 개설되었어요.`);
-    await loadDashboard();
-    await loadSchedule();
-    render();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
 async function addClosedDate(classId, currentClosed) {
   const input = document.getElementById(`closeInput_${classId}`);
   const dt = input?.value.trim();
@@ -1196,33 +1159,10 @@ function renderScheduleTab() {
         <button class="btn sm" onclick="setMode('trial')">미리보기</button>
       </div>
     </div>
-    <div class="card">
-      <strong>반복 수업 개설</strong>
-      <label>수업명</label><input id="clTitle" placeholder="예: 저녁 바레 코어" />
-      <label>요일 패턴</label>
-      <div class="chip-row">
-        <button type="button" class="chip" onclick="setWdPreset('1,2,3,4,5,6')">매일(월~토)</button>
-        <button type="button" class="chip" onclick="setWdPreset('1,3,5')">주 3회(월수금)</button>
-        <button type="button" class="chip" onclick="setWdPreset('2,4')">주 2회(화목)</button>
-        <button type="button" class="chip" onclick="setWdPreset('6,7')">주말</button>
-      </div>
-      <div class="chip-row">
-        ${[1,2,3,4,5,6,7].map(d => `<button type="button" class="chip ${state.newClassWeekdays.has(String(d)) ? 'active' : ''}" onclick="toggleNewWd('${d}')">${WD_LABELS[d]}</button>`).join('')}
-      </div>
-      <div class="row">
-        <div style="flex:1;"><label>시작 시간</label><input id="clTime" type="time" value="18:00" /></div>
-        <div style="flex:1;"><label>분</label><input id="clDur" type="number" value="50" /></div>
-      </div>
-      <div class="row">
-        <div style="flex:1;"><label>정원(명)</label><input id="clCap" type="number" value="4" /></div>
-        <div style="flex:1;"><label>1회 체험비(원)</label><input id="clPrice" type="number" value="25000" /></div>
-      </div>
-      <label class="chk"><input id="clTrial" type="checkbox" checked />1회 체험 신청 받기 허용</label>
-      <button class="btn primary block" style="margin-top:8px;" onclick="addClassSubmit()">수업 추가</button>
-    </div>
+    <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('class')">＋ 반복 수업 개설</button>
     <div class="sec-title">개설된 수업 (${classes.length}개)</div>
     ${classCards}
-    <div class="card">
+    <div class="card wide">
       <div class="row">
         <button class="btn xs" onclick="shiftScheduleMonth(-1)">◀</button>
         <strong>${state.scheduleMonth} 월간 수업 미리보기</strong>
@@ -1235,40 +1175,6 @@ function renderScheduleTab() {
 }
 
 // ---------- 강사: 회원 탭 ----------
-async function addMemberSubmit() {
-  const raw = document.getElementById('smartPaste').value.trim();
-  let name = document.getElementById('mName').value.trim();
-  let phone = document.getElementById('mPhone').value.trim();
-  let count = Number(document.getElementById('mCount')?.value || 10);
-  let wlim = Number(document.getElementById('mWlim')?.value || 2);
-  let endDate = document.getElementById('mEnd').value;
-
-  if (raw && (!name || !phone)) {
-    const parts = raw.split(/\s+/);
-    name = name || parts[0] || '';
-    phone = phone || (parts.find(p => /01\d/.test(p)) || '');
-    const cMatch = raw.match(/(\d+)\s*회/);
-    if (cMatch) count = Number(cMatch[1]);
-    const dMatch = raw.match(/\d{4}-\d{2}-\d{2}/);
-    if (dMatch) endDate = dMatch[0];
-  }
-  try {
-    await api('/api/members', {
-      method: 'POST',
-      body: JSON.stringify({
-        name, phone, pass_type: state.addPassType,
-        total_count: count, weekly_limit: wlim, end_date: endDate,
-      }),
-    });
-    ['smartPaste', 'mName', 'mPhone'].forEach(id => { document.getElementById(id).value = ''; });
-    toast(`${name}님이 등록됐어요.`);
-    await loadDashboard();
-    render();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
 async function activateMember(memberId, pass_type, total_count, weekly_limit, days = 30) {
   await api(`/api/members/${memberId}/activate`, {
     method: 'POST',
@@ -1350,22 +1256,7 @@ function renderMembersTab() {
         <button class="btn sm" onclick="setMode('register')">미리보기</button>
       </div>
     </div>
-    <div class="card">
-      <strong>강사가 직접 회원 추가</strong>
-      <label>한 줄 붙여넣기 (선택)</label>
-      <input id="smartPaste" placeholder="예: 이수진 010-5555-7777 10회권 2027-01-31" />
-      <div class="chip-row">
-        ${[['BOTH','횟수권'],['WEEKLY','주 N회'],['PERIOD','매일 자유']].map(([v,l]) => `<button type="button" class="chip ${state.addPassType===v?'active':''}" onclick="state.addPassType='${v}';render()">${l}</button>`).join('')}
-      </div>
-      <div class="row"><input id="mName" placeholder="이름" /><input id="mPhone" placeholder="연락처" /></div>
-      <div class="row" style="margin-top:6px;">
-        ${state.addPassType === 'BOTH' ? `<input id="mCount" type="number" value="10" placeholder="횟수" />`
-          : state.addPassType === 'WEEKLY' ? `<input id="mWlim" type="number" value="2" placeholder="주당 횟수" />`
-          : `<input disabled value="무제한" />`}
-        <input id="mEnd" type="date" />
-      </div>
-      <button class="btn primary block" style="margin-top:8px;" onclick="addMemberSubmit()">회원 등록</button>
-    </div>
+    <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('member')">＋ 회원 직접 추가</button>
     <input id="memberSearch" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.memberQuery)}" oninput="state.memberQuery=this.value;render()" style="margin-bottom:10px;" />
     ${cards}
   `;
@@ -1405,7 +1296,7 @@ async function historyTabHtml() {
   }).join('');
 
   return `
-    <div class="card row">
+    <div class="card row wide">
       <button class="btn xs" onclick="shiftHistoryMonth(-1)">◀</button>
       <strong>${data.month} 출결 기록</strong>
       <button class="btn xs" onclick="shiftHistoryMonth(1)">▶</button>
@@ -1428,36 +1319,6 @@ async function historyTabHtml() {
 }
 
 // ---------- 강사: 설정 & 템플릿 & 위자드 ----------
-async function saveSettings() {
-  const s = state.dashboard.studio;
-  try {
-    await api('/api/studio', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: document.getElementById('sName').value,
-        instructor_name: document.getElementById('sInst').value,
-        studio_guide: document.getElementById('sGuide').value,
-        remind_days: Number(document.getElementById('sDays').value),
-        remind_count: Number(document.getElementById('sCnt').value),
-        bank_name: document.getElementById('sBankName').value,
-        bank_account: document.getElementById('sBankAcc').value,
-        bank_holder: document.getElementById('sBankHolder').value,
-        toss_link_enabled: document.getElementById('sTossOn').checked,
-        kakaopay_url: document.getElementById('sKakaoUrl').value,
-        renewal_guide: document.getElementById('sRenewalGuide').value,
-        code: s.code,
-        categories: s.categories,
-        phone: s.phone,
-      }),
-    });
-    toast('스튜디오 설정이 저장됐어요.');
-    await loadDashboard();
-    render();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
 function insertVarAtCursor(textareaId, token) {
   const el = document.getElementById(textareaId);
   if (!el) return;
@@ -1557,49 +1418,6 @@ async function logout() {
 async function downloadBackup() {
   const data = await api('/api/backup');
   await copyText(JSON.stringify(data, null, 2), '전체 JSON 백업을 클립보드에 복사했어요.');
-}
-
-function openWizard() {
-  const s = state.dashboard.studio;
-  state.wizardStep = 1;
-  state.wizardDraft = { ...s };
-  state.modal = { type: 'wizard' };
-  renderModal();
-}
-
-function syncWizardStepInputs() {
-  const d = state.wizardDraft;
-  if (state.wizardStep === 1) {
-    d.name = document.getElementById('wzName')?.value ?? d.name;
-    d.instructor_name = document.getElementById('wzInst')?.value ?? d.instructor_name;
-    d.studio_guide = document.getElementById('wzGuide')?.value ?? d.studio_guide;
-    d.categories = document.getElementById('wzCats')?.value ?? d.categories;
-    d.phone = document.getElementById('wzPhone')?.value ?? d.phone;
-  } else if (state.wizardStep === 2) {
-    d.remind_days = Number(document.getElementById('wzDays')?.value ?? d.remind_days);
-    d.remind_count = Number(document.getElementById('wzCnt')?.value ?? d.remind_count);
-    d.bank_name = document.getElementById('wzBankName')?.value ?? d.bank_name;
-    d.bank_account = document.getElementById('wzBankAcc')?.value ?? d.bank_account;
-    d.bank_holder = document.getElementById('wzBankHolder')?.value ?? d.bank_holder;
-    d.toss_link_enabled = document.getElementById('wzTossOn')?.checked ?? d.toss_link_enabled;
-    d.kakaopay_url = document.getElementById('wzKakaoUrl')?.value ?? d.kakaopay_url;
-  } else {
-    d.renewal_guide = document.getElementById('wzRenGuide')?.value ?? d.renewal_guide;
-  }
-}
-
-async function finishWizard() {
-  syncWizardStepInputs();
-  try {
-    await api('/api/studio', { method: 'POST', body: JSON.stringify(state.wizardDraft) });
-    state.modal = null;
-    toast('스튜디오 설정이 완료됐어요!');
-    await loadDashboard();
-    render(false);
-    renderModal();
-  } catch (e) {
-    toast(e.message);
-  }
 }
 
 function renderTemplateManager() {
@@ -1804,7 +1622,7 @@ function renderSettingsTab() {
   const s = state.dashboard.studio;
   const qrLink = getLink('qr');
   return `
-    <div class="card accent">
+    <div class="card accent wide">
       <strong style="color:var(--sage);">입구 QR 출석 링크</strong>
       <div class="qr-box" style="width:180px; margin-top:8px;">${qrSvg(qrLink)}</div>
       <div class="tiny" style="margin-top:3px; word-break:break-all;">${esc(qrLink)}</div>
@@ -1817,27 +1635,17 @@ function renderSettingsTab() {
       </div>
     </div>
     <div class="card accent row">
-      <div><strong style="color:var(--sage);">3단계 초기 설정 위자드</strong><div class="tiny">기본 정보·송금 계좌·안내 기준을 한 번에 점검해요.</div></div>
-      <button class="btn primary sm" onclick="openWizard()">열기</button>
+      <div><strong style="color:var(--sage);">처음부터 다시 설정</strong><div class="tiny">기본 정보·송금 계좌·안내 기준을 차례로 점검해요.</div></div>
+      <button class="btn primary sm" onclick="openFlow('settings')">시작</button>
     </div>
-    <div class="card">
+    <div class="card wide">
       <strong>스튜디오 정보 · 송금 연결 · 규칙</strong>
-      <label>스튜디오 이름</label><input id="sName" value="${esc(s.name)}" />
-      <label>강사 호칭</label><input id="sInst" value="${esc(s.instructor_name)}" />
-      <label>위치 · 주차 · 복장 공통 안내 ({studio_guide})</label><textarea id="sGuide" rows="2">${esc(s.studio_guide)}</textarea>
-      <div class="row">
-        <div style="flex:1;"><label>만료 임박(일)</label><input id="sDays" type="number" value="${s.remind_days}" /></div>
-        <div style="flex:1;"><label>잔여 임박(회)</label><input id="sCnt" type="number" value="${s.remind_count}" /></div>
-      </div>
-      <div class="row">
-        <div style="flex:1;"><label>은행명</label><input id="sBankName" value="${esc(s.bank_name)}" placeholder="카카오뱅크" /></div>
-        <div style="flex:1;"><label>예금주</label><input id="sBankHolder" value="${esc(s.bank_holder)}" placeholder="김고요" /></div>
-      </div>
-      <label>계좌번호</label><input id="sBankAcc" value="${esc(s.bank_account)}" placeholder="3333-00-0000000" />
-      <label class="chk"><input id="sTossOn" type="checkbox" ${s.toss_link_enabled ? 'checked' : ''} />토스 바로 송금 보조 버튼 표시 (계좌 복사는 항상 기본 노출)</label>
-      <label>카카오페이 송금 링크 (선택)</label><input id="sKakaoUrl" value="${esc(s.kakaopay_url)}" placeholder="https://qr.kakaopay.com/..." />
-      <label>연장 기준 안내 문구</label><textarea id="sRenewalGuide" rows="2">${esc(s.renewal_guide)}</textarea>
-      <button class="btn primary block" style="margin-top:10px;" onclick="saveSettings()">설정 저장</button>
+      <div class="tiny">항목을 누르면 그 항목만 고칠 수 있어요.</div>
+      <div class="row flow-sum" style="cursor:default;"><span class="muted">스튜디오 코드</span><strong class="flow-val">${esc(s.code)}</strong></div>
+      ${STUDIO_STEPS.map(st => `
+        <div class="row flow-sum" onclick='openFlow("settingsEdit",${jsArg(st.key)})'>
+          <span class="muted">${st.label}</span><strong class="flow-val">${esc(flowShow(st, s[st.key]))}</strong>
+        </div>`).join('')}
     </div>
 
     <div class="card accent row">
@@ -1865,7 +1673,314 @@ function renderSettingsTab() {
   `;
 }
 
-// ---------- Modal (체험 전환 / 온보딩 위자드) ----------
+const positive = v => (v > 0 ? '' : '1 이상으로 입력해 주세요.');
+const dateAfter = days => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const YES_NO = label => [[true, label], [false, '아니요']];
+
+const STUDIO_STEPS = [
+  { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', editOnly: true },
+  { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text' },
+  { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
+  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true },
+  { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}에 들어가요.', kind: 'textarea', optional: true },
+  { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '국민', '신한', '우리', '하나', '농협', '기업'].map(b => [b, b]) },
+  { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', optional: true },
+  { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', optional: true },
+  { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
+  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', optional: true },
+  { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: positive, show: v => `${v}일` },
+  { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
+  { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },
+];
+
+const CLASS_STEPS = [
+  { key: 'title', label: '수업명', title: '수업 이름을 알려 주세요', hint: '예: 저녁 바레 코어', kind: 'text' },
+  {
+    key: 'weekdays', label: '요일', title: '무슨 요일에 열어요?', hint: '묶음을 고르면 바로 넘어가요. 하나씩 고르려면 요일을 누른 뒤 [다음]을 눌러 주세요.', kind: 'multi',
+    options: [['1,2,3,4,5,6', '매일(월~토)'], ['1,3,5', '주 3회(월수금)'], ['2,4', '주 2회(화목)'], ['6,7', '주말']],
+    items: Object.entries(WD_LABELS), show: wdText,
+  },
+  { key: 'start_time', label: '시작 시간', title: '몇 시에 시작해요?', kind: 'preset', input: 'time', options: ['07:00', '10:00', '19:00'].map(t => [t, t]), check: v => (/^\d{2}:\d{2}$/.test(v) ? '' : '시간을 확인해 주세요.') },
+  { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: positive, show: v => `${v}분` },
+  { key: 'capacity', label: '정원', title: '정원은 몇 명이에요?', kind: 'preset', input: 'number', num: true, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: positive, show: v => `${v}명` },
+  { key: 'allow_trial', label: '1회 체험', title: '1회 체험 신청을 받을까요?', kind: 'choice', options: YES_NO('예, 받을게요'), show: v => (v ? '받음' : '안 받음') },
+  { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: positive, show: won },
+];
+
+const memberSteps = () => [
+  {
+    key: 'paste', title: '한 줄로 붙여넣을까요?', hint: '예: 이수진 010-5555-7777 10회권 2027-01-31 — 없으면 건너뛰세요.', kind: 'text', optional: true, hidden: true,
+    parse: d => {
+      const parts = d.paste.split(/\s+/);
+      d.name = parts[0] || '';
+      d.phone = parts.find(p => /01\d/.test(p)) || '';
+      const count = d.paste.match(/(\d+)\s*회/);
+      if (count) { d.total_count = Number(count[1]); d.pass_type = 'BOTH'; }
+      const end = d.paste.match(/\d{4}-\d{2}-\d{2}/);
+      if (end) d.end_date = end[0];
+    },
+  },
+  { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text' },
+  { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (v.replace(/\D/g, '').length >= 9 ? '' : '연락처를 확인해 주세요.') },
+  { key: 'pass_type', label: '수강권', title: '어떤 수강권이에요?', kind: 'choice', options: [['BOTH', '횟수권'], ['WEEKLY', '주 N회'], ['PERIOD', '매일 자유']], show: v => ({ BOTH: '횟수권', WEEKLY: '주 N회', PERIOD: '매일 자유' }[v]) },
+  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
+  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: positive, show: v => `주 ${v}회` },
+  { key: 'end_date', label: '만료일', title: '만료일은 언제예요?', hint: '직접 고르면 [다음]을 눌러 주세요. 건너뛰면 30일 뒤로 정해져요.', kind: 'preset', input: 'date', optional: true, options: [30, 60, 90].map(n => [dateAfter(n), `${n}일 뒤`]) },
+];
+
+const flowEmpty = v => v === undefined || v === null || v === '' || Number.isNaN(v);
+const flowActive = () => state.flow.steps.filter(st => !st.when || st.when(state.flow.draft));
+const flowStep = () => {
+  const act = flowActive();
+  return act.find(st => st.key === state.flow.cur) || act[0];
+};
+const flowShow = (st, v) => (st.show ? (flowEmpty(v) ? '-' : st.show(v)) : (flowEmpty(v) ? '-' : String(v)));
+
+async function saveStudioDraft(d, message) {
+  const changed = Object.fromEntries(state.flow.steps.map(st => [st.key, d[st.key]]));
+  await api('/api/studio', { method: 'POST', body: JSON.stringify(changed) });
+  toast(message);
+  await loadDashboard();
+  render();
+}
+
+function buildFlow(kind, arg) {
+  const studio = state.dashboard?.studio;
+  if (kind === 'create') {
+    return {
+      key: 'create', draft: { name: '', code: '', password: '', password2: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
+      steps: [
+        { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text' },
+        { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
+        { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
+        { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
+      ],
+      submit: async d => {
+        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password }) });
+        state.flow = null;
+        if (await enterStudio(res.studio.code, 'admin', res.studio) && state.dashboard) openFlow('settings');
+      },
+    };
+  }
+  if (kind === 'settings') {
+    return {
+      key: 'settings', draft: { ...studio }, steps: STUDIO_STEPS.filter(st => !st.editOnly), submitLabel: '저장하고 완료',
+      summaryExtra: d => `
+        <label>만료 안내 말투 미리보기</label>
+        ${[['soft', '부드럽게'], ['plain', '담백하게']].map(([tone, lbl]) => `
+          <div class="tiny" style="margin-top:6px;">${lbl}</div>
+          <div class="msg-box">${esc(renderTpl('CARE_OVERDUE', tone, { name: '김고요', studio: d.name, end_date: state.dashboard.today, status_label: '만료 임박', remain: '2회' }))}</div>`).join('')}`,
+      submit: d => saveStudioDraft(d, '스튜디오 설정이 완료됐어요!'),
+    };
+  }
+  if (kind === 'settingsEdit') {
+    return {
+      key: `settingsEdit:${arg}`, draft: { ...studio }, steps: STUDIO_STEPS.filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
+      submit: d => saveStudioDraft(d, '저장됐어요.'),
+    };
+  }
+  if (kind === 'class') {
+    return {
+      key: 'class', draft: { weekdays: '1,3,5' }, steps: CLASS_STEPS, submitLabel: '수업 추가',
+      submit: async d => {
+        await api('/api/classes', {
+          method: 'POST',
+          body: JSON.stringify({ title: d.title, weekdays: d.weekdays, start_time: d.start_time, duration_min: d.duration_min, capacity: d.capacity, trial_price: d.allow_trial ? d.trial_price : 25000, allow_trial: d.allow_trial }),
+        });
+        toast(`'${d.title}' 수업이 개설되었어요.`);
+        await loadDashboard();
+        await loadSchedule();
+        render();
+      },
+    };
+  }
+  return {
+    key: 'member', draft: {}, steps: memberSteps(), submitLabel: '회원 등록',
+    submit: async d => {
+      await api('/api/members', {
+        method: 'POST',
+        body: JSON.stringify({ name: d.name, phone: d.phone, pass_type: d.pass_type, total_count: d.total_count ?? 10, weekly_limit: d.weekly_limit ?? 2, end_date: d.end_date || '' }),
+      });
+      toast(`${d.name}님이 등록됐어요.`);
+      await loadDashboard();
+      render();
+    },
+  };
+}
+
+function openFlow(kind, arg = '') {
+  const key = arg ? `${kind}:${arg}` : kind;
+  if (state.flow?.key !== key) {
+    state.flow = buildFlow(kind, arg);
+    state.flow.cur = state.flow.steps[0].key;
+  }
+  state.modal = { type: 'flow' };
+  renderModal();
+}
+
+function closeFlow() {
+  if (state.flow?.key === 'create') state.flow = null;
+  state.modal = null;
+  renderModal();
+}
+
+function flowGo(key) {
+  state.flow.cur = key;
+  renderModal();
+}
+
+function flowAdvance() {
+  const f = state.flow;
+  const act = flowActive();
+  if (f.fromSummary) {
+    const missing = act.find(st => !st.optional && flowEmpty(f.draft[st.key]));
+    f.fromSummary = !!missing;
+    flowGo(missing ? missing.key : '_summary');
+    return;
+  }
+  const i = act.findIndex(st => st.key === f.cur);
+  if (i < act.length - 1) flowGo(act[i + 1].key);
+  else if (f.noSummary) flowSubmit();
+  else flowGo('_summary');
+}
+
+function flowBack() {
+  const f = state.flow;
+  if (f.fromSummary) {
+    f.fromSummary = false;
+    flowGo('_summary');
+    return;
+  }
+  const act = flowActive();
+  const i = f.cur === '_summary' ? act.length : act.findIndex(st => st.key === f.cur);
+  if (i > 0) flowGo(act[i - 1].key);
+}
+
+function flowSet(raw) {
+  const st = flowStep();
+  state.flow.draft[st.key] = st.num ? (raw === '' ? '' : Number(raw)) : raw;
+}
+
+function flowPick(idx) {
+  const st = flowStep();
+  state.flow.draft[st.key] = st.options[idx][0];
+  flowAdvance();
+}
+
+function flowToggle(day) {
+  const st = flowStep();
+  const days = new Set(String(state.flow.draft[st.key] || '').split(',').filter(Boolean));
+  if (days.has(day)) days.delete(day);
+  else days.add(day);
+  state.flow.draft[st.key] = Array.from(days).sort().join(',');
+  renderModal();
+}
+
+function flowNext() {
+  const f = state.flow;
+  const st = flowStep();
+  const d = f.draft;
+  if (typeof d[st.key] === 'string' && st.kind !== 'password') d[st.key] = d[st.key].trim();
+  if (flowEmpty(d[st.key])) {
+    if (!st.optional) { toast('값을 입력해 주세요.'); return; }
+  } else {
+    const err = st.check?.(d[st.key], d);
+    if (err) { toast(err); return; }
+  }
+  if (st.parse && d[st.key]) {
+    st.parse(d);
+    f.fromSummary = true;
+  }
+  flowAdvance();
+}
+
+function flowEnter(event) {
+  // 한글 조합 중의 Enter는 글자 확정용이라, 여기서 넘기면 마지막 글자가 다음 입력 칸에 한 번 더 들어간다
+  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) flowNext();
+}
+
+function flowEdit(key) {
+  state.flow.fromSummary = true;
+  flowGo(key);
+}
+
+async function flowSubmit() {
+  const f = state.flow;
+  if (f.busy) return;
+  f.busy = true;
+  try {
+    await f.submit(f.draft);
+    if (state.flow === f) state.flow = null;
+    if (!state.flow) closeFlow();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    f.busy = false;
+  }
+}
+
+function flowStepHtml(st, isLast) {
+  const f = state.flow;
+  const v = f.draft[st.key];
+  const selected = o => !flowEmpty(v) && (typeof o[0] === 'boolean' ? !!v === o[0] : v === o[0]);
+  const head = `<h2 class="flow-q">${st.title}</h2>${st.hint ? `<div class="muted">${st.hint}</div>` : ''}`;
+  if (st.kind === 'choice') {
+    return `${head}<div class="flow-opts">${st.options.map((o, i) => `<button class="btn lg block ${selected(o) ? 'primary' : ''}" onclick="flowPick(${i})">${esc(o[1])}</button>`).join('')}</div>`;
+  }
+  const chips = st.options ? `<div class="chip-row">${st.options.map((o, i) => `<button class="chip ${selected(o) ? 'active' : ''}" onclick="flowPick(${i})">${esc(o[1])}</button>`).join('')}</div>` : '';
+  const days = new Set(String(v || '').split(','));
+  const toggles = st.items ? `<div class="chip-row">${st.items.map(([k, l]) => `<button class="chip ${days.has(k) ? 'active' : ''}" onclick="flowToggle('${k}')">${l}</button>`).join('')}</div>` : '';
+  const common = `id="flowInput" value="${esc(v ?? '')}" oninput="flowSet(this.value)" enterkeyhint="next"`;
+  const typed = st.kind === 'preset' ? st.input : st.kind;
+  const focus = st.kind === 'preset' || st.kind === 'multi' ? '' : 'data-autofocus';
+  let field = '';
+  if (st.kind === 'textarea') field = `<textarea id="flowInput" rows="4" oninput="flowSet(this.value)" ${focus}>${esc(v ?? '')}</textarea>`;
+  else if (st.kind !== 'multi') {
+    field = `<input ${common} type="${typed}" ${typed === 'number' ? 'inputmode="numeric"' : ''} ${typed === 'password' ? 'autocomplete="new-password"' : 'autocapitalize="off"'} onkeydown="flowEnter(event)" ${focus} />`;
+  }
+  return `
+    ${head}${chips}${toggles}${field}
+    <button class="btn primary lg block" style="margin-top:16px;" onclick="flowNext()">${isLast && f.noSummary ? f.submitLabel : '다음'}</button>
+    ${st.optional && !f.noSummary ? '<button class="btn block" style="margin-top:8px;" onclick="flowAdvance()">건너뛰기</button>' : ''}`;
+}
+
+function flowHtml() {
+  const f = state.flow;
+  const act = flowActive();
+  const onSummary = f.cur === '_summary';
+  const st = onSummary ? null : flowStep();
+  const idx = onSummary ? act.length : act.indexOf(st);
+  const total = act.length + (f.noSummary ? 0 : 1);
+  const body = onSummary ? `
+    <h2 class="flow-q">이대로 저장할까요?</h2>
+    <div class="muted">고치려면 줄을 눌러 주세요.</div>
+    <div style="margin-top:12px;">
+      ${act.filter(a => !a.hidden).map(a => `
+        <div class="row flow-sum" onclick='flowEdit(${jsArg(a.key)})'>
+          <span class="muted">${a.label}</span><strong class="flow-val">${esc(flowShow(a, f.draft[a.key]))}</strong>
+        </div>`).join('')}
+    </div>
+    ${f.summaryExtra ? f.summaryExtra(f.draft) : ''}
+    <button class="btn primary lg block" style="margin-top:16px;" onclick="flowSubmit()">${f.submitLabel}</button>`
+    : flowStepHtml(st, idx === act.length - 1);
+  return `
+    <div class="flow-screen">
+      <div class="flow-card">
+        <div class="flow-head">
+          <button class="btn xs" style="${idx === 0 && !f.fromSummary ? 'visibility:hidden;' : ''}" onclick="flowBack()">←</button>
+          <div class="flow-bar"><div style="width:${Math.round(((idx + 1) / total) * 100)}%"></div></div>
+          <button class="btn xs" onclick="closeFlow()">✕</button>
+        </div>
+        ${body}
+      </div>
+    </div>`;
+}
+
+// ---------- Modal (체험 전환 / 단계별 입력) ----------
 function renderModal() {
   const root = document.getElementById('modalRoot');
   if (!state.modal) { root.innerHTML = ''; return; }
@@ -1882,6 +1997,12 @@ function renderModal() {
         <div class="tiny" style="word-break:break-all;">${esc(link)}</div>
         <button class="btn block no-print" style="margin-top:18px; max-width:320px;" onclick="state.modal=null;renderModal()">닫기</button>
       </div>`;
+    return;
+  }
+
+  if (state.modal.type === 'flow') {
+    root.innerHTML = flowHtml();
+    root.querySelector('[data-autofocus]')?.focus();
     return;
   }
 
@@ -1905,52 +2026,6 @@ function renderModal() {
         </div>
       </div>`;
     return;
-  }
-
-  if (state.modal.type === 'wizard') {
-    const d = state.wizardDraft;
-    const step = state.wizardStep;
-    const body = step === 1 ? `
-      <label>스튜디오 이름</label><input id="wzName" value="${esc(d.name)}" />
-      <label>강사 호칭</label><input id="wzInst" value="${esc(d.instructor_name)}" />
-      <label>종목 (예: 필라테스, 요가)</label><input id="wzCats" value="${esc(d.categories)}" />
-      <label>연락처</label><input id="wzPhone" value="${esc(d.phone)}" placeholder="010-0000-0000" />
-      <label>스튜디오 코드 (개설 후 변경 불가)</label><input id="wzCode" value="${esc(d.code)}" readonly />
-      <label>위치·주차·복장 안내</label><textarea id="wzGuide" rows="2">${esc(d.studio_guide)}</textarea>
-    ` : step === 2 ? `
-      <div class="row">
-        <div style="flex:1;"><label>만료 임박(일)</label><input id="wzDays" type="number" value="${d.remind_days}" /></div>
-        <div style="flex:1;"><label>잔여 임박(회)</label><input id="wzCnt" type="number" value="${d.remind_count}" /></div>
-      </div>
-      <div class="row">
-        <div style="flex:1;"><label>은행명</label><input id="wzBankName" value="${esc(d.bank_name)}" /></div>
-        <div style="flex:1;"><label>예금주</label><input id="wzBankHolder" value="${esc(d.bank_holder)}" /></div>
-      </div>
-      <label>계좌번호</label><input id="wzBankAcc" value="${esc(d.bank_account)}" />
-      <label class="chk"><input id="wzTossOn" type="checkbox" ${d.toss_link_enabled ? 'checked' : ''} />토스 바로 송금 보조 버튼 표시</label>
-      <label>카카오페이 송금 링크 (선택)</label><input id="wzKakaoUrl" value="${esc(d.kakaopay_url)}" placeholder="https://qr.kakaopay.com/..." />
-    ` : `
-      <label>재등록 연장 기준 안내</label><textarea id="wzRenGuide" rows="3">${esc(d.renewal_guide)}</textarea>
-      <label>만료 안내 말투 미리보기</label>
-      ${[['soft', '부드럽게'], ['plain', '담백하게']].map(([tone, lbl]) => `
-        <div class="tiny" style="margin-top:6px;">${lbl}</div>
-        <div class="msg-box">${esc(renderTpl('CARE_OVERDUE', tone, { name: '김고요', studio: d.name, end_date: state.dashboard.today, status_label: '만료 임박', remain: '2회' }))}</div>`).join('')}
-      <div class="notice-box">저장 후 메시지 탭의 [템플릿 관리]에서 상황별 템플릿 9종을 바로 수정·복사할 수 있어요.</div>
-    `;
-    root.innerHTML = `
-      <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
-        <div class="modal-sheet">
-          <div class="row"><strong>스튜디오 설정 위자드 (${step}/3)</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
-          <div class="step-bar"><div class="on"></div><div class="${step>=2?'on':''}"></div><div class="${step>=3?'on':''}"></div></div>
-          ${body}
-          <div class="btn-row" style="margin-top:14px;">
-            ${step > 1 ? `<button class="btn sm" onclick="syncWizardStepInputs();state.wizardStep--;renderModal()">이전</button>` : ''}
-            ${step < 3
-              ? `<button class="btn primary sm" style="flex:1;" onclick="syncWizardStepInputs();state.wizardStep++;renderModal()">다음</button>`
-              : `<button class="btn primary sm" style="flex:1;" onclick="finishWizard()">저장하고 완료</button>`}
-          </div>
-        </div>
-      </div>`;
   }
 }
 
@@ -2032,36 +2107,9 @@ function renderHomeView() {
     <div class="card">
       <div class="btn-row" style="margin-top:0;">
         <button class="btn sm" style="flex:1;" onclick="pickStudio('${DEMO_STUDIO_CODE}')">데모 둘러보기</button>
-        <button class="btn primary sm" style="flex:1;" onclick="state.view='create';render()">스튜디오 만들기</button>
+        <button class="btn primary sm" style="flex:1;" onclick="openFlow('create')">스튜디오 만들기</button>
       </div>
       <button class="btn sm block" style="margin-top:8px;" onclick="state.view='login';render()">강사 로그인</button>
-    </div>`;
-}
-
-async function submitCreateStudio() {
-  const name = document.getElementById('cName').value.trim();
-  const code = document.getElementById('cCode').value.trim().toLowerCase();
-  const password = document.getElementById('cPw').value;
-  if (password !== document.getElementById('cPw2').value) { toast('비밀번호 확인이 일치하지 않아요.'); return; }
-  try {
-    const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name, code, password }) });
-    if (await enterStudio(res.studio.code, 'admin', res.studio) && state.dashboard) openWizard();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
-function renderCreateView() {
-  return `
-    <div class="card">
-      <h2 style="margin:0 0 3px; font-size:19px;">내 스튜디오 만들기</h2>
-      <label>스튜디오 이름</label><input id="cName" placeholder="예: 고요 필라테스" />
-      <label>스튜디오 코드 (영문 소문자·숫자·하이픈 3~30자)</label><input id="cCode" placeholder="예: goyo-seoul" autocapitalize="off" />
-      <div class="tiny">QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.</div>
-      <label>비밀번호 (8자 이상)</label><input id="cPw" type="password" autocomplete="new-password" />
-      <label>비밀번호 확인</label><input id="cPw2" type="password" autocomplete="new-password" />
-      <button class="btn primary block" style="margin-top:12px;" onclick="submitCreateStudio()">스튜디오 만들기</button>
-      <button class="btn block" style="margin-top:8px;" onclick="state.view='home';render()">처음으로</button>
     </div>`;
 }
 
@@ -2094,10 +2142,12 @@ function renderLoginView() {
 function render(keepForm = true) {
   document.querySelector('.seg').classList.toggle('hidden', !state.studio);
   document.getElementById('modeAdminBtn').classList.toggle('hidden', !state.isInstructor);
-  document.getElementById('adminNav').classList.toggle('hidden', !state.studio || !!state.view || state.mode !== 'admin');
+  const adminShown = !!state.studio && !state.view && state.mode === 'admin';
+  document.getElementById('adminNav').classList.toggle('hidden', !adminShown);
+  document.querySelector('.phone').classList.toggle('admin', adminShown);
   const seq = ++historySeq;
   if (state.view) {
-    paintMain({ home: renderHomeView, create: renderCreateView, login: renderLoginView }[state.view](), keepForm);
+    paintMain({ home: renderHomeView, login: renderLoginView }[state.view](), keepForm);
     return;
   }
   if (!state.studio) return;
