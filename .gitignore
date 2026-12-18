@@ -1,0 +1,4 @@
+__pycache__/
+backend/goyo.db
+backend/goyo.db.bak-*
+.playwright-mcp/

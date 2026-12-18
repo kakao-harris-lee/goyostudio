@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>고요 스튜디오 — 1인 스튜디오 최종 MVP (v4)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="phone">
+    <header class="topbar">
+      <div class="brand" id="studioBrand" title="다른 스튜디오 선택" onclick="showHome()">고요 스튜디오</div>
+      <div class="seg">
+        <button id="modeQrBtn" class="active" onclick="setMode('qr')">출석</button>
+        <button id="modeTrialBtn" onclick="setMode('trial')">체험</button>
+        <button id="modeRegBtn" onclick="setMode('register')">등록</button>
+        <button id="modeAdminBtn" class="hidden" onclick="setMode('admin')">강사</button>
+      </div>
+    </header>
+
+    <main id="appMain"></main>
+
+    <nav class="bottom-nav hidden" id="adminNav">
+      <button data-tab="care" class="active" onclick="setAdminTab('care')">할 일</button>
+      <button data-tab="schedule" onclick="setAdminTab('schedule')">시간표</button>
+      <button data-tab="members" onclick="setAdminTab('members')">회원</button>
+      <button data-tab="history" onclick="setAdminTab('history')">기록</button>
+      <button data-tab="settings" onclick="setAdminTab('settings')">설정</button>
+    </nav>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div class="toast" id="toast"></div>
+  <script src="/qr.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

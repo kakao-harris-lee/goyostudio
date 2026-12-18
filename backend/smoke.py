@@ -1,0 +1,260 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime
+
+import database
+
+TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
+database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
+
+import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
+
+RESULTS = []
+DEMO = "goyo-jeju"
+BANNED_KEYS = ("password_hash",)
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -> {detail}" if not ok and detail else ""))
+
+
+def call(client, method, path, code=None, body=None):
+    headers = {"X-Studio-Code": code} if code else {}
+    res = client.open(path, method=method, headers=headers, json=body)
+    return res.status_code, res.get_json(silent=True)
+
+
+def new_client():
+    return goyo.app.test_client()
+
+
+def create_studio(code, name):
+    client = new_client()
+    status, data = call(client, "POST", "/api/studios", body={"name": name, "code": code, "password": "pass-1234-ok"})
+    return client, status, data
+
+
+def make_classes(c, code):
+    _, rows = call(c, "GET", "/api/classes", code)
+    for r in rows:
+        call(c, "DELETE", f"/api/classes/{r['id']}", code)
+    ids = []
+    for title, start in (("A 새벽", "07:00"), ("B 저녁", "19:00"), ("C 오전", "09:00"), ("D 오전2", "10:00")):
+        _, cls = call(c, "POST", "/api/classes", code, {
+            "title": title, "weekdays": "1,2,3,4,5,6,7", "start_time": start,
+            "duration_min": 50, "capacity": 2, "trial_price": 20000,
+        })
+        ids.append(cls["id"])
+    return ids
+
+
+def checkin(c, code, **body):
+    return call(c, "POST", "/api/checkin", code, body)[1]
+
+
+def remain(res):
+    return res["member"]["status"]["remain"]
+
+
+def scenario(label, c, code, demo):
+    a, b, cc, _ = make_classes(c, code)
+    _, m = call(c, "POST", "/api/members", code, {"name": f"{label} 김회원", "phone": "010-1111-1234", "pass_type": "BOTH", "total_count": 10})
+    mid = m["id"]
+
+    r1 = checkin(c, code, member_id=mid, phone_last4="1234", class_id=a, class_id_explicit=True)
+    r2 = checkin(c, code, member_id=mid, phone_last4="1234", class_id=b, class_id_explicit=True)
+    r3 = checkin(c, code, member_id=mid, phone_last4="1234", class_id=a, class_id_explicit=True)
+    check(f"[{label}] 다른 슬롯 2회 차감", r1["count_deducted"] == 1 and r2["count_deducted"] == 1 and remain(r2) == 8, (r1, r2))
+    check(f"[{label}] 같은 슬롯 재스캔은 중복 처리·차감 없음", r3["check_status"] == "DUPLICATE_SLOT" and remain(r3) == 8, r3)
+
+    if demo:
+        _, m2 = call(c, "POST", "/api/members", code, {"name": f"{label} 박시각", "phone": "010-2222-5678", "pass_type": "BOTH", "total_count": 10})
+        early = checkin(c, code, phone_last4="5678", debug_time="06:50")
+        again = checkin(c, code, phone_last4="5678", debug_time="07:55")
+        evening = checkin(c, code, phone_last4="5678", debug_time="19:10")
+        check(f"[{label}] 새벽+저녁 각각 차감", early["count_deducted"] == 1 and evening["count_deducted"] == 1 and remain(evening) == 8, (early, evening))
+        check(f"[{label}] 수업 전후 재스캔 방지", again["check_status"] == "DUPLICATE_SLOT", again)
+        overlap = checkin(c, code, phone_last4="5678", debug_time="09:50")
+        check(f"[{label}] 연강 시간대는 수업 선택 요청", overlap.get("status") == "NEED_CLASS_SELECTION" and overlap["reason"] == "OVERLAP" and len(overlap["candidates"]) == 2, overlap)
+        picked = checkin(c, code, member_id=m2["id"], phone_last4="5678", class_id=cc, class_id_explicit=True)
+        check(f"[{label}] 선택한 수업으로 출석", picked["status"] == "CHECKED" and picked["matched_class"]["id"] == cc, picked)
+    else:
+        _, m2 = call(c, "POST", "/api/members", code, {"name": f"{label} 박시각", "phone": "010-2222-5678", "pass_type": "BOTH", "total_count": 10})
+        res = checkin(c, code, member_id=m2["id"], phone_last4="5678", debug_time="09:50")
+        shown = res.get("check_time") or res["checked_at"][11:16]
+        check(f"[{label}] 데모가 아니면 debug_time 무시", shown != "09:50" or datetime.now().strftime("%H:%M") == "09:50", res)
+
+    _, w = call(c, "POST", "/api/members", code, {"name": f"{label} 주간", "phone": "010-5555-2468", "pass_type": "WEEKLY", "weekly_limit": 2})
+    w1 = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=a, class_id_explicit=True)
+    w2 = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=b, class_id_explicit=True)
+    w3 = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=cc, class_id_explicit=True)
+    check(f"[{label}] 주간 한도 초과는 OVERDUE_VISIT", (w1["check_status"], w2["check_status"], w3["check_status"]) == ("NORMAL", "NORMAL", "OVERDUE_VISIT"), (w1, w2, w3))
+    log_id = w3["log_id"]
+    st, _ = call(c, "POST", f"/api/attendance/{log_id}/makeup", code)
+    check(f"[{label}] 보강 인정", st == 200)
+
+    _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})
+    pending = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
+    call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"pass_type": "PERIOD", "days": 30})
+    activated = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
+    check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED", (pending, activated))
+
+    _, slots = call(c, "GET", "/api/trials/slots", code)
+    slot = next(s for s in slots["slots"] if s["class_id"] == a)
+    trial_body = {"name": "체험러", "phone": "010-9999-1020", "class_id": a, "target_date": slot["target_date"], "privacy_agreed": True, "liability_agreed": True}
+    st1, t1 = call(c, "POST", "/api/trials", code, trial_body)
+    st2, t2 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "체험거절"})
+    t1id, t2id = t1["booking"]["id"], t2["booking"]["id"]
+    bad_paid, _ = call(c, "POST", f"/api/trials/{t1id}/paid", code, {"phone": "010-0000-0000"})
+    _, paid = call(c, "POST", f"/api/trials/{t1id}/paid", code, {"phone": "01099991020", "depositor_name": "체험러"})
+    call(c, "POST", f"/api/trials/{t2id}/paid", code, {"phone": "010-9999-1020"})
+    call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "CONFIRMED"})
+    _, rej = call(c, "POST", f"/api/trials/{t2id}/decision", code, {"decision": "REJECTED"})
+    call(c, "POST", f"/api/trials/{t2id}/refunded", code)
+    _, stat = call(c, "POST", f"/api/trials/{t2id}/status", code, {"phone": "010-9999-1020"})
+    call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
+    _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"pass_type": "BOTH", "total_count": 10, "amount": 150000})
+    check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
+          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and conv["cash_receipt_notice"], (bad_paid, paid, conv))
+    check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
+    _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
+
+    _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 220000, "payment_method": "TRANSFER"})
+    _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
+    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "pass_type": "WEEKLY", "weekly_limit": 2, "add_days": 30, "amount": 50000})
+
+    _, tpls = call(c, "GET", "/api/templates", code)
+    tpl = next(t for t in tpls if t["code"] == "TRIAL_ACCEPT" and t["tone"] == "soft")
+    _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
+    _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
+    check(f"[{label}] 템플릿 18개 · 수정 → 복원", len(tpls) == 18 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
+
+    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"]}
+
+
+def snapshot(c, code):
+    data = call(c, "GET", "/api/backup", code)[1]
+    data.pop("exported_at")
+    return data
+
+
+def main():
+    demo_client = new_client()
+    ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
+    cb, st_b, _ = create_studio("studio-b", "스튜디오 비")
+
+    check("개설 201 + 공개 스튜디오 응답에 password_hash 없음", st_a == 201 and data_a["ok"] and "password_hash" not in data_a["studio"], data_a)
+    dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok"})
+    bad = [call(new_client(), "POST", "/api/studios", body={"name": "x", "code": cd, "password": pw})[0]
+           for cd, pw in (("AB", "pass-1234-ok"), ("Has_Upper", "pass-1234-ok"), ("admin", "pass-1234-ok"), ("goyo-jeju", "pass-1234-ok"), ("short-pw", "1234567"))]
+    check("개설 중복 코드 409, 형식·예약어·짧은 비밀번호 400", dup_status == 409 and bad == [400] * 5, (dup_status, bad))
+
+    scenario("데모", demo_client, DEMO, True)
+    ids = scenario("A", ca, "studio-a", False)
+
+    instructor_calls = [
+        ("GET", "/api/dashboard", None), ("GET", "/api/studio", None), ("POST", "/api/studio", {"name": "x"}),
+        ("GET", "/api/classes", None), ("POST", "/api/classes", {}), ("PUT", "/api/classes/1", {}), ("DELETE", "/api/classes/1", None),
+        ("GET", "/api/schedule", None), ("POST", "/api/trials/1/decision", {"decision": "CONFIRMED"}), ("POST", "/api/trials/1/refunded", None),
+        ("POST", "/api/trials/1/convert", {}), ("GET", "/api/members", None), ("POST", "/api/members", {}), ("PUT", "/api/members/1", {}),
+        ("DELETE", "/api/members/1", None), ("POST", "/api/members/1/activate", {}), ("POST", "/api/members/1/extend", {}),
+        ("POST", "/api/renewals/1/approve", None), ("POST", "/api/renewals/1/reject", None), ("GET", "/api/history", None),
+        ("POST", "/api/attendance/1/makeup", None), ("GET", "/api/templates", None), ("POST", "/api/templates", {}),
+        ("PUT", "/api/templates/1", {}), ("DELETE", "/api/templates/1", None), ("POST", "/api/templates/1/reset", None),
+        ("POST", "/api/contact", {"member_id": 1}), ("GET", "/api/backup", None), ("POST", "/api/auth/password", {}),
+    ]
+    anon = new_client()
+    codes = {(m, p): call(anon, m, p, "studio-a", b)[0] for m, p, b in instructor_calls}
+    check("로그인 없이 강사 전용 엔드포인트는 전부 401", set(codes.values()) == {401}, {k: v for k, v in codes.items() if v != 401})
+    st, body = call(anon, "GET", "/api/dashboard", "studio-a")
+    check("401 응답 형태", body == {"error": "로그인이 필요해요.", "code": "AUTH_REQUIRED"}, body)
+    demo_codes = [call(new_client(), m, p, DEMO, b)[0] for m, p, b in (("GET", "/api/dashboard", None), ("GET", "/api/studio", None), ("GET", "/api/templates", None), ("GET", "/api/members", None))]
+    check("데모 스튜디오는 로그인 없이 강사 전용도 200", demo_codes == [200] * 4, demo_codes)
+    check("A 세션으로 B의 강사 전용 호출은 401", call(ca, "GET", "/api/dashboard", "studio-b")[0] == 401)
+    check("스튜디오 코드 없음·없는 코드는 404", call(new_client(), "GET", "/api/public/studio")[0] == 404 and call(new_client(), "GET", "/api/public/studio", "nope-nope")[0] == 404)
+
+    call(cb, "POST", "/api/members", "studio-b", {"name": "B 회원", "phone": "010-0000-1234", "pass_type": "BOTH", "total_count": 5})
+    a_before = snapshot(ca, "studio-a")
+    b_hit = checkin(cb, "studio-b", phone_last4="1234", class_id_explicit=True, class_id=None)
+    b_before = snapshot(cb, "studio-b")
+    check("같은 뒤 4자리라도 출석은 요청한 스튜디오 회원으로만 처리", b_hit.get("member", {}).get("name") == "B 회원" and snapshot(ca, "studio-a") == a_before, b_hit)
+
+    attempts = [
+        ("PUT", f"/api/classes/{ids['class']}", {"title": "해킹"}), ("DELETE", f"/api/classes/{ids['class']}", None),
+        ("PUT", f"/api/members/{ids['member']}", {"name": "해킹"}), ("DELETE", f"/api/members/{ids['member']}", None),
+        ("POST", f"/api/members/{ids['member']}/activate", {}), ("POST", f"/api/members/{ids['member']}/extend", {}),
+        ("POST", "/api/contact", {"member_id": ids["member"]}),
+        ("POST", f"/api/trials/{ids['trial']}/decision", {"decision": "REJECTED"}), ("POST", f"/api/trials/{ids['trial']}/refunded", None),
+        ("POST", f"/api/trials/{ids['trial']}/convert", {}), ("POST", f"/api/trials/{ids['trial']}/paid", {"phone": "010-9999-1020"}),
+        ("POST", f"/api/trials/{ids['trial']}/status", {"phone": "010-9999-1020"}),
+        ("POST", f"/api/renewals/{ids['renewal']}/approve", None), ("POST", f"/api/renewals/{ids['renewal']}/reject", None),
+        ("POST", f"/api/attendance/{ids['log']}/makeup", None), ("POST", f"/api/attendance/{ids['log']}/class", {"class_id": ids["class"], "member_id": ids["member"], "phone_last4": "1234"}),
+        ("PUT", f"/api/templates/{ids['template']}", {"body": "해킹"}), ("DELETE", f"/api/templates/{ids['template']}", None),
+        ("POST", f"/api/templates/{ids['template']}/reset", None),
+    ]
+    res = {(m, p): call(cb, m, p, "studio-b", b)[0] for m, p, b in attempts}
+    check("B가 A의 수업·회원·체험·재등록·출석·템플릿을 id로 건드리면 전부 404", set(res.values()) == {404}, {k: v for k, v in res.items() if v != 404})
+    check("B의 시도 뒤에도 A 데이터는 그대로", snapshot(ca, "studio-a") == a_before)
+    cross = call(cb, "POST", "/api/renewals", "studio-b", {"member_id": ids["member"], "phone_last4": "1234", "pass_type": "BOTH"})[0]
+    wrong_last4 = call(ca, "POST", "/api/checkin", "studio-a", {"member_id": ids["member"], "phone_last4": "0000"})
+    raw = json.dumps(wrong_last4[1])
+    check("다른 스튜디오·틀린 뒤 4자리의 member_id는 404이고 연락처 노출 없음", cross == 404 and wrong_last4[0] == 404 and "010" not in raw and "phone\"" not in raw, (cross, wrong_last4))
+
+    _, pub = call(new_client(), "GET", "/api/public/studio", "studio-a")
+    contract = {"code", "name", "instructor_name", "categories", "bank_info", "bank_name", "bank_account", "bank_holder", "toss_link_enabled", "kakaopay_url", "renewal_guide", "is_demo"}
+    check("GET /api/public/studio는 계약 필드만", set(pub) == contract, set(pub) ^ contract)
+    _, found = call(new_client(), "GET", "/api/studios/search?q=스튜")
+    _, one = call(new_client(), "GET", "/api/studios/search?q=스")
+    check("검색 응답은 code·name·categories뿐, 1글자는 빈 결과", found["studios"] and all(set(s) == {"code", "name", "categories"} for s in found["studios"]) and one == {"studios": []}, (found, one))
+    leaks = [json.dumps(call(ca, "GET", p, "studio-a")[1]) for p in ("/api/studio", "/api/dashboard", "/api/backup")] + [json.dumps(call(new_client(), "GET", "/api/trials/slots", "studio-a")[1])]
+    check("강사용·슬롯 응답 어디에도 password_hash 없음", not any(k in text for text in leaks for k in BANNED_KEYS))
+
+    d_before = snapshot(demo_client, DEMO)
+    forbid = call(ca, "POST", "/api/reset", "studio-a")[0]
+    reset_ok = call(demo_client, "POST", "/api/reset", DEMO)[0]
+    check("데모 초기화는 데모만 — 다른 스튜디오 행은 그대로, 비데모는 403",
+          forbid == 403 and reset_ok == 200 and snapshot(ca, "studio-a") == a_before and snapshot(cb, "studio-b") == b_before and snapshot(demo_client, DEMO) != d_before)
+
+    goyo.LOGIN_FAILS.clear()
+    lock = new_client()
+    wrong = [call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "wrong-password"})[0] for _ in range(5)]
+    locked = call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})[0]
+    check("로그인 5회 실패 뒤 올바른 비밀번호도 429", wrong == [401] * 5 and locked == 429, (wrong, locked))
+    goyo.LOGIN_FAILS.clear()
+
+    c2 = new_client()
+    ok_status, _ = call(c2, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})
+    me1 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
+    call(c2, "POST", "/api/auth/logout")
+    me2 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
+    demo_me = call(new_client(), "GET", "/api/auth/me", DEMO)[1]
+    check("로그인 → me 인증됨 → 로그아웃 → 미인증, 데모는 항상 인증", ok_status == 200 and me1["authenticated"] and not me2["authenticated"] and demo_me == {"authenticated": True, "is_demo": True}, (me1, me2, demo_me))
+
+    pw_wrong = call(ca, "POST", "/api/auth/password", "studio-a", {"current_password": "nope", "new_password": "brand-new-pass"})[0]
+    other = new_client()
+    call(other, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})
+    pw_ok = call(ca, "POST", "/api/auth/password", "studio-a", {"current_password": "pass-1234-ok", "new_password": "brand-new-pass"})[0]
+    relogin = call(new_client(), "POST", "/api/auth/login", body={"code": "studio-a", "password": "brand-new-pass"})[0]
+    same_ok = call(ca, "GET", "/api/dashboard", "studio-a")[0]
+    other_out = call(other, "GET", "/api/dashboard", "studio-a")[0]
+    demo_pw = call(demo_client, "POST", "/api/auth/password", DEMO, {"current_password": "x", "new_password": "brand-new-pass"})[0]
+    check("비밀번호 변경: 현재 비밀번호 확인, 새 비밀번호로 로그인, 변경한 세션은 유지·다른 기기는 401, 데모는 403",
+          (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw) == (400, 200, 200, 200, 401, 403), (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw))
+
+    goyo.SIGNUP_LOG.clear()
+    made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
+    check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
+
+    failed = RESULTS.count(False)
+    print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")
+    shutil.rmtree(TMP_DIR, ignore_errors=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

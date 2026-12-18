@@ -1,0 +1,97 @@
+# 고요 스튜디오 (Goyo Studio) MVP v4.1 — 멀티 스튜디오
+
+요가·필라테스·바레 등 **1인 스튜디오 강사를 위한 모바일 웹 우선(Mobile-First) 출결·수업·체험·등록·재등록 관리 서비스** 최종 MVP(v4)에 여러 스튜디오가 각자 가입해 쓰는 멀티 스튜디오(v4.1)를 더한 프로젝트입니다.
+
+## 프로젝트 구조
+
+```text
+goyo-studio-mvp-v4/
+├── AGENTS.md                  # 목표, 로드맵, Python 컨벤션, Slop 회피·테스트 원칙
+├── README.md                  # 실행 가이드, 샘플 테스트 시나리오, API 요약
+├── docs/
+│   ├── 01_plan_and_goals.md   # 최종 MVP 목표 및 기획안 (배경·전략·범위·KPI)
+│   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
+│   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
+├── db/
+│   ├── schema_sqlite.sql      # 로컬 실행용 SQLite 스키마 (9개 테이블)
+│   └── schema_postgres.sql    # Supabase / PostgreSQL 배포용 스키마 (9개 테이블)
+├── backend/
+│   ├── requirements.txt       # Flask
+│   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
+│   ├── database.py            # SQLite 연결 및 초기화
+│   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
+│   └── app.py                 # Flask REST API + 정적 프론트엔드 서빙
+└── frontend/
+    ├── index.html             # 통합 4모드(출석·체험·등록·강사) UI 쉘
+    ├── styles.css             # 웰니스 톤 모바일 퍼스트(420px) CSS
+    ├── qr.js                  # 의존성 없는 QR 인코더(`qrSvg(text)`, 바이트 모드·오류 정정 M·버전 1~10)
+    └── app.js                 # 전체 API 연동, 위자드, 송금 연결, 템플릿 에디터
+```
+
+## 빠른 실행 방법 (로컬 개발)
+
+```bash
+cd backend
+pip install -r requirements.txt
+python app.py
+```
+
+### 환경 변수
+| 변수 | 설명 |
+| :--- | :--- |
+| `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
+| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`가 없으면 기동을 거부합니다. HTTPS 배포용. |
+
+### 진입 URL
+- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
+- 수강생 QR 출석: `http://localhost:8000/?mode=qr&studio=<스튜디오 코드>`
+- **1회 체험 신청:** `http://localhost:8000/?mode=trial&studio=<스튜디오 코드>`
+- 신규 회원 등록 카드: `http://localhost:8000/?mode=register&studio=<스튜디오 코드>`
+- 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 코드+비밀번호 로그인)
+- 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
+
+### 기존 `goyo.db` 보정 (v4 → v4.1)
+서버를 띄우면 `init_db()`가 `studios`에 `password_hash`, `is_demo` 컬럼을 자동으로 추가하고 `goyo-jeju`를 데모(`is_demo=1`)로 표시합니다. 여러 번 실행해도 결과는 같고 기존 회원·출석 행은 유지됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 기존 `goyo-jeju`에 쌓은 데이터를 보존해야 하면 실행 전에 `backend/goyo.db`를 복사해 두세요. 데모가 아닌 스튜디오는 건드리지 않습니다. v4 DB를 처음 보정할 때는 같은 폴더에 `goyo.db.bak-v4-<YYYYMMDD>` 백업을 자동으로 만듭니다(이미 있으면 덮어쓰지 않음). 이 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
+
+### 비밀번호 재설정 (운영자)
+```bash
+cd backend && python -c "from database import get_conn; from werkzeug.security import generate_password_hash as h; c=get_conn(); c.execute('UPDATE studios SET password_hash=? WHERE code=?', (h('새비밀번호8자이상'), '스튜디오코드')); c.commit()"
+```
+
+### 스모크 검증
+```bash
+cd backend && python smoke.py
+```
+임시 DB를 쓰므로 `goyo.db`는 건드리지 않습니다. 항목별 PASS/FAIL을 출력하고 실패가 있으면 종료 코드 1을 반환합니다.
+
+## 샘플 테스트 시나리오 (뒤 4자리, 데모 스튜디오 `goyo-jeju` 기준)
+
+| 뒤 4자리 | 이름 | 수강권 유형 | 테스트 포인트 |
+| :--- | :--- | :--- | :--- |
+| `1234` | 김지은 | `BOTH` (10회권, 잔여 6회) | 데모 시각 `06:50 새벽` + `19:10 저녁` 출석 시 각각 차감(경고 없음), `06:50` 후 `07:55` 재스캔 시 중복 방지, `09:50 연강` 시 수업 선택 버튼 |
+| `5678` | 박서연 | `BOTH` (10회권, 잔여 1회) | 만료 임박 → `[재등록 안내 보기]` → 계좌 복사/토스 딥링크 → 입금 확인 요청 |
+| `9012` | 김민지 | `BOTH` (8회권, 만료 -7일) | 만료 후 방문(`OVERDUE_VISIT`) → 강사 `[보강 인정]` 또는 `[재등록 승인]` |
+| `2468` | 정유진 | `WEEKLY` (주 2회, 이번 주 1회 사용) | 1회 더 찍으면 `2/2회` 정상, 한 번 더 다른 슬롯에 찍으면 한도 초과 확인 표시 |
+| `7777` | 한소희 | `PERIOD` (매일 자유 1개월) | 횟수 차감 없이 슬롯별 출석 기록 저장 |
+| `3456` | 최하윤 | `BOTH` (`PAUSED` 홀딩 중) | 홀딩 중 방문 시 `OVERDUE_VISIT` 확인 표시 |
+
+## 주요 API 엔드포인트
+
+| 영역 | Method & Path | 설명 |
+| :--- | :--- | :--- |
+| 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경 |
+| 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
+| 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/history` | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록 |
+| 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개 |
+| 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장 |
+| 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
+| 재등록 | `POST /api/renewals`, `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
+| 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 9종 + 커스텀 템플릿·원복·발송 기록 |
+
+- 모든 `/api/*` 요청은 `X-Studio-Code: <코드>` 헤더로 스튜디오를 지정합니다(개설·검색·로그인·로그아웃 제외). 강사 전용 엔드포인트는 해당 스튜디오 로그인 세션이 없으면 401 `{"error", "code": "AUTH_REQUIRED"}`이며 데모 스튜디오는 로그인 없이 허용됩니다. 다른 스튜디오의 id로 접근하면 404입니다.
+- 로그인 없이 부르는 `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/renewals`는 본문의 `member_id`를 같은 본문의 `phone_last4`가 그 회원과 일치할 때만 받고(불일치 404), 응답의 회원 객체에 전화번호·메모·비상 연락처를 넣지 않습니다. 체험·등록 카드의 연락처는 숫자 9자리 이상이어야 합니다.
+- 로그인은 코드+IP 기준 5회 실패 시 5분 잠금(429), 개설은 IP당 시간당 5건(429)이며 프로세스 메모리로 관리합니다.
+
+## 배포 메모 (v5 참고)
+- `.app` 도메인은 모든 브라우저에서 HTTPS가 필수입니다. Render/Railway/Cloudflare 등 무료 SSL 지원 플랫폼에 배포하세요.
+- `goyo.app`은 이미 기존 서비스에 등록되어 있으므로 `goyostudio.app` 등 대안 도메인 등록이 필요합니다.

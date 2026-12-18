@@ -1,0 +1,166 @@
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (9 Tables)
+
+CREATE TABLE IF NOT EXISTS studios (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    code              TEXT UNIQUE NOT NULL,
+    name              TEXT NOT NULL,
+    instructor_name   TEXT NOT NULL DEFAULT '원장님',
+    categories        TEXT NOT NULL DEFAULT '필라테스',
+    phone             TEXT DEFAULT '',
+    studio_guide      TEXT NOT NULL DEFAULT '',       -- 주소·주차·복장 공통 안내 ({studio_guide})
+    grace_days        INTEGER NOT NULL DEFAULT 7,
+    remind_days       INTEGER NOT NULL DEFAULT 7,
+    remind_count      INTEGER NOT NULL DEFAULT 2,
+    overdue_mode      TEXT NOT NULL DEFAULT 'NOTICE', -- 'NOTICE' | 'GRACE'
+    bank_info         TEXT NOT NULL DEFAULT '',       -- 표시용 통합 계좌 텍스트
+    bank_name         TEXT NOT NULL DEFAULT '',       -- 토스 딥링크용 은행명
+    bank_account      TEXT NOT NULL DEFAULT '',       -- 계좌번호
+    bank_holder       TEXT NOT NULL DEFAULT '',       -- 예금주
+    toss_link_enabled INTEGER NOT NULL DEFAULT 1,
+    kakaopay_url      TEXT NOT NULL DEFAULT '',       -- 선택 입력 (https://qr.kakaopay.com/...)
+    renewal_guide     TEXT NOT NULL DEFAULT '',
+    msg_soft          TEXT NOT NULL DEFAULT '',
+    msg_plain         TEXT NOT NULL DEFAULT '',
+    password_hash     TEXT NOT NULL DEFAULT '',       -- werkzeug 해시, 데모 스튜디오는 빈 값(로그인 없음)
+    is_demo           INTEGER NOT NULL DEFAULT 0,     -- 1이면 로그인 없이 쓰는 공개 데모
+    created_at        TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS members (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id         INTEGER NOT NULL,
+    name              TEXT NOT NULL,
+    phone             TEXT NOT NULL,
+    phone_last4       TEXT NOT NULL,
+    memo              TEXT DEFAULT '',
+    emergency_contact TEXT DEFAULT '',
+    preferred_pass    TEXT DEFAULT '',
+    privacy_agreed    INTEGER NOT NULL DEFAULT 0,
+    liability_agreed  INTEGER NOT NULL DEFAULT 0,
+    registered_via    TEXT NOT NULL DEFAULT 'INSTRUCTOR', -- 'INSTRUCTOR' | 'SELF_CARD' | 'TRIAL_CONVERT'
+    created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_members_last4 ON members(studio_id, phone_last4);
+
+CREATE TABLE IF NOT EXISTS passes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id       INTEGER NOT NULL,
+    title           TEXT NOT NULL,
+    pass_type       TEXT NOT NULL DEFAULT 'BOTH',   -- 'BOTH' | 'WEEKLY' | 'PERIOD'
+    total_count     INTEGER,                        -- WEEKLY/PERIOD는 NULL
+    used_count      INTEGER NOT NULL DEFAULT 0,
+    weekly_limit    INTEGER,                        -- WEEKLY 전용 (예: 2, 3)
+    start_date      TEXT NOT NULL,
+    end_date        TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'PAUSED'
+    created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id       INTEGER NOT NULL,
+    title           TEXT NOT NULL,
+    weekdays        TEXT NOT NULL,                  -- ISO 요일 CSV ("1,3,5", 월=1..일=7)
+    start_time      TEXT NOT NULL,                  -- HH:MM
+    duration_min    INTEGER NOT NULL DEFAULT 50,
+    capacity        INTEGER NOT NULL DEFAULT 4,
+    allow_trial     INTEGER NOT NULL DEFAULT 1,
+    trial_price     INTEGER NOT NULL DEFAULT 25000,
+    closed_dates    TEXT NOT NULL DEFAULT '',       -- YYYY-MM-DD CSV
+    is_active       INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS trial_bookings (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id           INTEGER NOT NULL,
+    class_id            INTEGER NOT NULL,
+    target_date         TEXT NOT NULL,              -- YYYY-MM-DD
+    name                TEXT NOT NULL,
+    phone               TEXT NOT NULL,
+    memo                TEXT DEFAULT '',
+    price               INTEGER NOT NULL DEFAULT 0, -- 신청 시점 체험비 스냅샷
+    payment_status      TEXT NOT NULL DEFAULT 'UNPAID', -- 'UNPAID' | 'PAID_REPORTED' | 'CONFIRMED' | 'REFUND_NEEDED' | 'REFUNDED'
+    depositor_name      TEXT DEFAULT '',
+    privacy_agreed      INTEGER NOT NULL DEFAULT 0,
+    liability_agreed    INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL DEFAULT 'REQUESTED',
+    -- 'REQUESTED' | 'CONFIRMED' | 'REJECTED' | 'ATTENDED' | 'NO_SHOW' | 'CONVERTED' | 'CANCELLED'
+    decision_note       TEXT DEFAULT '',
+    converted_member_id INTEGER,
+    requested_at        TEXT NOT NULL,
+    updated_at          TEXT,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    FOREIGN KEY (converted_member_id) REFERENCES members(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trials_slot ON trial_bookings(studio_id, class_id, target_date);
+
+CREATE TABLE IF NOT EXISTS renewal_requests (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id       INTEGER NOT NULL,
+    member_id       INTEGER NOT NULL,
+    pass_title      TEXT NOT NULL,
+    pass_type       TEXT NOT NULL DEFAULT 'BOTH',   -- 'BOTH' | 'WEEKLY' | 'PERIOD'
+    add_count       INTEGER,                        -- WEEKLY/PERIOD는 NULL 가능
+    weekly_limit    INTEGER,
+    add_days        INTEGER NOT NULL DEFAULT 30,
+    amount          INTEGER NOT NULL DEFAULT 0,     -- 결제/이체 금액 (10만원 이상 현금영수증 체크)
+    payment_method  TEXT NOT NULL DEFAULT 'TRANSFER', -- 'TRANSFER' | 'CARD' | 'CASH'
+    depositor_name  TEXT DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'REQUESTED', -- 'REQUESTED' | 'APPROVED' | 'REJECTED'
+    requested_at    TEXT NOT NULL,
+    confirmed_at    TEXT,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_renewals_status ON renewal_requests(studio_id, status);
+
+CREATE TABLE IF NOT EXISTS attendance_logs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id       INTEGER NOT NULL,
+    member_id       INTEGER NOT NULL,
+    pass_id         INTEGER,
+    class_id        INTEGER,                        -- 시간표 외/자율 수업은 NULL
+    session_date    TEXT,                           -- YYYY-MM-DD (슬롯 기준일)
+    checked_at      TEXT NOT NULL,
+    check_status    TEXT NOT NULL,                  -- 'NORMAL' | 'EXPIRING' | 'OVERDUE_VISIT' | 'MAKEUP_APPROVED'
+    count_deducted  INTEGER NOT NULL DEFAULT 0,
+    note            TEXT DEFAULT '',
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+    FOREIGN KEY (pass_id) REFERENCES passes(id) ON DELETE SET NULL,
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_logs_checked_at ON attendance_logs(studio_id, checked_at);
+CREATE INDEX IF NOT EXISTS idx_logs_slot ON attendance_logs(member_id, session_date, class_id);
+
+CREATE TABLE IF NOT EXISTS contact_logs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id       INTEGER NOT NULL,
+    channel         TEXT NOT NULL,                  -- 'SMS' | 'SHARE' | 'COPY'
+    reason          TEXT NOT NULL,
+    sent_at         TEXT NOT NULL,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS message_templates (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id   INTEGER NOT NULL,
+    code        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    tone        TEXT NOT NULL DEFAULT 'soft',       -- 'soft' | 'plain'
+    body        TEXT NOT NULL,
+    is_custom   INTEGER NOT NULL DEFAULT 0,         -- 0=내장 기본, 1=사용자 추가/수정
+    is_builtin  INTEGER NOT NULL DEFAULT 1,         -- 1=기본 복원 가능
+    updated_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (studio_id, code, tone),
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
