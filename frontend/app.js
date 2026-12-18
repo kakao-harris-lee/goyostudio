@@ -16,7 +16,7 @@ const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 const CHECK_LABELS = { NORMAL: '정상', EXPIRING: '만료 임박', OVERDUE_VISIT: '만료·초과', MAKEUP_APPROVED: '보강 인정' };
 const TRIAL_DECISION_TPL = { CONFIRMED: 'TRIAL_ACCEPT', REJECTED: 'TRIAL_REJECT', NO_SHOW: 'TRIAL_NOSHOW', ATTENDED: 'TRIAL_CONVERT' };
 const TRIAL_DECISION_LABEL = { CONFIRMED: '체험 확정', REJECTED: '체험 거절', NO_SHOW: '체험 노쇼 처리', ATTENDED: '체험 출석 처리' };
-const ADMIN_TABS = ['care', 'schedule', 'members', 'history', 'settings'];
+const ADMIN_TABS = ['care', 'schedule', 'members', 'message', 'history', 'settings'];
 const LAST_STUDIO_KEY = 'goyo_last_studio';
 const RECENT_STUDIOS_KEY = 'goyo_recent_studios';
 const DEMO_STUDIO_CODE = 'goyo-jeju';
@@ -88,6 +88,12 @@ const state = {
   newClassWeekdays: new Set(['1', '3', '5']),
   // members tab
   memberQuery: '',
+  msgTplId: null,
+  msgBody: '',
+  msgQuery: '',
+  msgFilter: 'ALL',
+  msgSelected: new Set(),
+  msgSent: new Set(),
   addPassType: 'BOTH',
   // history tab
   historyMonth: new Date().toISOString().slice(0, 7),
@@ -184,7 +190,7 @@ function getTpl(code, tone = 'soft') {
   return tone === 'plain' ? (s.msg_plain || '') : (s.msg_soft || '');
 }
 
-function renderTpl(code, tone, vars = {}) {
+function fillTpl(body, vars = {}) {
   const s = state.dashboard?.studio || {};
   const merged = {
     studio: s.name || '',
@@ -193,11 +199,11 @@ function renderTpl(code, tone, vars = {}) {
     link: getLink('register'),
     ...vars,
   };
-  let body = getTpl(code, tone);
-  Object.entries(merged).forEach(([k, val]) => {
-    body = body.replaceAll(`{${k}}`, String(val ?? '-'));
-  });
-  return body;
+  return body.replace(/\{([a-z_]+)\}/g, (token, k) => (Object.prototype.hasOwnProperty.call(merged, k) ? String(merged[k] ?? '-') : token));
+}
+
+function renderTpl(code, tone, vars = {}) {
+  return fillTpl(getTpl(code, tone), vars);
 }
 
 function getLink(mode) {
@@ -216,6 +222,7 @@ function buildTossUrl(amount) {
 }
 
 async function sendText(channel, phone, msg, memberId = null, reason = 'GUIDE') {
+  let done = true;
   try {
     if (memberId) {
       await api('/api/contact', {
@@ -227,12 +234,13 @@ async function sendText(channel, phone, msg, memberId = null, reason = 'GUIDE') 
       const digits = String(phone || '').replace(/\D/g, '');
       location.href = `sms:${digits}?body=${encodeURIComponent(msg)}`;
     } else if (channel === 'SHARE' && navigator.share) {
-      try { await navigator.share({ text: msg }); } catch (_) {}
+      try { await navigator.share({ text: msg }); } catch (_) { done = false; }
     } else {
       await navigator.clipboard?.writeText(msg);
       toast('문구가 복사됐어요. 카톡/문자에 붙여넣어 주세요.');
     }
     if (memberId) { await loadDashboard(); render(); }
+    return done;
   } catch (e) {
     toast(e.message);
   }
@@ -288,7 +296,7 @@ async function enterStudio(code, mode, studio = null) {
   Object.assign(state, {
     view: null, isInstructor: instructor, dashboard: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
-    selectedTrialSlot: null, regSubmitted: null, modal: null, trialResult: loadStoredTrial(),
+    selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, trialResult: loadStoredTrial(),
   });
   storeSet(LAST_STUDIO_KEY, code);
   storeSet(RECENT_STUDIOS_KEY, [{ code, name: state.studio.name }, ...recentStudios().filter(r => r.code !== code)].slice(0, 5));
@@ -332,6 +340,7 @@ function setMode(mode) {
 }
 
 function setAdminTab(tab) {
+  if (state.adminTab !== tab) state.msgSent.clear();
   state.adminTab = tab;
   document.querySelectorAll('#adminNav button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
@@ -906,6 +915,10 @@ async function rejectRenewal(renewalId) {
   render();
 }
 
+function isActiveTrial(t) {
+  return ['REQUESTED', 'CONFIRMED', 'ATTENDED'].includes(t.status) || t.payment_status === 'REFUND_NEEDED';
+}
+
 function renderCareTab() {
   const { counts, care_list, pending_list, renewal_requests, trial_bookings } = state.dashboard;
 
@@ -936,7 +949,7 @@ function renderCareTab() {
       <button class="btn primary sm" onclick="setAdminTab('members')">확인</button>
     </div>` : '';
 
-  const activeTrials = (trial_bookings || []).filter(t => ['REQUESTED', 'CONFIRMED', 'ATTENDED'].includes(t.status) || t.payment_status === 'REFUND_NEEDED');
+  const activeTrials = (trial_bookings || []).filter(isActiveTrial);
   const trialCards = activeTrials.map(t => {
     const payBadge = t.payment_status === 'PAID_REPORTED' ? '<span class="badge b-warn">입금 알림</span>'
       : t.payment_status === 'CONFIRMED' ? '<span class="badge b-ok">입금 확인</span>'
@@ -1320,6 +1333,7 @@ function renderMembersTab() {
             <button class="btn xs" onclick="activateMember(${m.id},'PERIOD',null,null,30)">매일 자유</button>` : `
             <button class="btn xs" onclick="extendMember(${m.id})">+연장</button>
             <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
+          <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
           <button class="btn xs danger" onclick='deleteMember(${m.id}, ${jsArg(m.name)})'>삭제</button>
         </div>
       </div>`;
@@ -1452,6 +1466,7 @@ function insertVarAtCursor(textareaId, token) {
   el.value = el.value.slice(0, start) + token + el.value.slice(end);
   el.focus();
   el.selectionStart = el.selectionEnd = start + token.length;
+  el.dispatchEvent(new Event('input'));
 }
 
 async function saveTemplate(tplId) {
@@ -1587,8 +1602,7 @@ async function finishWizard() {
   }
 }
 
-function renderSettingsTab() {
-  const s = state.dashboard.studio;
+function renderTemplateManager() {
   const templates = (state.dashboard.templates || []).filter(t => t.tone === state.tplToneFilter);
   const tplCards = templates.map(tp => {
     const isEdit = state.editingTplId === tp.id;
@@ -1616,6 +1630,178 @@ function renderSettingsTab() {
       </div>`;
   }).join('');
 
+  return `
+    <div class="sec-title">자주 쓰는 안내 문구 (기본 9종 + 커스텀)</div>
+    <div class="chip-row">
+      <button class="chip ${state.tplToneFilter==='soft'?'active':''}" onclick="state.tplToneFilter='soft';state.editingTplId=null;render()">부드럽게</button>
+      <button class="chip ${state.tplToneFilter==='plain'?'active':''}" onclick="state.tplToneFilter='plain';state.editingTplId=null;render()">담백하게</button>
+    </div>
+    ${tplCards}
+    <div class="card">
+      <strong style="font-size:13px;">+ 새 커스텀 문구 추가</strong>
+      <label>문구 이름</label><input id="newTplTitle" placeholder="예: 1:1 개인레슨 안내" />
+      <label>내용</label><textarea id="newTplBody" rows="2" placeholder="{name}님, ..."></textarea>
+      <button class="btn sm block" style="margin-top:8px;" onclick="addCustomTemplate()">문구 추가</button>
+    </div>
+  `;
+}
+
+function messageRows() {
+  const members = state.dashboard.members.map(m => ({
+    key: `m_${m.id}`, member: m, kind: m.status.state, name: m.name, phone: m.phone,
+    sub: `${m.status.label} · 잔여 ${m.status.remain_text} · 만료 ${m.status.end_date || '-'}`,
+  }));
+  const trials = (state.dashboard.trial_bookings || []).filter(isActiveTrial).map(t => ({
+    key: `t_${t.id}`, trial: t, kind: 'TRIAL', name: t.name, phone: t.phone,
+    sub: `체험 ${t.target_date} ${t.start_time}`,
+  }));
+  return [...members, ...trials];
+}
+
+function visibleMessageRows() {
+  const q = state.msgQuery.trim().toLowerCase();
+  return messageRows().filter(r => (state.msgFilter === 'ALL' || r.kind === state.msgFilter)
+    && (!q || r.name.toLowerCase().includes(q) || String(r.phone).replace(/\D/g, '').slice(-4).includes(q)));
+}
+
+function messageText(r) {
+  const vars = r.trial ? trialTplVars(r.trial) : {
+    name: r.member.name, remain: r.member.status.remain_text, end_date: r.member.status.end_date, status_label: r.member.status.label,
+  };
+  return fillTpl(state.msgBody, vars);
+}
+
+function renderMessageRecipients() {
+  const rows = visibleMessageRows();
+  const selectedCount = messageRows().filter(r => state.msgSelected.has(r.key)).length;
+  const filters = [['ALL', '전체'], ['EXPIRING', '만료 임박'], ['OVERDUE', '만료 후'], ['TRIAL', '체험 신청자']];
+  return `
+    <div class="chip-row">
+      ${filters.map(([v, l]) => `<button class="chip ${state.msgFilter === v ? 'active' : ''}" onclick="setMessageFilter('${v}')">${l}</button>`).join('')}
+    </div>
+    <div class="row" style="margin:6px 0;">
+      <span class="tiny">${selectedCount}명 선택</span>
+      <span class="row-wrap">
+        <button class="btn xs" onclick="selectMessageRows(true)">전체 선택</button>
+        <button class="btn xs" onclick="selectMessageRows(false)">선택 해제</button>
+      </span>
+    </div>
+    <div style="max-height:260px; overflow-y:auto;">
+      ${rows.map(r => `
+        <div class="row" style="padding:8px 0; border-bottom:1px solid var(--line); cursor:pointer;" onclick='toggleMessageRow(${jsArg(r.key)})'>
+          <div>
+            <strong>${state.msgSelected.has(r.key) ? '☑' : '☐'} ${esc(r.name)}</strong> <span class="tiny">${esc(r.phone)}</span>
+            <div class="tiny">${esc(r.sub)}</div>
+          </div>
+        </div>`).join('') || '<div class="muted" style="padding:8px 0;">해당하는 사람이 없어요.</div>'}
+    </div>`;
+}
+
+function renderMessagePreviews() {
+  const selected = messageRows().filter(r => state.msgSelected.has(r.key));
+  if (!state.msgBody.trim() || !selected.length) {
+    return '<div class="card tiny">템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.</div>';
+  }
+  return selected.map(r => {
+    const msg = messageText(r);
+    const missing = [...new Set(msg.match(/\{[a-z_]+\}/g) || [])];
+    return `
+      <div class="card">
+        <div class="row">
+          <div><strong>${esc(r.name)}</strong> <span class="tiny">${esc(r.phone)}</span></div>
+          ${state.msgSent.has(r.key) ? '<span class="badge b-ok">보냄</span>' : ''}
+        </div>
+        <div class="msg-box">${esc(msg)}</div>
+        ${missing.length ? `<div class="tiny" style="margin-top:4px; color:var(--warn-tx);">채워지지 않은 항목: ${esc(missing.join(' '))}</div>` : ''}
+        <div class="btn-row">
+          <button class="btn primary sm" onclick='sendMessage(${jsArg(r.key)},"SMS")'>문자</button>
+          <button class="btn sm" onclick='sendMessage(${jsArg(r.key)},"SHARE")'>카톡 공유</button>
+          <button class="btn sm" onclick='sendMessage(${jsArg(r.key)},"COPY")'>복사</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function paintMessageParts() {
+  const recipients = document.getElementById('msgRecipients');
+  const previews = document.getElementById('msgPreviews');
+  if (!recipients || !previews) return;
+  recipients.innerHTML = renderMessageRecipients();
+  previews.innerHTML = renderMessagePreviews();
+}
+
+function pickMessageTpl(id) {
+  const tp = (state.dashboard.templates || []).find(t => t.id === id);
+  if (!tp) return;
+  state.msgTplId = id;
+  state.msgBody = tp.body;
+  state.msgSent.clear();
+  document.getElementById('msgBody').value = tp.body;
+  render();
+}
+
+function toggleMessageRow(key) {
+  if (state.msgSelected.has(key)) state.msgSelected.delete(key);
+  else state.msgSelected.add(key);
+  paintMessageParts();
+}
+
+function selectMessageRows(on) {
+  visibleMessageRows().forEach(r => (on ? state.msgSelected.add(r.key) : state.msgSelected.delete(r.key)));
+  paintMessageParts();
+}
+
+function setMessageFilter(filter) {
+  state.msgFilter = filter;
+  paintMessageParts();
+}
+
+function openMessageFor(memberId) {
+  state.msgSelected = new Set([`m_${memberId}`]);
+  state.msgFilter = 'ALL';
+  state.msgQuery = '';
+  setAdminTab('message');
+}
+
+async function sendMessage(key, channel) {
+  const r = messageRows().find(x => x.key === key);
+  if (!r) return;
+  if (await sendText(channel, r.phone, messageText(r), r.member?.id ?? null, 'MESSAGE')) {
+    state.msgSent.add(key);
+    render();
+  }
+}
+
+function renderMessageTab() {
+  const templates = (state.dashboard.templates || []).filter(t => t.tone === state.tplToneFilter);
+  return `
+    <div class="sec-title">메시지 보내기</div>
+    <div class="card">
+      <strong>① 템플릿 고르기</strong>
+      <div class="chip-row">
+        <button class="chip ${state.tplToneFilter === 'soft' ? 'active' : ''}" onclick="state.tplToneFilter='soft';state.editingTplId=null;render()">부드럽게</button>
+        <button class="chip ${state.tplToneFilter === 'plain' ? 'active' : ''}" onclick="state.tplToneFilter='plain';state.editingTplId=null;render()">담백하게</button>
+      </div>
+      <div class="chip-row">
+        ${templates.map(tp => `<button class="chip ${state.msgTplId === tp.id ? 'active' : ''}" onclick="pickMessageTpl(${tp.id})">${esc(tp.title)}</button>`).join('')}
+      </div>
+      <label>보낼 내용 (이번 발송에만 적용돼요)</label>
+      <div class="chip-row">${TPL_VARS.map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('msgBody','${tok}')">${lbl}</button>`).join('')}</div>
+      <textarea id="msgBody" rows="5" oninput="state.msgBody=this.value;paintMessageParts()">${esc(state.msgBody)}</textarea>
+    </div>
+    <div class="card">
+      <strong>② 받는 사람 고르기</strong>
+      <input id="msgQuery" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.msgQuery)}" oninput="state.msgQuery=this.value;paintMessageParts()" style="margin-top:6px;" />
+      <div id="msgRecipients">${renderMessageRecipients()}</div>
+    </div>
+    <div class="sec-title">③ 보내기</div>
+    <div id="msgPreviews">${renderMessagePreviews()}</div>
+    ${renderTemplateManager()}
+  `;
+}
+
+function renderSettingsTab() {
+  const s = state.dashboard.studio;
   const qrLink = getLink('qr');
   return `
     <div class="card accent">
@@ -1654,17 +1840,9 @@ function renderSettingsTab() {
       <button class="btn primary block" style="margin-top:10px;" onclick="saveSettings()">설정 저장</button>
     </div>
 
-    <div class="sec-title">자주 쓰는 안내 문구 (기본 9종 + 커스텀)</div>
-    <div class="chip-row">
-      <button class="chip ${state.tplToneFilter==='soft'?'active':''}" onclick="state.tplToneFilter='soft';state.editingTplId=null;render()">부드럽게</button>
-      <button class="chip ${state.tplToneFilter==='plain'?'active':''}" onclick="state.tplToneFilter='plain';state.editingTplId=null;render()">담백하게</button>
-    </div>
-    ${tplCards}
-    <div class="card">
-      <strong style="font-size:13px;">+ 새 커스텀 문구 추가</strong>
-      <label>문구 이름</label><input id="newTplTitle" placeholder="예: 1:1 개인레슨 안내" />
-      <label>내용</label><textarea id="newTplBody" rows="2" placeholder="{name}님, ..."></textarea>
-      <button class="btn sm block" style="margin-top:8px;" onclick="addCustomTemplate()">문구 추가</button>
+    <div class="card accent row">
+      <div><strong style="color:var(--sage);">안내 문구</strong><div class="tiny">안내 문구는 [메시지] 탭에서 관리해요.</div></div>
+      <button class="btn primary sm" onclick="setAdminTab('message')">이동</button>
     </div>
 
     ${state.studio.is_demo ? '' : `
@@ -1757,7 +1935,7 @@ function renderModal() {
       ${[['soft', '부드럽게'], ['plain', '담백하게']].map(([tone, lbl]) => `
         <div class="tiny" style="margin-top:6px;">${lbl}</div>
         <div class="msg-box">${esc(renderTpl('CARE_OVERDUE', tone, { name: '김고요', studio: d.name, end_date: state.dashboard.today, status_label: '만료 임박', remain: '2회' }))}</div>`).join('')}
-      <div class="notice-box">저장 후 설정 탭의 [자주 쓰는 안내 문구]에서 상황별 템플릿 9종을 바로 수정·복사할 수 있어요.</div>
+      <div class="notice-box">저장 후 메시지 탭의 [템플릿 관리]에서 상황별 템플릿 9종을 바로 수정·복사할 수 있어요.</div>
     `;
     root.innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
@@ -1932,6 +2110,7 @@ function render(keepForm = true) {
   else if (state.adminTab === 'care') paint(renderCareTab());
   else if (state.adminTab === 'schedule') paint(renderScheduleTab());
   else if (state.adminTab === 'members') paint(renderMembersTab());
+  else if (state.adminTab === 'message') paint(renderMessageTab());
   else if (state.adminTab === 'history') {
     historyTabHtml().then(html => {
       if (seq === historySeq && state.mode === 'admin' && state.adminTab === 'history') paint(html);
