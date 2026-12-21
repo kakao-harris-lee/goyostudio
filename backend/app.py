@@ -96,6 +96,14 @@ def get_owned(conn, table, row_id, studio_id):
     return conn.execute(OWNED_ROW_SQL[table], (row_id, studio_id)).fetchone()
 
 
+def find_active_product(conn, studio_id, product_id):
+    if type(product_id) is not int or not -(2**63) <= product_id < 2**63:
+        return None
+    return conn.execute(
+        "SELECT * FROM pass_products WHERE id = ? AND studio_id = ? AND is_active = 1", (product_id, studio_id)
+    ).fetchone()
+
+
 def only_digits(value):
     return re.sub(r"\D", "", str(value or ""))
 
@@ -1415,12 +1423,10 @@ def convert_trial_to_member(trial_id):
     if t["converted_member_id"]:
         conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
-    product = None
-    if data.get("product_id") is not None:
-        product = get_owned(conn, "pass_products", data.get("product_id"), studio["id"])
-        if not product:
-            conn.close()
-            return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
+    product = find_active_product(conn, studio["id"], data.get("product_id"))
+    if not product:
+        conn.close()
+        return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
 
     digits = re.sub(r"\D", "", t["phone"])
     last4 = digits[-4:]
@@ -1433,19 +1439,9 @@ def convert_trial_to_member(trial_id):
     )
     mid = cur.lastrowid
 
-    if product:
-        ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
-        days = product["days"]
-        amount = product["price"]
-    else:
-        ptype, total_cnt, wlim, title = pass_defaults_from_choice(
-            data.get("pass_type", "BOTH"),
-            data.get("total_count", 10),
-            data.get("weekly_limit"),
-            data.get("title", ""),
-        )
-        days = int(data.get("days", 30))
-        amount = int(data.get("amount", 0))
+    ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
+    days = product["days"]
+    amount = product["price"]
     pay_method = str(data.get("payment_method", "TRANSFER")).upper()
     today_d = date.today()
     end_s = (today_d + timedelta(days=days)).isoformat()
@@ -1575,21 +1571,12 @@ def activate_member(member_id):
     if not get_owned(conn, "members", member_id, studio["id"]):
         conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
-    if data.get("product_id") is not None:
-        product = get_owned(conn, "pass_products", data.get("product_id"), studio["id"])
-        if not product:
-            conn.close()
-            return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
-        ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
-        days = product["days"]
-    else:
-        ptype, total_cnt, wlim, title = pass_defaults_from_choice(
-            data.get("pass_type", "BOTH"),
-            data.get("total_count", 10),
-            data.get("weekly_limit"),
-            data.get("title", ""),
-        )
-        days = int(data.get("days", 30))
+    product = find_active_product(conn, studio["id"], data.get("product_id"))
+    if not product:
+        conn.close()
+        return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
+    ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
+    days = product["days"]
     today_d = date.today()
     end_s = (today_d + timedelta(days=days)).isoformat()
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
@@ -1684,6 +1671,8 @@ def validate_product(conn, studio_id, data, own_id=None):
     title = str(data.get("title") or "").strip()
     if not 1 <= len(title) <= 20:
         return None, "수강권 이름을 1~20자로 입력해 주세요."
+    if title == "상담 후 결정":
+        return None, "다른 이름을 써 주세요."
     if conn.execute("SELECT 1 FROM pass_products WHERE studio_id = ? AND title = ? AND id IS NOT ?", (studio_id, title, own_id)).fetchone():
         return None, "같은 이름의 수강권이 이미 있어요."
     pass_type = data.get("pass_type")
@@ -1781,12 +1770,7 @@ def create_renewal_request():
         conn.close()
         return jsonify({"error": "이미 재등록 확인 대기 중인 요청이 있어요."}), 409
 
-    product_id = data.get("product_id")
-    product = None
-    if isinstance(product_id, int) and not isinstance(product_id, bool):
-        product = conn.execute(
-            "SELECT * FROM pass_products WHERE id = ? AND studio_id = ? AND is_active = 1", (product_id, studio["id"])
-        ).fetchone()
+    product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
         conn.close()
         return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400

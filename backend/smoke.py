@@ -141,9 +141,10 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t2id}/refunded", code)
     _, stat = call(c, "POST", f"/api/trials/{t2id}/status", code, {"phone": "010-9999-1020"})
     call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
-    _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"pass_type": "BOTH", "total_count": 10, "amount": 150000})
+    _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "amount": 0})
     check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
-          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and conv["cash_receipt_notice"], (bad_paid, paid, conv))
+          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and conv["cash_receipt_notice"]
+          and (conv["member"]["pass"]["pass_type"], conv["member"]["pass"]["weekly_limit"]) == ("WEEKLY", 2), (bad_paid, paid, conv))
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
 
@@ -156,15 +157,17 @@ def scenario(label, c, code, demo):
     off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
     conn.commit(); conn.close()
     off_listed = off_pid in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
-    bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None)]
+    bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20, True)]
     conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
     fr = forged["renewal"]
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
-          bad == [400] * 4 and rows_after_bad == 0 and not off_listed and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
+          bad == [400] * 8 and rows_after_bad == 0 and not off_listed
+          and {call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20)} == {404}
+          and {call(c, "POST", f"/api/trials/{t3['booking']['id']}/convert", code, {"product_id": x})[0] for x in (other_pid, off_pid, [1], 10**20)} == {404} and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
     base = {"title": "새수강권", "pass_type": "BOTH", "total_count": 10, "days": 30, "price": 100000}
     invalid = [{**base, "total_count": 1.5}, {**base, "total_count": True}, {**base, "total_count": -1}, {**base, "total_count": 1000}, {**base, "total_count": None},
-               {**base, "days": 0}, {**base, "days": 731}, {**base, "price": 999}, {**base, "price": "100000"}, {**base, "title": "10회권"}, {**base, "title": " "},
+               {**base, "days": 0}, {**base, "days": 731}, {**base, "price": 999}, {**base, "price": "100000"}, {**base, "title": "10회권"}, {**base, "title": "상담 후 결정"}, {**base, "title": " "},
                {**base, "title": "가" * 21}, {**base, "pass_type": "X"}, {**base, "pass_type": "WEEKLY", "weekly_limit": 8}]
     count_products = lambda: len(call(c, "GET", "/api/dashboard", code)[1]["products"])
     n_before = count_products()
