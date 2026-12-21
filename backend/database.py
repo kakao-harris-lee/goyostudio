@@ -33,6 +33,8 @@ def init_db():
     for column in INTRO_COLUMNS:
         if column not in studio_cols:
             conn.execute(f"ALTER TABLE studios ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if "overdue_mode" in studio_cols:
+        conn.execute("ALTER TABLE studios DROP COLUMN overdue_mode")
     conn.execute("UPDATE studios SET is_demo = 1 WHERE code = 'goyo-jeju'")
     conn.commit()
     conn.close()

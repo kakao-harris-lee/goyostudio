@@ -13,7 +13,6 @@ CREATE TABLE studios (
     grace_days        INT NOT NULL DEFAULT 7,
     remind_days       INT NOT NULL DEFAULT 7,
     remind_count      INT NOT NULL DEFAULT 2,
-    overdue_mode      VARCHAR(16) NOT NULL DEFAULT 'NOTICE',
     bank_info         TEXT NOT NULL DEFAULT '',
     bank_name         VARCHAR(30) NOT NULL DEFAULT '',
     bank_account      VARCHAR(40) NOT NULL DEFAULT '',

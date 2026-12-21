@@ -18,7 +18,7 @@
 - **설정 수정:** 설정 탭은 항목 목록이고, 항목 하나를 누르면 그 한 단계만 열려 `[저장]`으로 바로 저장한다(코드는 읽기 전용). `처음부터 다시 설정`으로 전체 흐름을 다시 돌 수 있다.
 - **태블릿:** 768px 이상에서 강사 화면은 왼쪽 세로 메뉴 + 본문 2열 카드, 수강생·로그인 화면은 520px 폭이다.
 - 설정 흐름의 단계: 강사 호칭 → 종목 → 연락처 → 위치·주차·복장 안내 → 은행 → 계좌번호 → 예금주 → 토스 버튼 → 카카오페이 링크 → 만료 임박 일 → 잔여 임박 회 → 연장 기준 안내 → 요약(말투 미리보기)
-- 저장 항목: 출결 규칙(`remind_days`, `remind_count`; `grace_days`, `overdue_mode`도 저장 필드이지만 화면 입력 단계는 없다) + 송금 정보(`bank_name`, `bank_account`, `bank_holder`, `toss_link_enabled`, `kakaopay_url`) + 연장 기준 문구(`renewal_guide`)
+- 저장 항목: 출결 규칙(`remind_days`, `remind_count`, `grace_days`(만료 후 남은 횟수를 이어 주는 유예 일수)) + 송금 정보(`bank_name`, `bank_account`, `bank_holder`, `toss_link_enabled`, `kakaopay_url`) + 연장 기준 문구(`renewal_guide`)
 
 ## 2. 반복 수업 시간표 (`classes`)
 - 한 달치 날짜를 미리 생성하지 않고 **요일 패턴(`1,2,3,4,5,6` 등 ISO 요일 CSV)** 규칙 1개만 저장한다.

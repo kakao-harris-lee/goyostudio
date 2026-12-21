@@ -494,6 +494,7 @@ function renderQrView() {
     const matchedLabel = res.matched_class ? `${res.matched_class.start_time} ${res.matched_class.title}` : '자율/기타 수업';
     const pendingRen = res.member?.pending_renewal;
     const canRenew = res.check_status === 'EXPIRING' || res.check_status === 'OVERDUE_VISIT';
+    const carryUntil = res.member?.status?.carry_until ? new Date(`${res.member.status.carry_until}T00:00:00`) : null;
 
     let changeClassHtml = '';
     if (res.log_id && res.today_classes?.length) {
@@ -553,6 +554,7 @@ function renderQrView() {
         </div>
         <h3 style="margin:8px 0 4px;">${esc(res.member.name)}님</h3>
         <p style="margin:0; font-size:13px; color:var(--muted);">${esc(res.message)}</p>
+        ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(res.member.status.remain)}회를 이어서 쓸 수 있어요</div>` : ''}
         ${changeClassHtml}
         ${renewalSection}
         <button class="btn sm block" style="margin-top:10px;" onclick="state.lastCheckin=null;state.showRenewalGuide=false;state.showChangeClass=false;render()">닫기</button>
@@ -1893,6 +1895,7 @@ const STUDIO_STEPS = [
   { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', optional: true },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
   { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', optional: true },
+  { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: v => (v >= 0 && Number.isInteger(Number(v)) ? '' : '0 이상 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: positive, show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
   { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },

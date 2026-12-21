@@ -140,6 +140,12 @@ def scenario(label, c, code, demo):
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 220000, "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
     check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    for days_ago, carried in ((3, 20), (10, 10)):
+        _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
+        conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
+        _, lr = call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 50000})
+        _, la = call(c, "POST", f"/api/renewals/{lr['renewal']['id']}/approve", code)
+        check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
     _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "pass_type": "WEEKLY", "weekly_limit": 2, "add_days": 30, "amount": 50000})
 
     _, tpls = call(c, "GET", "/api/templates", code)

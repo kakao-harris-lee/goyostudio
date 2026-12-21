@@ -11,7 +11,6 @@ CREATE TABLE IF NOT EXISTS studios (
     grace_days        INTEGER NOT NULL DEFAULT 7,
     remind_days       INTEGER NOT NULL DEFAULT 7,
     remind_count      INTEGER NOT NULL DEFAULT 2,
-    overdue_mode      TEXT NOT NULL DEFAULT 'NOTICE', -- 'NOTICE' | 'GRACE'
     bank_info         TEXT NOT NULL DEFAULT '',       -- 표시용 통합 계좌 텍스트
     bank_name         TEXT NOT NULL DEFAULT '',       -- 토스 딥링크용 은행명
     bank_account      TEXT NOT NULL DEFAULT '',       -- 계좌번호

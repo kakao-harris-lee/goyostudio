@@ -105,15 +105,15 @@ def seed_demo_data(force=False):
         """
         INSERT INTO studios (
             code, name, instructor_name, categories, phone, studio_guide,
-            grace_days, remind_days, remind_count, overdue_mode,
+            grace_days, remind_days, remind_count,
             bank_info, bank_name, bank_account, bank_holder, toss_link_enabled, kakaopay_url,
             renewal_guide, msg_soft, msg_plain, is_demo, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         """,
         (
             "goyo-jeju", "고요 필라테스", "원장님", "필라테스,요가,바레", "010-0000-0000", studio_guide,
-            7, 7, 2, "NOTICE",
+            7, 7, 2,
             bank_info, bank_name, bank_account, bank_holder, 1, "",
             renewal_guide, msg_soft, msg_plain, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         ),

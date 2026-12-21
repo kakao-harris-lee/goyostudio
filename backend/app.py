@@ -317,7 +317,12 @@ def evaluate_member(conn, member_row, pass_row, studio_row):
     if pass_row["status"] == "PAUSED":
         return {"state": "PAUSED", "label": "홀딩 중", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
     if (today > end_d) or (remain is not None and remain <= 0):
-        return {"state": "OVERDUE", "label": "만료/소진", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
+        expired = today > end_d
+        result = {"state": "OVERDUE", "label": f"기간 만료 (잔여 {remain}회)" if expired and remain else "횟수 소진", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
+        carry_end = end_d + timedelta(days=studio_row["grace_days"])
+        if expired and remain and today <= carry_end:
+            result["carry_until"] = carry_end.isoformat()
+        return result
     if (days_left <= studio_row["remind_days"]) or (remain is not None and remain <= studio_row["remind_count"]):
         return {"state": "EXPIRING", "label": f"만료 임박 (D-{max(0, days_left)})", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
     return {"state": "NORMAL", "label": "정상", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
@@ -638,7 +643,7 @@ def studio_endpoint():
         UPDATE studios
         SET name=?, instructor_name=?, categories=?, phone=?, studio_guide=?,
             intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
-            grace_days=?, remind_days=?, remind_count=?, overdue_mode=?,
+            grace_days=?, remind_days=?, remind_count=?,
             bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
             renewal_guide=?, msg_soft=?, msg_plain=?
         WHERE id=?
@@ -651,7 +656,6 @@ def studio_endpoint():
             str(data.get("studio_guide", s["studio_guide"])).strip(),
             *(intro[k] for k in INTRO_LIMITS),
             grace_days, remind_days, remind_count,
-            data.get("overdue_mode", s["overdue_mode"]),
             bank_info, bank_name, bank_account, bank_holder, toss_enabled, kakaopay_url,
             str(data.get("renewal_guide", s["renewal_guide"])).strip(),
             str(data.get("msg_soft", s["msg_soft"])),
@@ -1665,13 +1669,9 @@ def approve_renewal(renewal_id):
         base_d = end_d if end_d >= today else today
         new_end = (base_d + timedelta(days=r["add_days"])).isoformat()
         if ptype == "BOTH":
-            # 기존이 BOTH면 잔여 유지 누적, 다른 유형에서 전환이면 새 횟수 기준
-            if (p["pass_type"] or "BOTH") == "BOTH":
-                new_total = (p["total_count"] or 0) + (r["add_count"] or 0)
-                new_used = p["used_count"]
-            else:
-                new_total = r["add_count"] or 10
-                new_used = 0
+            carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
+            new_total = ((p["total_count"] or 0) if carry else 0) + (r["add_count"] or (0 if carry else 10))
+            new_used = p["used_count"] if carry else 0
             conn.execute(
                 "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
                 (r["pass_title"], new_total, new_used, new_end, p["id"]),

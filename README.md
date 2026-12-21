@@ -56,6 +56,9 @@ python app.py
 ### 기존 `goyo.db` 보정 (v4.2 → v4.3)
 서버를 띄우면 `init_db()`가 `studios`에 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`)를 자동으로 추가하고 `studio_photos` 테이블(소개 사진)을 만듭니다. 여러 번 실행해도 결과는 같고 기존 행은 바뀌지 않습니다.
 
+### 기존 `goyo.db` 보정 (overdue_mode 삭제)
+서버를 띄우면 `init_db()`가 쓰이지 않던 `studios.overdue_mode` 컬럼을 `ALTER TABLE ... DROP COLUMN`으로 지웁니다(SQLite 3.35 이상 필요). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수로 쓰이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
+
 ### 비밀번호 재설정 (운영자)
 ```bash
 cd backend && python -c "from database import get_conn; from werkzeug.security import generate_password_hash as h; c=get_conn(); c.execute('UPDATE studios SET password_hash=? WHERE code=?', (h('새비밀번호8자이상'), '스튜디오코드')); c.commit()"
