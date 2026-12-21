@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS passes (
     pass_type       TEXT NOT NULL DEFAULT 'BOTH',   -- 'BOTH' | 'WEEKLY' | 'PERIOD'
     total_count     INTEGER,                        -- WEEKLY/PERIOD는 NULL
     used_count      INTEGER NOT NULL DEFAULT 0,
-    counted_after_log_id INTEGER,                   -- used_count를 0부터 다시 세기 시작한 시점의 마지막 출석 기록 번호 (NULL이면 처음부터)
+    counted_after_log_id INTEGER,                   -- used_count를 0부터 다시 세기 시작한 시점의 마지막 출석 기록 번호 (NULL이면 처음부터). attendance_logs.id가 AUTOINCREMENT라 번호가 재사용되지 않는다는 전제
     weekly_limit    INTEGER,                        -- WEEKLY 전용 (예: 2, 3)
     start_date      TEXT NOT NULL,
     end_date        TEXT NOT NULL,
