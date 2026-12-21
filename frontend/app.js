@@ -793,8 +793,8 @@ function renderAboutView() {
       ${a.photos.profile ? `<img class="about-avatar" src="${esc(photoUrl(a.photos.profile))}" alt="" />` : ''}
       <h2 style="margin:8px 0 2px; font-size:20px;">${esc(s.name)}</h2>
       ${a.intro_tagline ? `<div style="font-size:13.5px;">${esc(a.intro_tagline)}</div>` : ''}
-      ${contactButtons()}
       ${s.categories ? `<div class="tiny" style="margin-top:4px;">${esc(s.categories)}</div>` : ''}
+      ${contactButtons() && `<div style="display:flex; justify-content:center;">${contactButtons()}</div>`}
     </div>
     ${a.photos.studio.length ? `<div class="about-photos">${a.photos.studio.map(id => `<img src="${esc(photoUrl(id))}" alt="" />`).join('')}</div>` : ''}
     ${section('스튜디오 소개', a.intro_studio)}
@@ -1806,7 +1806,7 @@ function renderMembersTab() {
           <div>
             <strong>${esc(m.name)}</strong> <span class="tiny">${esc(m.phone)}</span>
             <div class="muted" style="margin-top:2px;">
-              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · ${esc(koMonthDay(m.status.paused_at))}부터 홀딩 중` : ''}`}
+              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · 홀딩 시작 ${esc(m.status.paused_at)}` : ''}`}
             </div>
             ${m.last_renewal ? `<div class="tiny" style="color:var(--ok-tx);">최근 재등록: ${esc(m.last_renewal.confirmed_at?.slice(0,10))} (${esc(m.last_renewal.pass_title)})</div>` : ''}
             ${m.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(m.memo)}</div>` : ''}
