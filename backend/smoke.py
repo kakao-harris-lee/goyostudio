@@ -391,6 +391,38 @@ def attendance_manage_check(ca, cb):
           (second, foreign_cancel, cancel, again, used(), extended, kept_after_old, used_of(reset["id"]), used_of(carried["id"])))
 
 
+def trial_expiry_check(ca):
+    anon = new_client()
+    target = (date.today() + timedelta(days=3)).isoformat()
+    mk = lambda title, price, cap, start="10:00": call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": "1,2,3,4,5,6,7", "start_time": start, "capacity": cap, "trial_price": price})[1]["id"]
+    paid_cls, free_cls, soon_cls = mk("만료 유료", 20000, 2), mk("만료 무료", 0, 3), mk("만료 임박반", 20000, 2, "23:59")
+    book = lambda cls, name, day=target: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": "010-5151-5252", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})
+    remaining = lambda cls: next(x["remaining"] for x in call(anon, "GET", "/api/trials/slots", "studio-a")[1]["slots"] if x["class_id"] == cls and x["target_date"] == target)
+    status = lambda tid: call(anon, "POST", f"/api/trials/{tid}/status", "studio-a", {"phone": "01051515252"})[1]["booking"]
+    _, a1 = book(paid_cls, "만료하나")
+    _, a2 = book(paid_cls, "만료둘")
+    full = book(paid_cls, "만료셋")[0]
+    _, reported = book(free_cls, "무료")
+    _, soon = book(soon_cls, "임박", date.today().isoformat())
+    _, c3 = book(mk("만료 입금반", 20000, 3), "입금보고")
+    call(anon, "POST", f"/api/trials/{c3['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})
+    ids = [a1["booking"]["id"], a2["booking"]["id"], reported["booking"]["id"], c3["booking"]["id"]]
+    conn = database.get_conn()
+    conn.execute(f"UPDATE trial_bookings SET requested_at=? WHERE id IN ({','.join('?' * len(ids))})", ((datetime.now() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
+    conn.commit(); conn.close()
+    late_paid = call(anon, "POST", f"/api/trials/{a2['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})[1]["booking"]
+    after = {i: status(i) for i in ids}
+    dash_ids = {t["id"] for t in call(ca, "GET", "/api/dashboard", "studio-a")[1]["trial_bookings"]}
+    check("미입금 체험 신청은 만료 뒤 자리를 차지하지 않는다",
+          full == 409 and a1["booking"]["expires_at"] == (datetime.fromisoformat(a1["booking"]["requested_at"]) + timedelta(hours=24)).isoformat(timespec="seconds")
+          and soon["booking"]["expires_at"] == f"{date.today().isoformat()}T23:59:00" and reported["booking"]["expires_at"] is None
+          and remaining(paid_cls) == 2 and after[a1["booking"]["id"]]["status"] == "EXPIRED" and after[a1["booking"]["id"]]["expires_at"] is None
+          and (late_paid["status"], late_paid["payment_status"]) == ("EXPIRED", "REFUND_NEEDED")
+          and after[reported["booking"]["id"]]["status"] == "REQUESTED" and (after[c3["booking"]["id"]]["status"], after[c3["booking"]["id"]]["payment_status"]) == ("REQUESTED", "PAID_REPORTED")
+          and a1["booking"]["id"] not in dash_ids and a2["booking"]["id"] in dash_ids and reported["booking"]["id"] in dash_ids,
+          (a1, late_paid, after, full))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -633,6 +665,7 @@ def main():
 
     pass_lookup_check(ca, cb)
     attendance_manage_check(ca, cb)
+    trial_expiry_check(ca)
     concurrent_approval_check()
     schema_mismatch_check()
 

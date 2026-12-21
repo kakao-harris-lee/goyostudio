@@ -953,9 +953,13 @@ function renderTrialView() {
     const pg = state.trialResult.payment_guide;
     const reported = b.payment_status === 'PAID_REPORTED';
     const rejected = ['REJECTED', 'CANCELLED'].includes(b.status);
+    const expired = b.status === 'EXPIRED';
     const confirmed = b.status === 'CONFIRMED';
-    const done = !rejected && !confirmed && b.status !== 'REQUESTED';
-    const [badgeCls, badgeText] = rejected ? ['b-over', '신청 취소 · 마감']
+    const done = !rejected && !expired && !confirmed && b.status !== 'REQUESTED';
+    const expiresAt = b.expires_at ? new Date(b.expires_at) : null;
+    const expiresText = expiresAt ? `${expiresAt.getMonth() + 1}월 ${expiresAt.getDate()}일 ${expiresAt.getHours()}시${expiresAt.getMinutes() ? ` ${expiresAt.getMinutes()}분` : ''}` : '';
+    const [badgeCls, badgeText] = expired ? ['b-muted', '자동 취소']
+      : rejected ? ['b-over', '신청 취소 · 마감']
       : confirmed ? ['b-ok', '예약 확정']
       : done ? ['b-muted', '처리 완료']
       : reported ? ['b-ok', '입금 확인 요청 완료'] : ['b-warn', '신청 접수 · 입금 대기'];
@@ -965,7 +969,8 @@ function renderTrialView() {
         <h2 style="margin:10px 0 4px; font-size:18px;">${esc(b.class_title)}</h2>
         <div class="muted">${esc(b.target_date)} ${esc(b.start_time)} · ${esc(b.name)}님 · 체험비 <strong>${won(pg.price)}</strong></div>
         <div class="msg-box" style="margin-top:12px;">
-          ${rejected ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
+          ${expired ? `<div class="notice-box">입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요</div>`
+            : rejected ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
             : confirmed ? `<div class="notice-box">예약이 확정되었어요. 수업 시간에 맞춰 와 주세요.</div>`
             : done ? `<div class="notice-box">체험이 처리 완료됐어요.</div>` : `
           ${renderPaymentButtons(pg.price, pg.bank_info)}
@@ -974,11 +979,12 @@ function renderTrialView() {
               입금자명 <strong>${esc(b.depositor_name)}</strong>으로 확인 요청되었습니다.<br/>
               ${esc(s.instructor_name)} 확인 후 문자로 확정 안내를 드려요!
             </div>` : `
+            ${expiresText ? `<div class="tiny" style="margin-top:8px;">${esc(expiresText)}까지 입금 확인 요청이 없으면 신청이 자동으로 취소돼요</div>` : ''}
             <label>입금자명 (신청자명과 다를 때만 수정)</label>
             <input id="trDepositor" value="${esc(b.name)}" />
             <button class="btn primary block" style="margin-top:10px;" onclick="reportTrialPaid(${b.id})">입금 완료했어요</button>`}`}
         </div>
-        <button class="btn block" style="margin-top:10px;" onclick="state.trialResult=null;state.selectedTrialSlot=null;storeSet(studioKey('goyo_trial'),null);render()">다른 체험 신청하기</button>
+        <button class="btn block" style="margin-top:10px;" onclick="state.trialResult=null;state.selectedTrialSlot=null;storeSet(studioKey('goyo_trial'),null);render()">${expired ? '다시 신청하기' : '다른 체험 신청하기'}</button>
       </div>`;
   }
 
@@ -999,6 +1005,14 @@ function renderTrialView() {
       </div>`;
   }).join('');
 
+  const daySlots = state.trialSlots.filter(sl => sl.target_date === state.trialDate);
+  let nearestHtml = '';
+  if (daySlots.length && daySlots.every(sl => sl.remaining <= 0)) {
+    const picked = Date.parse(state.trialDate);
+    const open = state.trialSlots.filter(sl => sl.remaining > 0).sort((x, y) => Math.abs(Date.parse(x.target_date) - picked) - Math.abs(Date.parse(y.target_date) - picked) || x.target_date.localeCompare(y.target_date))[0];
+    if (open) nearestHtml = `<button type="button" class="btn sm" style="margin-top:8px;" onclick='selectTrialDate(${jsArg(open.target_date)})'>${esc(open.target_date.slice(5).replace('-', '/'))}(${WD_LABELS[open.weekday]})에는 자리가 있어요</button>`;
+  }
+
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '운동 처음'];
   return `
     <div class="card">
@@ -1009,7 +1023,7 @@ function renderTrialView() {
       <label>날짜 *</label>
       <div class="chip-row">${datesHtml}</div>
       <label>수업 *</label>
-      ${slotsHtml || '<div class="muted">날짜를 먼저 골라 주세요. 그날 체험할 수 있는 수업이 나와요.</div>'}`
+      ${slotsHtml || '<div class="muted">날짜를 먼저 골라 주세요. 그날 체험할 수 있는 수업이 나와요.</div>'}${nearestHtml}`
       : '<div class="muted" style="margin-top:10px;">현재 열린 체험 수업이 없어요.</div>'}
       <label>이름 *</label>
       <input id="trName" placeholder="예: 김체험" />
@@ -1386,7 +1400,7 @@ function renderCareTab() {
       : t.payment_status === 'CONFIRMED' ? '<span class="badge b-ok">입금 확인</span>'
       : t.payment_status === 'REFUND_NEEDED' ? '<span class="badge b-over">환불 필요</span>'
       : '<span class="badge b-muted">미입금</span>';
-    const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨' }[t.status] || t.status;
+    const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소' }[t.status] || t.status;
     const tone = state.toneByKey[`tr_${t.id}`] || 'soft';
     const tplCode = t.status === 'REJECTED' ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
     const previewMsg = renderTpl(tplCode, tone, trialTplVars(t));

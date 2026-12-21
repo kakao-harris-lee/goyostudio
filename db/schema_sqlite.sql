@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS trial_bookings (
     privacy_agreed      INTEGER NOT NULL DEFAULT 0,
     liability_agreed    INTEGER NOT NULL DEFAULT 0,
     status              TEXT NOT NULL DEFAULT 'REQUESTED',
-    -- 'REQUESTED' | 'CONFIRMED' | 'REJECTED' | 'ATTENDED' | 'NO_SHOW' | 'CONVERTED' | 'CANCELLED'
+    -- 'REQUESTED' | 'CONFIRMED' | 'REJECTED' | 'ATTENDED' | 'NO_SHOW' | 'CONVERTED' | 'CANCELLED' | 'EXPIRED'
     decision_note       TEXT DEFAULT '',
     converted_member_id INTEGER,
     requested_at        TEXT NOT NULL,

@@ -53,6 +53,7 @@ seed_demo_data(force=False)
 OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
+TRIAL_PAYMENT_HOURS = 24
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
@@ -318,6 +319,37 @@ def get_classes_on_date(conn, studio_id, target_date):
         if wd in wds and date_iso not in closed:
             result.append(dict(r))
     return result
+
+
+def trial_expires_at(t, start_time):
+    if t["status"] != "REQUESTED" or t["payment_status"] != "UNPAID" or t["price"] <= 0:
+        return None
+    by_request = datetime.fromisoformat(t["requested_at"]) + timedelta(hours=TRIAL_PAYMENT_HOURS)
+    return min(by_request, datetime.fromisoformat(f"{t['target_date']}T{start_time}:00"))
+
+
+def expire_unpaid_trials(conn, studio_id):
+    # 쓰기 잠금 안(BEGIN IMMEDIATE)에서 불리면 호출한 쪽이 커밋할 때까지 잠금을 놓지 않는다.
+    caller_owns_transaction = conn.in_transaction
+    now = datetime.now()
+    rows = conn.execute(
+        """
+        SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
+        WHERE t.studio_id = ? AND t.status = 'REQUESTED' AND t.payment_status = 'UNPAID' AND t.price > 0
+        """,
+        (studio_id,),
+    ).fetchall()
+    ids = [t["id"] for t in rows if trial_expires_at(t, t["start_time"]) <= now]
+    for trial_id in ids:
+        conn.execute("UPDATE trial_bookings SET status='EXPIRED', updated_at=? WHERE id=?", (now.isoformat(timespec="seconds"), trial_id))
+    if ids and not caller_owns_transaction:
+        conn.commit()
+
+
+def with_expiry(booking):
+    expires = trial_expires_at(booking, booking["start_time"])
+    booking["expires_at"] = expires.isoformat(timespec="seconds") if expires else None
+    return booking
 
 
 def count_occupied_trials(conn, studio_id, class_id, target_date_iso):
@@ -811,6 +843,7 @@ def studio_endpoint():
 def dashboard():
     conn = get_conn()
     studio = g.studio
+    expire_unpaid_trials(conn, studio["id"])
 
     rows = conn.execute("SELECT * FROM members WHERE studio_id = ? ORDER BY id DESC", (studio["id"],)).fetchall()
     members = [row_to_member_dict(conn, r, studio) for r in rows]
@@ -841,7 +874,7 @@ def dashboard():
         SELECT t.*, c.title AS class_title, c.start_time, c.duration_min
         FROM trial_bookings t
         JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED')
+        WHERE t.studio_id = ? AND (t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED') OR (t.status = 'EXPIRED' AND t.payment_status = 'REFUND_NEEDED'))
           AND NOT (t.status IN ('ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < ? AND t.payment_status != 'REFUND_NEEDED')
         ORDER BY
           CASE t.status WHEN 'REQUESTED' THEN 0 WHEN 'CONFIRMED' THEN 1 WHEN 'ATTENDED' THEN 2 ELSE 3 END,
@@ -1328,6 +1361,7 @@ def update_attendance_class(log_id):
 def trial_slots():
     conn = get_conn()
     studio = g.studio
+    expire_unpaid_trials(conn, studio["id"])
     today = date.today()
     slots = []
     for i in range(0, 14):
@@ -1372,6 +1406,8 @@ def create_trial():
 
     conn = get_conn()
     studio = g.studio
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, studio["id"])
     c = conn.execute("SELECT * FROM classes WHERE id=? AND studio_id=? AND is_active=1 AND allow_trial=1", (class_id, studio["id"])).fetchone()
     if not c:
         conn.close()
@@ -1399,10 +1435,10 @@ def create_trial():
     )
     tid = cur.lastrowid
     conn.commit()
-    booking = dict(conn.execute(
+    booking = with_expiry(dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time, c.duration_min FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
         (tid,),
-    ).fetchone())
+    ).fetchone()))
     conn.close()
     return jsonify({
         "ok": True,
@@ -1424,24 +1460,25 @@ def create_trial():
 def report_trial_paid(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
+    expire_unpaid_trials(conn, g.studio["id"])
     t = guest_trial(conn, trial_id, g.studio, data)
     if not t:
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
-    if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED"):
+    if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"):
         conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
     depositor = str(data.get("depositor_name") or t["name"]).strip()
-    pay_status = "REFUND_NEEDED" if t["status"] in ("REJECTED", "CANCELLED") else "PAID_REPORTED"
+    pay_status = "REFUND_NEEDED" if t["status"] in ("REJECTED", "CANCELLED", "EXPIRED") else "PAID_REPORTED"
     conn.execute(
         "UPDATE trial_bookings SET payment_status=?, depositor_name=?, updated_at=? WHERE id=? AND payment_status='UNPAID'",
         (pay_status, depositor, datetime.now().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
-    updated = dict(conn.execute(
+    updated = with_expiry(dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
         (trial_id,),
-    ).fetchone())
+    ).fetchone()))
     conn.close()
     return jsonify({"ok": True, "booking": updated})
 
@@ -1451,14 +1488,15 @@ def report_trial_paid(trial_id):
 def trial_status(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
+    expire_unpaid_trials(conn, g.studio["id"])
     t = guest_trial(conn, trial_id, g.studio, data)
     if not t:
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
-    booking = dict(conn.execute(
+    booking = with_expiry(dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
         (trial_id,),
-    ).fetchone())
+    ).fetchone()))
     conn.close()
     return jsonify({"ok": True, "booking": booking})
 
@@ -1501,6 +1539,7 @@ def decide_trial(trial_id):
 
     conn = get_conn()
     lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
         conn.close()
@@ -1536,6 +1575,7 @@ def convert_trial_to_member(trial_id):
     data = json_body()
     conn = get_conn()
     lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
     studio = g.studio
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
