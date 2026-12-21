@@ -1232,6 +1232,10 @@ async function decideTrial(trialId, decision, note = '') {
     render();
   } catch (e) {
     toast(e.message);
+    if (e.status === 409) {
+      await loadDashboard();
+      render();
+    }
   }
 }
 
