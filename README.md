@@ -58,6 +58,19 @@ python app.py
 - 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
 - `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
 
+### 요청 제한 (로그인 없는 경로)
+접속 IP(`client_ip()`) 기준이며 강사 로그인이 된 요청은 대상이 아닙니다. 한도를 넘으면 429를 돌려줍니다.
+
+| 경로 | 세는 것 | 한도 | 창 |
+|---|---|---|---|
+| `POST /api/checkin`, `/api/pass/lookup`, `/api/renewals`, `/api/attendance/<id>/class`, `/api/trials/<id>/paid`·`status` | 같은 IP + 스튜디오의 본인 확인 실패(없는 번호·번호 불일치, 성공은 세지 않음, 형식 오류 400도 제외) | 10번 | 10분 안에 10번 실패하면 이후 10분 동안 위 경로 전부 거절(맞는 번호도) |
+| `POST /api/trials` | 같은 IP + 스튜디오의 저장된 체험 신청 | 10건 | 1시간 |
+| `POST /api/register` | 같은 IP + 스튜디오의 저장된 등록 카드 | 20건 | 1시간 |
+| `POST /api/renewals` | 같은 IP + 스튜디오의 저장된 재등록 요청 | 20건 | 1시간 |
+| `GET /api/studios/search` | 같은 IP의 요청 | 30번 | 1분 |
+
+프로세스 메모리 방식이라 서버를 재시작하면 초기화되고, 프로세스를 여러 개 띄우면 프로세스마다 따로 셉니다.
+
 ### 비밀번호 재설정 (운영자)
 ```bash
 cd backend && python -c "from database import get_conn; from werkzeug.security import generate_password_hash as h; c=get_conn(); c.execute('UPDATE studios SET password_hash=? WHERE code=?', (h('새비밀번호8자이상'), '스튜디오코드')); c.commit()"

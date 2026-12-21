@@ -74,6 +74,18 @@ RESERVED_CODES = {"admin", "api", "demo", "goyo-jeju", "login", "logout", "auth"
 # 프로세스 메모리 방식이라 단일 프로세스 전제 (테스트에서 .clear()로 초기화)
 LOGIN_FAILS = {}
 SIGNUP_LOG = {}
+VERIFY_FAILS = {}
+WRITE_LOG = {}
+SEARCH_LOG = {}
+VERIFY_FAIL_MAX = 10
+VERIFY_FAIL_WINDOW_SEC = 600
+VERIFY_LOCK_SEC = 600
+WRITE_LIMITS = {"trial": 10, "register": 20, "renewal": 20}
+WRITE_WINDOW_SEC = 3600
+SEARCH_LIMIT = 30
+SEARCH_WINDOW_SEC = 60
+VERIFY_LOCK_MESSAGE = "확인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요."
+TOO_MANY_MESSAGE = "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
 
 OWNED_ROW_SQL = {
     "classes": "SELECT * FROM classes WHERE id=? AND studio_id=?",
@@ -267,6 +279,61 @@ def studio_api(instructor=False, query_code=False):
 
 def client_ip():
     return request.remote_addr or "unknown"
+
+
+def recent_times(log, key, window):
+    now = time.time()
+    if len(log) > 1000:
+        for k in [k for k, v in log.items() if not v or now - v[-1] >= window]:
+            del log[k]
+    times = [t for t in log.get(key, []) if now - t < window]
+    if times:
+        log[key] = times
+    else:
+        log.pop(key, None)
+    return times
+
+
+def verify_guarded(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        entry = VERIFY_FAILS.get((client_ip(), g.studio["id"]))
+        if entry and entry["locked_until"] > time.time() and not is_logged_in(g.studio):
+            return error_response(VERIFY_LOCK_MESSAGE, 429)
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def note_verify_failure():
+    studio = g.studio
+    if is_logged_in(studio):
+        return
+    now = time.time()
+    key = (client_ip(), studio["id"])
+    if len(VERIFY_FAILS) > 1000:
+        for k in [k for k, v in VERIFY_FAILS.items() if v["locked_until"] <= now and not any(now - t < VERIFY_FAIL_WINDOW_SEC for t in v["times"])]:
+            del VERIFY_FAILS[k]
+    entry = VERIFY_FAILS.setdefault(key, {"times": [], "locked_until": 0})
+    entry["times"] = [t for t in entry["times"] if now - t < VERIFY_FAIL_WINDOW_SEC] + [now]
+    if len(entry["times"]) >= VERIFY_FAIL_MAX:
+        entry["times"] = []
+        entry["locked_until"] = now + VERIFY_LOCK_SEC
+
+
+def write_limited(kind):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            key = (kind, client_ip(), g.studio["id"])
+            exempt = is_logged_in(g.studio)
+            if not exempt and len(recent_times(WRITE_LOG, key, WRITE_WINDOW_SEC)) >= WRITE_LIMITS[kind]:
+                return error_response(TOO_MANY_MESSAGE, 429)
+            response = make_response(fn(*args, **kwargs))
+            if not exempt and response.status_code < 300:
+                WRITE_LOG.setdefault(key, []).append(time.time())
+            return response
+        return wrapper
+    return decorator
 
 
 def guest_trial(conn, trial_id, studio, data):
@@ -529,6 +596,9 @@ def public_studio_endpoint():
 
 @app.route("/api/studios/search")
 def search_studios():
+    if len(recent_times(SEARCH_LOG, client_ip(), SEARCH_WINDOW_SEC)) >= SEARCH_LIMIT:
+        return error_response(TOO_MANY_MESSAGE, 429)
+    SEARCH_LOG.setdefault(client_ip(), []).append(time.time())
     q = request.args.get("q", "").strip()
     if len(q) < 2:
         return jsonify({"studios": []})
@@ -1145,6 +1215,7 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
 # ---------- 슬롯 기반 QR 출석 ----------
 @app.route("/api/checkin", methods=["POST"])
 @studio_api()
+@verify_guarded
 def checkin():
     data = request.get_json(force=True)
     last4 = str(data.get("phone_last4", "")).strip()
@@ -1163,6 +1234,7 @@ def checkin():
 
     if not m:
         conn.close()
+        note_verify_failure()
         return jsonify({"error": "해당 번호의 회원을 찾을 수 없어요."}), 404
 
     lock_for_write(conn)
@@ -1295,6 +1367,7 @@ def checkin():
 
 @app.route("/api/pass/lookup", methods=["POST"])
 @studio_api()
+@verify_guarded
 def lookup_pass():
     data = json_body()
     last4 = data.get("phone_last4")
@@ -1306,11 +1379,13 @@ def lookup_pass():
         rows = conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)).fetchall()
         conn.close()
         if not rows:
+            note_verify_failure()
             return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
         return jsonify({"candidates": [dict(r) for r in rows]})
     member = guest_member(conn, studio, data)
     if not member:
         conn.close()
+        note_verify_failure()
         return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
     res = public_member(row_to_member_dict(conn, member, studio))
     conn.close()
@@ -1319,6 +1394,7 @@ def lookup_pass():
 
 @app.route("/api/attendance/<int:log_id>/class", methods=["POST"])
 @studio_api()
+@verify_guarded
 def update_attendance_class(log_id):
     data = request.get_json(force=True)
     new_cid = data.get("class_id")
@@ -1327,6 +1403,8 @@ def update_attendance_class(log_id):
     if member:
         lock_for_write(conn)
     log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
+    if not member:
+        note_verify_failure()
     if not log or not member or log["member_id"] != member["id"]:
         conn.close()
         return jsonify({"error": "출석 기록을 찾을 수 없어요."}), 404
@@ -1389,6 +1467,7 @@ def trial_slots():
 
 @app.route("/api/trials", methods=["POST"])
 @studio_api()
+@write_limited("trial")
 def create_trial():
     data = request.get_json(force=True)
     name = str(data.get("name", "")).strip()
@@ -1457,6 +1536,7 @@ def create_trial():
 
 @app.route("/api/trials/<int:trial_id>/paid", methods=["POST"])
 @studio_api()
+@verify_guarded
 def report_trial_paid(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
@@ -1464,6 +1544,7 @@ def report_trial_paid(trial_id):
     t = guest_trial(conn, trial_id, g.studio, data)
     if not t:
         conn.close()
+        note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"):
         conn.close()
@@ -1485,6 +1566,7 @@ def report_trial_paid(trial_id):
 
 @app.route("/api/trials/<int:trial_id>/status", methods=["POST"])
 @studio_api()
+@verify_guarded
 def trial_status(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
@@ -1492,6 +1574,7 @@ def trial_status(trial_id):
     t = guest_trial(conn, trial_id, g.studio, data)
     if not t:
         conn.close()
+        note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     booking = with_expiry(dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
@@ -1632,6 +1715,7 @@ def convert_trial_to_member(trial_id):
 # ---------- 등록 카드 / 회원 관리 ----------
 @app.route("/api/register", methods=["POST"])
 @studio_api()
+@write_limited("register")
 def self_register():
     data = request.get_json(force=True)
     name = str(data.get("name", "")).strip()
@@ -1937,6 +2021,8 @@ def product_detail(product_id):
 # ---------- 재등록 요청 & 승인 ----------
 @app.route("/api/renewals", methods=["POST"])
 @studio_api()
+@verify_guarded
+@write_limited("renewal")
 def create_renewal_request():
     data = json_body()
     member_id = data.get("member_id")
@@ -1948,6 +2034,7 @@ def create_renewal_request():
     m = guest_member(conn, studio, data)
     if not m:
         conn.close()
+        note_verify_failure()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
 
     lock_for_write(conn)

@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from datetime import date, datetime, timedelta
 
 import database
@@ -22,6 +23,8 @@ BANNED_KEYS = ("password_hash",)
 def check(name, ok, detail=""):
     RESULTS.append(bool(ok))
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -> {detail}" if not ok and detail else ""))
+    for log in (goyo.VERIFY_FAILS, goyo.WRITE_LOG, goyo.SEARCH_LOG):
+        log.clear()
 
 
 def call(client, method, path, code=None, body=None):
@@ -423,6 +426,42 @@ def trial_expiry_check(ca):
           (a1, late_paid, after, full))
 
 
+def request_limit_check(ca, cb):
+    anon = new_client()
+    _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "제한 회원", "phone": "010-1313-8484", "pass_type": "BOTH", "total_count": 5})
+    call(cb, "POST", "/api/members", "studio-b", {"name": "제한 타스튜디오", "phone": "010-1313-8484", "pass_type": "BOTH", "total_count": 5})
+    used = lambda: next(x["used_count"] for x in call(ca, "GET", "/api/backup", "studio-a")[1]["passes"] if x["member_id"] == m["id"])
+    guess = lambda last4: call(anon, "POST", "/api/checkin", "studio-a", {"phone_last4": last4, "class_id": None, "class_id_explicit": True})[0]
+    lookup = lambda: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8484", "member_id": m["id"]})[0]
+
+    malformed = [call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "12a4"})[0] for _ in range(12)]
+    many_ok = [lookup() for _ in range(12)]
+    wrong = [guess("0001") for _ in range(10)]
+    locked = [guess("8484"), lookup(), call(anon, "POST", "/api/checkin", "studio-a", {"member_id": m["id"], "phone_last4": "0002"})[0]]
+    other_studio = call(anon, "POST", "/api/checkin", "studio-b", {"phone_last4": "8484"})[0]
+    before = used()
+    for entry in goyo.VERIFY_FAILS.values():
+        entry["locked_until"] = time.time() - 1
+    released = guess("8484")
+    check("뒤 4자리를 계속 틀리면 그 스튜디오의 출석·조회가 잠긴다",
+          malformed == [400] * 12 and many_ok == [200] * 12 and wrong == [404] * 10 and locked == [429] * 3 and other_studio == 200
+          and before == 0 and released == 200 and used() == 1, (malformed, many_ok, wrong, locked, other_studio, before, released, used()))
+
+    goyo.WRITE_LOG.clear()
+    _, cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "한도반", "weekdays": "1,2,3,4,5,6,7", "start_time": "11:00", "capacity": 30, "trial_price": 0})
+    day = (date.today() + timedelta(days=2)).isoformat()
+    trial = lambda: call(anon, "POST", "/api/trials", "studio-a", {"name": "한도", "phone": "010-8282-8383", "class_id": cls["id"], "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
+    invalid = [call(anon, "POST", "/api/trials", "studio-a", {"name": ""})[0] for _ in range(12)]
+    trials = [trial() for _ in range(11)]
+    register = lambda: call(anon, "POST", "/api/register", "studio-a", {"name": "한도", "phone": "010-8282-8484", "privacy_agreed": True, "liability_agreed": True})[0]
+    registers = [register() for _ in range(21)]
+    searches = [call(anon, "GET", "/api/studios/search?q=스튜", None)[0] for _ in range(31)]
+    saved = call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]
+    check("체험 신청·등록 카드는 시간당 한도를 넘으면 429이고 저장되지 않는다",
+          invalid == [400] * 12 and trials == [201] * 10 + [429] and registers == [201] * 20 + [429] and searches == [200] * 30 + [429]
+          and len([t for t in saved if t["name"] == "한도"]) == 10, (invalid, trials, registers, searches))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -666,6 +705,7 @@ def main():
     pass_lookup_check(ca, cb)
     attendance_manage_check(ca, cb)
     trial_expiry_check(ca)
+    request_limit_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()
 
