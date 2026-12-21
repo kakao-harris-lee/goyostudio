@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (11 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (12 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,3 +198,23 @@ CREATE TABLE IF NOT EXISTS pass_products (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pass_products_studio ON pass_products(studio_id, is_active, sort_order);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id              INTEGER NOT NULL,
+    member_id              INTEGER,                     -- 체험비는 NULL, 회원이 지워져도 기록은 남음
+    member_name            TEXT NOT NULL,               -- 그 시점 이름 복사
+    kind                   TEXT NOT NULL,               -- 'REGISTER' | 'RENEWAL' | 'EXTEND' | 'TRIAL'
+    product_title          TEXT NOT NULL,
+    amount                 INTEGER NOT NULL,            -- 환불은 음수
+    payment_method         TEXT NOT NULL,               -- 'TRANSFER' | 'CARD' | 'CASH'
+    paid_at                TEXT NOT NULL,
+    cash_receipt_status    TEXT NOT NULL DEFAULT 'NONE', -- 'NONE' | 'NEEDED' | 'ISSUED'
+    cash_receipt_issued_at TEXT,
+    renewal_request_id     INTEGER,
+    trial_booking_id       INTEGER,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_studio ON payments(studio_id, paid_at);

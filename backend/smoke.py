@@ -141,16 +141,35 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t2id}/refunded", code)
     _, stat = call(c, "POST", f"/api/trials/{t2id}/status", code, {"phone": "010-9999-1020"})
     call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
-    _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "amount": 0})
+    _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "payment_method": "TRANSFER"})
     check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
           st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and conv["cash_receipt_notice"]
           and (conv["member"]["pass"]["pass_type"], conv["member"]["pass"]["weekly_limit"]) == ("WEEKLY", 2), (bad_paid, paid, conv))
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
+    _, t4 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "환불체험"})
+    t4id = t4["booking"]["id"]
+    call(c, "POST", f"/api/trials/{t4id}/paid", code, {"phone": "010-9999-1020"})
+    call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "CONFIRMED"})
+    call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "REJECTED"})
+    call(c, "POST", f"/api/trials/{t4id}/refunded", code)
+    payments = lambda: call(c, "GET", "/api/backup", code)[1]["payments"]
+    trial_lines = [(x["kind"], x["amount"], x["payment_method"], x["member_id"], x["member_name"], x["cash_receipt_status"]) for x in payments() if x["trial_booking_id"] == t4id]
+    check(f"[{label}] 체험비: 확정 때 TRIAL 한 줄, 환불 완료 때 같은 금액의 음수 한 줄(합계 0)",
+          len(trial_lines) == 2 and trial_lines[0][0] == "TRIAL" and trial_lines[0][1] > 0 and trial_lines[1][1] == -trial_lines[0][1]
+          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE", trial_lines)
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
     check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    ren_line = [x for x in payments() if x["renewal_request_id"] == ren["renewal"]["id"]]
+    receipt_ids = [x["id"] for x in call(c, "GET", "/api/dashboard", code)[1]["cash_receipts"]]
+    issued = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]
+    again = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]
+    after_ids = [x["id"] for x in call(c, "GET", "/api/dashboard", code)[1]["cash_receipts"]]
+    check(f"[{label}] 재등록 승인 → RENEWAL 결제 한 줄, 현금영수증 할 일에 나왔다가 발급 완료 뒤 사라짐(재발급 400)",
+          len(ren_line) == 1 and (ren_line[0]["kind"], ren_line[0]["amount"], ren_line[0]["payment_method"], ren_line[0]["product_title"], ren_line[0]["member_id"]) == ("RENEWAL", 220000, "TRANSFER", "10회권", mid)
+          and ren_line[0]["id"] in receipt_ids and issued == 200 and again == 400 and ren_line[0]["id"] not in after_ids, (ren_line, receipt_ids, issued, again))
     _, fm = call(c, "POST", "/api/members", code, {"name": f"{label} 상품검증", "phone": "010-7777-9999", "pass_type": "BOTH", "total_count": 10})
     conn = database.get_conn()
     conn.execute("INSERT INTO pass_products (studio_id, title, pass_type, total_count, days, price, is_active) SELECT studio_id, '비활성', 'BOTH', 5, 30, 1, 0 FROM pass_products WHERE id=?", (pid["10회권"],))
@@ -190,6 +209,9 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 상품 수정·숨김(공개 목록에서 빠짐)·삭제 뒤에도 접수된 재등록은 원래 값으로 승인",
           edited["price"] == 150000 and dup_edit == 400 and hidden["is_active"] == 0 and not hidden_listed and gone == 200
           and appr_gone["member"]["pass"]["total_count"] == 13 and appr_gone["member"]["pass"]["title"] == "삭제될 3회권", (edited, dup_edit, hidden, appr_gone))
+    call(c, "DELETE", f"/api/members/{dm2['id']}", code)
+    kept = [x for x in payments() if x["member_name"] == f"{label} 삭제상품"]
+    check(f"[{label}] 회원을 삭제해도 결제 줄은 남고 member_id만 NULL", len(kept) == 1 and kept[0]["member_id"] is None, kept)
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
         conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
@@ -213,7 +235,7 @@ def scenario(label, c, code, demo):
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
     check(f"[{label}] 템플릿 18개 · 수정 → 복원", len(tpls) == 18 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
 
-    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"]}
+    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
 
 def snapshot(c, code):
@@ -311,7 +333,7 @@ def main():
         ("POST", "/api/attendance/1/makeup", None), ("GET", "/api/templates", None), ("POST", "/api/templates", {}),
         ("PUT", "/api/templates/1", {}), ("DELETE", "/api/templates/1", None), ("POST", "/api/templates/1/reset", None),
         ("POST", "/api/contact", {"member_id": 1}), ("GET", "/api/backup", None), ("POST", "/api/auth/password", {}),
-        ("POST", "/api/products", {}), ("PUT", "/api/products/1", {}), ("DELETE", "/api/products/1", None),
+        ("POST", "/api/payments/1/cash-receipt-issued", None), ("POST", "/api/products", {}), ("PUT", "/api/products/1", {}), ("DELETE", "/api/products/1", None),
     ]
     anon = new_client()
     codes = {(m, p): call(anon, m, p, "studio-a", b)[0] for m, p, b in instructor_calls}
@@ -379,6 +401,7 @@ def main():
         ("POST", f"/api/attendance/{ids['log']}/makeup", None), ("POST", f"/api/attendance/{ids['log']}/class", {"class_id": ids["class"], "member_id": ids["member"], "phone_last4": "1234"}),
         ("PUT", f"/api/templates/{ids['template']}", {"body": "해킹"}), ("DELETE", f"/api/templates/{ids['template']}", None),
         ("POST", f"/api/templates/{ids['template']}/reset", None),
+        ("POST", f"/api/payments/{ids['payment']}/cash-receipt-issued", None),
         ("PUT", f"/api/products/{ids['product']}", {"title": "해킹"}), ("DELETE", f"/api/products/{ids['product']}", None),
     ]
     res = {(m, p): call(cb, m, p, "studio-b", b)[0] for m, p, b in attempts}

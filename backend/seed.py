@@ -199,6 +199,14 @@ def seed_demo_data(force=False):
             (studio_id, mid, pid, cid, sdate, ts, st, ded, note),
         )
 
+    cur.execute(
+        """
+        INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status)
+        VALUES (?, ?, ?, 'REGISTER', '10회권', 220000, 'TRANSFER', ?, 'NEEDED')
+        """,
+        (studio_id, member_ids[0], members_data[0][0], f"{d(-2)}T10:20:00"),
+    )
+
     # 샘플 1회 체험 신청 (입금 보고 상태 — 강사 수락/거절 즉시 테스트)
     trial_date = _next_date_for_weekdays(today, "1,2,3,4,5,6")
     cur.execute(

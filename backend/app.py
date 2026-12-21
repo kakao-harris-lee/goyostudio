@@ -74,6 +74,7 @@ OWNED_ROW_SQL = {
     "attendance_logs": "SELECT * FROM attendance_logs WHERE id=? AND studio_id=?",
     "message_templates": "SELECT * FROM message_templates WHERE id=? AND studio_id=?",
     "pass_products": "SELECT * FROM pass_products WHERE id=? AND studio_id=?",
+    "payments": "SELECT * FROM payments WHERE id=? AND studio_id=?",
 }
 
 
@@ -94,6 +95,21 @@ def week_bounds(target_date):
 
 def get_owned(conn, table, row_id, studio_id):
     return conn.execute(OWNED_ROW_SQL[table], (row_id, studio_id)).fetchone()
+
+
+PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
+
+
+def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
+    needs_receipt = method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
+    conn.execute(
+        """
+        INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (studio_id, member_id, member_name, kind, product_title, amount, method, datetime.now().isoformat(timespec="seconds"),
+         "NEEDED" if needs_receipt else "NONE", renewal_request_id, trial_booking_id),
+    )
 
 
 def find_active_product(conn, studio_id, product_id):
@@ -793,6 +809,11 @@ def dashboard():
         (studio["id"],),
     ).fetchall()
 
+    cash_receipt_rows = conn.execute(
+        "SELECT id, member_name, product_title, kind, amount, payment_method, paid_at FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED' ORDER BY paid_at, id",
+        (studio["id"],),
+    ).fetchall()
+
     today_checkins = conn.execute(
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
@@ -826,6 +847,7 @@ def dashboard():
         "classes": [dict(c) for c in classes_rows],
         "templates": [dict(tp) for tp in tpl_rows],
         "products": [dict(p) for p in product_rows],
+        "cash_receipts": [dict(r) for r in cash_receipt_rows],
         "members": members,
     })
 
@@ -1364,6 +1386,8 @@ def mark_trial_refunded(trial_id):
         "UPDATE trial_bookings SET payment_status='REFUNDED', updated_at=? WHERE id=?",
         (datetime.now().isoformat(timespec="seconds"), trial_id),
     )
+    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ?", (trial_id,)).fetchone():
+        record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", -t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
@@ -1401,6 +1425,8 @@ def decide_trial(trial_id):
         "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
         (decision, pay_status, note, datetime.now().isoformat(timespec="seconds"), trial_id),
     )
+    if pay_status == "CONFIRMED" and t["payment_status"] != "CONFIRMED" and t["price"] > 0:
+        record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
@@ -1428,6 +1454,11 @@ def convert_trial_to_member(trial_id):
         conn.close()
         return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
 
+    pay_method = data.get("payment_method")
+    if pay_method not in PAYMENT_METHODS:
+        conn.close()
+        return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
+
     digits = re.sub(r"\D", "", t["phone"])
     last4 = digits[-4:]
     cur = conn.execute(
@@ -1442,7 +1473,6 @@ def convert_trial_to_member(trial_id):
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
     amount = product["price"]
-    pay_method = str(data.get("payment_method", "TRANSFER")).upper()
     today_d = date.today()
     end_s = (today_d + timedelta(days=days)).isoformat()
 
@@ -1457,6 +1487,7 @@ def convert_trial_to_member(trial_id):
         "UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?",
         (mid, datetime.now().isoformat(timespec="seconds"), trial_id),
     )
+    record_payment(conn, studio["id"], mid, t["name"], "REGISTER", title, amount, pay_method, trial_booking_id=trial_id)
     conn.commit()
     m = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio)
     conn.close()
@@ -1845,6 +1876,8 @@ def approve_renewal(renewal_id):
 
     now_iso = datetime.now().isoformat(timespec="seconds")
     conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=? WHERE id=?", (now_iso, renewal_id))
+    member_row = conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone()
+    record_payment(conn, studio["id"], r["member_id"], member_row["name"], "RENEWAL", r["pass_title"], int(r["amount"] or 0), r["payment_method"], renewal_request_id=renewal_id)
     conn.commit()
     member_info = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone(), studio)
     conn.close()
@@ -1856,6 +1889,26 @@ def approve_renewal(renewal_id):
         "cash_receipt_notice": cash_notice,
         "amount": int(r["amount"] or 0),
     })
+
+
+@app.route("/api/payments/<int:payment_id>/cash-receipt-issued", methods=["POST"])
+@studio_api(instructor=True)
+def mark_cash_receipt_issued(payment_id):
+    conn = get_conn()
+    payment = get_owned(conn, "payments", payment_id, g.studio["id"])
+    if not payment:
+        conn.close()
+        return error_response("결제 내역을 찾을 수 없어요.", 404)
+    if payment["cash_receipt_status"] != "NEEDED":
+        conn.close()
+        return error_response("발급이 필요한 결제가 아니에요.", 400)
+    conn.execute(
+        "UPDATE payments SET cash_receipt_status='ISSUED', cash_receipt_issued_at=? WHERE id=?",
+        (datetime.now().isoformat(timespec="seconds"), payment_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/renewals/<int:renewal_id>/reject", methods=["POST"])
@@ -2063,6 +2116,7 @@ def backup_json():
         "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=?", (sid,)).fetchall()],
         "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=?", (sid,)).fetchall()],
         "pass_products": [dict(r) for r in conn.execute("SELECT * FROM pass_products WHERE studio_id=?", (sid,)).fetchall()],
+        "payments": [dict(r) for r in conn.execute("SELECT * FROM payments WHERE studio_id=?", (sid,)).fetchall()],
         "photo_count": conn.execute("SELECT COUNT(*) FROM studio_photos WHERE studio_id=?", (sid,)).fetchone()[0],
     }
     conn.close()

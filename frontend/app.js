@@ -1007,8 +1007,6 @@ async function submitConvertTrial() {
       name: res.member.name,
       phone: res.member.phone,
       msg: renderTpl('RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
-      cashNotice: res.cash_receipt_notice,
-      amount: opt.price,
     };
     toast(`${res.member.name}님이 정식 회원으로 전환됐어요!`);
     await loadDashboard();
@@ -1027,8 +1025,6 @@ async function approveRenewal(renewalId, memberName, phone) {
       name: memberName,
       phone,
       msg: renderTpl('RENEWAL_DONE', 'soft', { name: m.name, remain: m.status.remain_text, end_date: m.status.end_date }),
-      cashNotice: res.cash_receipt_notice,
-      amount: res.amount,
     };
     toast(`${memberName}님 연장 승인 완료!`);
     await loadDashboard();
@@ -1049,6 +1045,17 @@ function isActiveTrial(t) {
   return ['REQUESTED', 'CONFIRMED', 'ATTENDED'].includes(t.status) || t.payment_status === 'REFUND_NEEDED';
 }
 
+async function issueCashReceipt(paymentId) {
+  if (!confirm('현금영수증을 발급하셨나요?')) return;
+  try {
+    await api(`/api/payments/${paymentId}/cash-receipt-issued`, { method: 'POST' });
+    await loadDashboard();
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 function renderCareTab() {
   const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
 
@@ -1058,10 +1065,6 @@ function renderCareTab() {
         <strong style="color:var(--sage);">${esc(state.lastApprovalBanner.title || `${state.lastApprovalBanner.name}님 승인 완료`)}</strong>
         <button class="btn xs" onclick="state.lastApprovalBanner=null;render()">닫기</button>
       </div>
-      ${state.lastApprovalBanner.cashNotice ? `
-        <div class="tax-box">
-          <strong>현금영수증 확인:</strong> ${won(state.lastApprovalBanner.amount)} (10만 원 이상 현금/계좌이체) → 수령일로부터 <strong>5일 이내 발급</strong> 필요 (고객 번호 미확인 시 무기명 자진발급 가능)
-        </div>` : ''}
       <div class="msg-box">${esc(state.lastApprovalBanner.msg)}</div>
       <div class="btn-row">
         <button class="btn primary sm" onclick='sendText("SMS",${jsArg(state.lastApprovalBanner.phone)},${jsArg(state.lastApprovalBanner.msg)})'>안내 문자</button>
@@ -1153,6 +1156,29 @@ function renderCareTab() {
       </div>`;
   }).join('');
 
+  const today = state.dashboard.today;
+  const monthDay = iso => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+  const cashReceiptCards = state.dashboard.cash_receipts.map(c => {
+    const paidDay = c.paid_at.slice(0, 10);
+    const due = new Date(`${paidDay}T00:00:00`);
+    due.setDate(due.getDate() + 5);
+    const dueIso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
+    return `
+      <div class="card accent">
+        <div class="row">
+          <div>
+            <strong style="color:var(--sage);">현금영수증 발급 · ${esc(c.member_name)}</strong>
+            <div style="font-size:12px; margin-top:2px;">${esc(c.product_title)} · ${won(c.amount)} · ${esc(PAY_LABELS[c.payment_method] || c.payment_method)}</div>
+            <div class="tiny">${monthDay(paidDay)} 수령 · ${monthDay(dueIso)}까지 발급</div>
+          </div>
+          ${dueIso < today ? '<span class="badge b-over">기한 지남</span>' : ''}
+        </div>
+        <div class="btn-row">
+          <button class="btn primary sm" onclick="issueCashReceipt(${c.id})">발급 완료</button>
+        </div>
+      </div>`;
+  }).join('');
+
   const careCards = care_list.map(m => {
     const tone = state.toneByKey[`m_${m.id}`] || 'soft';
     const msg = renderTpl('CARE_OVERDUE', tone, {
@@ -1204,6 +1230,7 @@ function renderCareTab() {
     ${pendingBanner}
     ${pausedCards ? `<div class="sec-title">홀딩 중 방문</div>${pausedCards}` : ''}
     ${renewalCards ? `<div class="sec-title">재등록 입금 확인</div>${renewalCards}` : ''}
+    ${cashReceiptCards ? `<div class="sec-title">현금영수증 발급</div>${cashReceiptCards}` : ''}
     ${trialCards ? `<div class="sec-title">1회 체험 신청 · 진행</div>${trialCards}` : ''}
     <div class="sec-title">만료 임박 · 만료 후 케어</div>
     ${careCards || '<div class="card muted" style="text-align:center;">오늘 챙길 만료 회원이 없어요 :)</div>'}
