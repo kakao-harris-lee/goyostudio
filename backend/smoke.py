@@ -335,6 +335,44 @@ def pass_lookup_check(ca, cb):
           and "제3자" not in json.dumps([again, ren_res, checked]), (found, picked, wrong, bad, odd_ids, checked))
 
 
+def attendance_manage_check(ca, cb):
+    today = date.today()
+    iso = lambda n: (today - timedelta(days=n)).isoformat()
+    _, c1 = call(ca, "POST", "/api/classes", "studio-a", {"title": "명단 하나", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})
+    _, c2 = call(ca, "POST", "/api/classes", "studio-a", {"title": "명단 둘", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:30"})
+    _, off = call(ca, "POST", "/api/classes", "studio-a", {"title": "내일만", "weekdays": str((today + timedelta(days=1)).isoweekday()), "start_time": "04:00"})
+    _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "명단 회원", "phone": "010-1212-7373", "pass_type": "BOTH", "total_count": 5})
+    _, pend = call(new_client(), "POST", "/api/register", "studio-a", {"name": "명단 대기", "phone": "010-1212-7474", "privacy_agreed": True, "liability_agreed": True})
+    _, foreign = call(cb, "POST", "/api/members", "studio-b", {"name": "타 스튜디오", "phone": "010-1212-7575", "pass_type": "BOTH", "total_count": 5})
+    logs = lambda: len(call(ca, "GET", "/api/backup", "studio-a")[1]["attendance_logs"])
+    used = lambda: next(x["used_count"] for x in call(ca, "GET", "/api/backup", "studio-a")[1]["passes"] if x["member_id"] == m["id"])
+    roster = lambda day=None: call(ca, "GET", "/api/attendance/roster" + (f"?date={day}" if day else ""), "studio-a")
+    manual = lambda mid, day, cid: call(ca, "POST", "/api/attendance/manual", "studio-a", {"member_id": mid, "date": day, "class_id": cid})
+    attendees = lambda day, cid: [x["member_id"] for k in roster(day)[1]["classes"] if k["id"] == cid for x in k["attendees"]]
+
+    before = logs()
+    rejected = [manual(m["id"], iso(7), c1["id"])[0], manual(m["id"], iso(0), off["id"])[0], manual(pend["member"]["id"], iso(0), c1["id"])[0], manual(foreign["id"], iso(0), c1["id"])[0], manual(m["id"], "아무날", c1["id"])[0]]
+    check("수동 출석 거절: 8일 전·그날 열리지 않은 수업·승인 대기 회원은 400/409, 다른 스튜디오 회원은 404, 기록 없음",
+          rejected == [400, 400, 409, 404, 400] and logs() == before, rejected)
+
+    ok_today = manual(m["id"], iso(0), c1["id"])
+    dup = manual(m["id"], iso(0), c1["id"])
+    ok_past = manual(m["id"], iso(2), c1["id"])
+    check("강사 수동 출석: 명단에 나오고 QR 출석처럼 1회 차감, 같은 수업 재처리는 409(차감 없음), 지난 날짜도 그 날짜 명단에, 7일 밖 명단은 400, 로그인 없이는 401",
+          ok_today[0] == 200 and ok_today[1]["check_status"] == "NORMAL" and dup[0] == 409 and ok_past[0] == 200 and used() == 2
+          and attendees(None, c1["id"]) == [m["id"]] and attendees(iso(2), c1["id"]) == [m["id"]]
+          and roster(iso(7))[0] == 400 and call(new_client(), "GET", "/api/attendance/roster", "studio-a")[0] == 401, (ok_today, dup, ok_past, used()))
+
+    second = manual(m["id"], iso(0), c2["id"])
+    log_id = ok_today[1]["log_id"]
+    foreign_cancel = call(cb, "DELETE", f"/api/attendance/{log_id}", "studio-b")[0]
+    cancel = call(ca, "DELETE", f"/api/attendance/{log_id}", "studio-a")[0]
+    again = call(ca, "DELETE", f"/api/attendance/{log_id}", "studio-a")[0]
+    check("출석 취소: 차감이 한 번만 돌아오고 명단에서 사라짐, 다른 스튜디오 기록과 두 번째 취소는 404",
+          (second[0], foreign_cancel, cancel, again) == (200, 404, 200, 404) and used() == 2 and attendees(None, c1["id"]) == [] and attendees(None, c2["id"]) == [m["id"]],
+          (second, foreign_cancel, cancel, again, used()))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -576,6 +614,7 @@ def main():
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
     pass_lookup_check(ca, cb)
+    attendance_manage_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()
 

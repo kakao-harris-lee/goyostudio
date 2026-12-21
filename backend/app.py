@@ -359,8 +359,8 @@ def count_today_visits(conn, member_id, date_iso):
     return row["cnt"]
 
 
-def evaluate_member(conn, member_row, pass_row, studio_row):
-    today = date.today()
+def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
+    today = today or date.today()
     if not pass_row:
         return {"state": "PENDING", "label": "등록 확인 대기", "remain": None, "remain_text": "-", "end_date": "-", "pass_type": "BOTH"}
 
@@ -1046,6 +1046,69 @@ def monthly_schedule():
     return jsonify({"month": month, "sessions": sessions})
 
 
+def record_attendance(conn, studio, m, p, ev_before, selected_class, session_date, now_iso, note_suffix=""):
+    session_iso = session_date.isoformat()
+    selected_cid = selected_class["id"] if selected_class else None
+    class_prefix = f"[{selected_class['title']} {selected_class['start_time']}] " if selected_class else "[자율/기타] "
+    ptype = p["pass_type"] or "BOTH"
+    deducted = 0
+
+    if ev_before["state"] == "PAUSED":
+        note = class_prefix + HOLD_VISIT_NOTE
+        result_state = "OVERDUE_VISIT"
+        message = f"지금은 홀딩 중이에요. 다시 다니시려면 {studio['instructor_name']}께 홀딩 해제를 요청해 주세요. (차감 없음)"
+    elif ev_before["state"] == "OVERDUE":
+        note = class_prefix + f"만료 후 방문 ({ev_before['end_date']} 기준)"
+        result_state = "OVERDUE_VISIT"
+        message = f"기존 기간이 {ev_before['end_date']} 종료되었어요. 보강/연장은 {studio['instructor_name']}과 확인해 주세요."
+    elif ptype == "WEEKLY":
+        wlim = p["weekly_limit"] or 2
+        week_used = count_week_visits(conn, m["id"], session_date)
+        if week_used >= wlim:
+            result_state = "OVERDUE_VISIT"
+            note = class_prefix + f"주 {wlim}회 한도 초과 ({week_used + 1}번째 방문)"
+            message = f"이번 주 {wlim}회 횟수를 모두 사용했어요. 보강/추가 여부는 {studio['instructor_name']}과 확인해 주세요."
+        else:
+            result_state = "EXPIRING" if ev_before["state"] == "EXPIRING" else "NORMAL"
+            note = class_prefix + f"주 {wlim}회 정기권 ({week_used + 1}/{wlim}회)"
+            message = f"이번 주 {week_used + 1}/{wlim}회 출석 완료 · 만료일 {ev_before['end_date']}"
+            if result_state == "EXPIRING":
+                message = "곧 종료돼요! " + message
+    elif ptype == "PERIOD":
+        result_state = "EXPIRING" if ev_before["state"] == "EXPIRING" else "NORMAL"
+        note = class_prefix + "자유 기간권 출석"
+        message = f"자유 이용 출석 완료 · 만료일 {ev_before['end_date']}"
+        if result_state == "EXPIRING":
+            message = "곧 종료돼요! " + message
+    else:
+        new_used = p["used_count"] + 1
+        conn.execute("UPDATE passes SET used_count=? WHERE id=?", (new_used, p["id"]))
+        p_after = conn.execute("SELECT * FROM passes WHERE id=?", (p["id"],)).fetchone()
+        ev_after = evaluate_member(conn, m, p_after, studio, session_date)
+        result_state = "EXPIRING" if ev_after["state"] in ("EXPIRING", "OVERDUE") else "NORMAL"
+        deducted = 1
+        note = class_prefix + ("만료 임박 출석" if result_state == "EXPIRING" else "정상 출석")
+        message = (
+            f"곧 종료돼요! 잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
+            if result_state == "EXPIRING"
+            else f"잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
+        )
+
+    if note_suffix:
+        note += note_suffix
+    cur = conn.execute(
+        """
+        INSERT INTO attendance_logs (studio_id, member_id, pass_id, class_id, session_date, checked_at, check_status, count_deducted, note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (studio["id"], m["id"], p["id"], selected_cid, session_iso, now_iso, result_state, deducted, note),
+    )
+    today_cnt = count_today_visits(conn, m["id"], session_iso)
+    if today_cnt >= 2 and result_state in ("NORMAL", "EXPIRING"):
+        message += f" · 오늘 {today_cnt}번째 수업"
+    return {"log_id": cur.lastrowid, "check_status": result_state, "count_deducted": deducted, "message": message, "today_visit_count": today_cnt}
+
+
 # ---------- 슬롯 기반 QR 출석 ----------
 @app.route("/api/checkin", methods=["POST"])
 @studio_api()
@@ -1176,62 +1239,8 @@ def checkin():
                     "checked_at": recent_free["checked_at"],
                 })
 
-    class_prefix = f"[{selected_class['title']} {selected_class['start_time']}] " if selected_class else "[자율/기타] "
-    ptype = p["pass_type"] or "BOTH"
-    deducted = 0
-
-    if ev_before["state"] == "PAUSED":
-        note = class_prefix + HOLD_VISIT_NOTE
-        result_state = "OVERDUE_VISIT"
-        message = f"지금은 홀딩 중이에요. 다시 다니시려면 {studio['instructor_name']}께 홀딩 해제를 요청해 주세요. (차감 없음)"
-    elif ev_before["state"] == "OVERDUE":
-        note = class_prefix + f"만료 후 방문 ({ev_before['end_date']} 기준)"
-        result_state = "OVERDUE_VISIT"
-        message = f"기존 기간이 {ev_before['end_date']} 종료되었어요. 보강/연장은 {studio['instructor_name']}과 확인해 주세요."
-    elif ptype == "WEEKLY":
-        wlim = p["weekly_limit"] or 2
-        week_used = count_week_visits(conn, m["id"], today)
-        if week_used >= wlim:
-            result_state = "OVERDUE_VISIT"
-            note = class_prefix + f"주 {wlim}회 한도 초과 ({week_used + 1}번째 방문)"
-            message = f"이번 주 {wlim}회 횟수를 모두 사용했어요. 보강/추가 여부는 {studio['instructor_name']}과 확인해 주세요."
-        else:
-            result_state = "EXPIRING" if ev_before["state"] == "EXPIRING" else "NORMAL"
-            note = class_prefix + f"주 {wlim}회 정기권 ({week_used + 1}/{wlim}회)"
-            message = f"이번 주 {week_used + 1}/{wlim}회 출석 완료 · 만료일 {ev_before['end_date']}"
-            if result_state == "EXPIRING":
-                message = "곧 종료돼요! " + message
-    elif ptype == "PERIOD":
-        result_state = "EXPIRING" if ev_before["state"] == "EXPIRING" else "NORMAL"
-        note = class_prefix + "자유 기간권 출석"
-        message = f"자유 이용 출석 완료 · 만료일 {ev_before['end_date']}"
-        if result_state == "EXPIRING":
-            message = "곧 종료돼요! " + message
-    else:
-        new_used = p["used_count"] + 1
-        conn.execute("UPDATE passes SET used_count=? WHERE id=?", (new_used, p["id"]))
-        p_after = conn.execute("SELECT * FROM passes WHERE id=?", (p["id"],)).fetchone()
-        ev_after = evaluate_member(conn, m, p_after, studio)
-        result_state = "EXPIRING" if ev_after["state"] in ("EXPIRING", "OVERDUE") else "NORMAL"
-        deducted = 1
-        note = class_prefix + ("만료 임박 출석" if result_state == "EXPIRING" else "정상 출석")
-        message = (
-            f"곧 종료돼요! 잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
-            if result_state == "EXPIRING"
-            else f"잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
-        )
-
-    cur = conn.execute(
-        """
-        INSERT INTO attendance_logs (studio_id, member_id, pass_id, class_id, session_date, checked_at, check_status, count_deducted, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (studio["id"], m["id"], p["id"], selected_cid, today_iso, now_iso, result_state, deducted, note),
-    )
-    log_id = cur.lastrowid
-    today_cnt = count_today_visits(conn, m["id"], today_iso)
-    if today_cnt >= 2 and result_state in ("NORMAL", "EXPIRING"):
-        message += f" · 오늘 {today_cnt}번째 수업"
+    rec = record_attendance(conn, studio, m, p, ev_before, selected_class, today, now_iso)
+    log_id, result_state, deducted, message, today_cnt = rec["log_id"], rec["check_status"], rec["count_deducted"], rec["message"], rec["today_visit_count"]
 
     conn.commit()
     member_info = public_member(row_to_member_dict(conn, m, studio))
@@ -2086,6 +2095,107 @@ def history():
         },
         "logs": logs,
     })
+
+
+def parse_recent_date(value):
+    try:
+        d = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return d if date.today() - timedelta(days=6) <= d <= date.today() else None
+
+
+@app.route("/api/attendance/roster")
+@studio_api(instructor=True)
+def attendance_roster():
+    day = parse_recent_date(request.args.get("date") or date.today().isoformat())
+    if not day:
+        return error_response("최근 7일 안의 날짜만 볼 수 있어요.", 400)
+    day_iso = day.isoformat()
+    conn = get_conn()
+    sid = g.studio["id"]
+    logs = [dict(r) for r in conn.execute(
+        """
+        SELECT l.id AS log_id, l.member_id, l.class_id, m.name, m.phone_last4, l.checked_at, l.check_status, l.count_deducted
+        FROM attendance_logs l JOIN members m ON m.id = l.member_id
+        WHERE l.studio_id = ? AND COALESCE(l.session_date, substr(l.checked_at, 1, 10)) = ?
+        ORDER BY l.checked_at, l.id
+        """,
+        (sid, day_iso),
+    ).fetchall()]
+    trials = conn.execute(
+        "SELECT class_id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status = 'CONFIRMED' ORDER BY id",
+        (sid, day_iso),
+    ).fetchall()
+    classes = get_classes_on_date(conn, sid, day)
+    conn.close()
+    open_ids = {c["id"] for c in classes}
+    return jsonify({
+        "date": day_iso,
+        "classes": [
+            {
+                "id": c["id"], "title": c["title"], "start_time": c["start_time"],
+                "attendees": [x for x in logs if x["class_id"] == c["id"]],
+                "trials": [t["name"] for t in trials if t["class_id"] == c["id"]],
+            }
+            for c in classes
+        ],
+        "others": [x for x in logs if x["class_id"] not in open_ids],
+    })
+
+
+@app.route("/api/attendance/manual", methods=["POST"])
+@studio_api(instructor=True)
+def manual_attendance():
+    data = json_body()
+    day = parse_recent_date(data.get("date"))
+    conn = get_conn()
+    studio = g.studio
+    classes = get_classes_on_date(conn, studio["id"], day) if day else []
+    selected_class = next((c for c in classes if c["id"] == data.get("class_id")), None)
+    if not selected_class:
+        conn.close()
+        return error_response("최근 7일 안의 수업만 출석 처리할 수 있어요.", 400)
+    lock_for_write(conn)
+    m = conn.execute("SELECT * FROM members WHERE id = ? AND studio_id = ?", (data.get("member_id") if is_sql_int(data.get("member_id")) else None, studio["id"])).fetchone()
+    if not m:
+        conn.close()
+        return error_response("회원을 찾을 수 없어요.", 404)
+    p = conn.execute("SELECT * FROM passes WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    ev = evaluate_member(conn, m, p, studio, day)
+    if ev["state"] == "PENDING":
+        conn.close()
+        return error_response("등록 승인 대기 중인 회원이에요. 먼저 등록을 승인해 주세요.", 409)
+    if conn.execute(
+        "SELECT 1 FROM attendance_logs WHERE member_id = ? AND session_date = ? AND class_id = ?",
+        (m["id"], day.isoformat(), selected_class["id"]),
+    ).fetchone():
+        conn.close()
+        return error_response("이미 출석한 수업이에요.", 409)
+    rec = record_attendance(conn, studio, m, p, ev, selected_class, day, datetime.now().isoformat(timespec="seconds"), " (강사 수동 출석)")
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "check_status": rec["check_status"], "message": rec["message"], "log_id": rec["log_id"]})
+
+
+@app.route("/api/attendance/<int:log_id>", methods=["DELETE"])
+@studio_api(instructor=True)
+def cancel_attendance(log_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
+    if not log:
+        conn.close()
+        return error_response("출석 기록을 찾을 수 없어요.", 404)
+    if not parse_recent_date(log["session_date"] or log["checked_at"][:10]):
+        conn.close()
+        return error_response("최근 7일 안의 출석만 취소할 수 있어요.", 400)
+    conn.execute("DELETE FROM attendance_logs WHERE id = ?", (log_id,))
+    if log["count_deducted"] and log["pass_id"]:
+        conn.execute("UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ?", (log["count_deducted"], log["pass_id"]))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/attendance/<int:log_id>/makeup", methods=["POST"])

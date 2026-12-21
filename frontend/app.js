@@ -66,6 +66,9 @@ const state = {
   renewalProductId: null,
   renewalPayMethod: 'TRANSFER',
   lastApprovalBanner: null,
+  roster: null,
+  rosterBack: 0,
+  rosterOpen: new Set(),
   // trial mode
   trialSlots: [],
   trialDate: null,
@@ -167,8 +170,19 @@ function setBrand() {
   document.getElementById('studioBrand').textContent = state.studio ? `${state.studio.name} ▾` : '고요 스튜디오';
 }
 
+function shiftIso(iso, days) {
+  const d = new Date(`${iso}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function loadRoster() {
+  state.roster = await api(`/api/attendance/roster?date=${shiftIso(state.dashboard.today, -state.rosterBack)}`);
+}
+
 async function loadDashboard() {
   state.dashboard = await api('/api/dashboard');
+  await loadRoster();
   state.studio = { ...state.studio, ...state.dashboard.studio };
   setBrand();
 }
@@ -1221,6 +1235,122 @@ async function issueCashReceipt(paymentId) {
   }
 }
 
+async function shiftRoster(step) {
+  state.rosterBack += step;
+  state.rosterOpen = new Set();
+  try {
+    await loadRoster();
+  } catch (e) {
+    state.rosterBack -= step;
+    toast(e.message);
+  }
+  render();
+}
+
+function toggleRosterGroup(key) {
+  if (!state.rosterOpen.delete(key)) state.rosterOpen.add(key);
+  render();
+}
+
+async function cancelAttendance(logId, name) {
+  const key = `cancel:${logId}`;
+  if (pendingActions.has(key) || !confirm(`${name}님의 출석을 취소할까요? 차감된 횟수는 돌려줘요.`)) return;
+  pendingActions.add(key);
+  try {
+    await api(`/api/attendance/${logId}`, { method: 'DELETE' });
+    toast('출석을 취소했어요.');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    pendingActions.delete(key);
+  }
+  render();
+}
+
+function openAttendModal(classId) {
+  state.modal = { type: 'attend', classId, query: '' };
+  renderModal();
+  document.getElementById('attendQuery')?.focus();
+}
+
+function attendCandidatesHtml() {
+  const m = state.modal;
+  const q = m.query.trim();
+  if (!q) return '<div class="tiny">이름 또는 뒤 4자리를 입력해 주세요.</div>';
+  const done = new Set(state.roster.classes.find(c => c.id === m.classId).attendees.map(x => x.member_id));
+  const found = state.dashboard.members.filter(x => x.status.state !== 'PENDING' && !done.has(x.id) && (x.name.includes(q) || x.phone_last4.includes(q)));
+  if (!found.length) return '<div class="tiny">찾는 회원이 없어요.</div>';
+  return found.map(x => `
+    <button class="btn block" style="justify-content:space-between; margin-top:6px;" onclick="attendMember(${x.id})">
+      <span>${esc(x.name)} (${esc(x.phone_last4)})</span><span class="tiny">${esc(x.status.label)}</span>
+    </button>`).join('');
+}
+
+async function attendMember(memberId) {
+  const classId = state.modal.classId;
+  const member = state.dashboard.members.find(x => x.id === memberId);
+  const k = state.roster.classes.find(c => c.id === classId);
+  const key = `manual:${memberId}:${classId}`;
+  const day = `${Number(state.roster.date.slice(5, 7))}/${Number(state.roster.date.slice(8, 10))}`;
+  if (pendingActions.has(key) || !confirm(`${member.name}님을 ${day} ${k.start_time} ${k.title}에 출석 처리할까요?`)) return;
+  pendingActions.add(key);
+  try {
+    const res = await api('/api/attendance/manual', { method: 'POST', body: JSON.stringify({ member_id: memberId, date: state.roster.date, class_id: classId }) });
+    toast(res.check_status === 'NORMAL' ? '출석 처리했어요.' : res.message);
+    state.modal = null;
+    renderModal();
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    pendingActions.delete(key);
+  }
+  render();
+}
+
+function renderRosterCard() {
+  const r = state.roster;
+  const d = new Date(`${r.date}T00:00:00`);
+  const isToday = state.rosterBack === 0;
+  const dayLabel = isToday ? '오늘' : `${Number(r.date.slice(5, 7))}/${Number(r.date.slice(8, 10))} (${'일월화수목금토'[d.getDay()]})`;
+  const attendeeRows = list => list.map(x => `
+    <div class="row" style="padding:5px 0;">
+      <span>${esc(x.name)} <span class="tiny">(${esc(x.phone_last4)}) · ${esc(x.checked_at.slice(11, 16))}</span></span>
+      <span class="row-wrap">
+        ${x.check_status === 'NORMAL' ? '' : `<span class="badge ${x.check_status === 'EXPIRING' ? 'b-warn' : x.check_status === 'MAKEUP_APPROVED' ? 'b-muted' : 'b-over'}">${esc(CHECK_LABELS[x.check_status] || x.check_status)}</span>`}
+        <button class="btn xs" onclick='cancelAttendance(${x.log_id}, ${jsArg(x.name)})'>취소</button>
+      </span>
+    </div>`).join('');
+  const classRows = r.classes.map(k => `
+    <div class="row flow-sum" onclick="toggleRosterGroup(${k.id})">
+      <span><strong>${esc(k.start_time)} ${esc(k.title)}</strong> · 출석 ${k.attendees.length}명${k.trials.length ? ` · 체험 ${k.trials.length}명` : ''}</span>
+      <button class="btn xs" onclick="event.stopPropagation();openAttendModal(${k.id})">＋ 출석 추가</button>
+    </div>
+    ${state.rosterOpen.has(k.id) ? `
+      ${attendeeRows(k.attendees)}
+      ${k.trials.map(n => `<div class="row" style="padding:5px 0;"><span>${esc(n)}</span><span class="badge b-info">체험</span></div>`).join('')}
+      ${k.attendees.length || k.trials.length ? '' : '<div class="tiny" style="padding:5px 0;">아직 출석한 사람이 없어요.</div>'}` : ''}`).join('');
+  const others = r.others.length ? `
+    <div class="row flow-sum" onclick="toggleRosterGroup('others')">
+      <span><strong>자율/기타</strong> · 출석 ${r.others.length}명</span>
+    </div>
+    ${state.rosterOpen.has('others') ? attendeeRows(r.others) : ''}` : '';
+  return `
+    <div class="card">
+      <div class="row">
+        <strong>${isToday ? '오늘 수업' : '지난 수업'}</strong>
+        <span class="row-wrap">
+          <button class="btn xs" onclick="shiftRoster(1)" ${state.rosterBack >= 6 ? 'disabled' : ''}>‹</button>
+          <span class="tiny">${dayLabel}</span>
+          <button class="btn xs" onclick="shiftRoster(-1)" ${isToday ? 'disabled' : ''}>›</button>
+        </span>
+      </div>
+      ${r.classes.length ? classRows : '<div class="tiny" style="padding:8px 0;">이날은 수업이 없어요</div>'}
+      ${others}
+    </div>`;
+}
+
 function renderCareTab() {
   const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
 
@@ -1385,6 +1515,7 @@ function renderCareTab() {
 
   return `
     <div class="btn-row" style="margin:0 0 8px;"><button class="btn xs" onclick="openQr('qr')">출석 QR</button></div>
+    ${renderRosterCard()}
     ${banner}
     <div class="kpi-grid cols-4">
       <div class="kpi"><div class="num">${counts.renewals || 0}</div><div class="lbl">재등록</div></div>
@@ -2556,6 +2687,20 @@ function renderModal() {
   if (state.modal.type === 'flow') {
     root.innerHTML = flowHtml();
     root.querySelector('[data-autofocus]')?.focus();
+    return;
+  }
+
+  if (state.modal.type === 'attend') {
+    const k = state.roster.classes.find(c => c.id === state.modal.classId);
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
+        <div class="modal-sheet">
+          <div class="row"><strong>${esc(`${k.start_time} ${k.title}`)} 출석 추가</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
+          <label>회원 검색</label>
+          <input id="attendQuery" placeholder="이름 또는 뒤 4자리" oninput="state.modal.query=this.value;document.getElementById('attendResults').innerHTML=attendCandidatesHtml()" />
+          <div id="attendResults" style="margin-top:6px;">${attendCandidatesHtml()}</div>
+        </div>
+      </div>`;
     return;
   }
 
