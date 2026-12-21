@@ -236,6 +236,12 @@ def public_trial(booking):
     return {k: booking[k] for k in PUBLIC_TRIAL_KEYS}
 
 
+def member_with_phone(conn, studio_id, phone):
+    digits = only_digits(phone)
+    rows = conn.execute("SELECT id, name, phone FROM members WHERE studio_id=? AND phone_last4=?", (studio_id, digits[-4:]))
+    return next((m for m in rows if only_digits(m["phone"]) == digits), None)
+
+
 def guest_member(conn, studio, data):
     last4 = str(data.get("phone_last4", "")).strip()
     member_id = data.get("member_id")
@@ -1790,7 +1796,7 @@ def convert_trial_to_member(trial_id):
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
 
     digits = only_digits(t["phone"])
-    same_phone = next((m for m in conn.execute("SELECT id, name, phone FROM members WHERE studio_id=? AND phone_last4=?", (studio["id"], digits[-4:])) if only_digits(m["phone"]) == digits), None)
+    same_phone = member_with_phone(conn, studio["id"], t["phone"])
     if same_phone:
         conn.close()
         return jsonify({"error": f"같은 연락처의 회원이 이미 있어요. 회원 탭에서 {same_phone['name']}님을 확인해 주세요."}), 409
@@ -1832,6 +1838,7 @@ def convert_trial_to_member(trial_id):
 @app.route("/api/register", methods=["POST"])
 @studio_api()
 @write_limited("register")
+@verify_guarded
 def self_register():
     data = request.get_json(force=True)
     name = str(data.get("name", "")).strip()
@@ -1852,6 +1859,11 @@ def self_register():
             conn.close()
             return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
     preferred = product["title"] if product else "상담 후 결정"
+    lock_for_write(conn)
+    if member_with_phone(conn, studio["id"], phone):
+        conn.close()
+        note_verify_failure()
+        return jsonify({"error": "이 연락처로 이미 등록 카드나 회원 정보가 있어요. 내 수강권에서 확인해 주세요."}), 409
     cur = conn.execute(
         """
         INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)

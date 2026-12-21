@@ -119,7 +119,7 @@ def scenario(label, c, code, demo):
           and w["id"] not in paused_before and w["id"] in paused_after, (held, paused_before, paused_after))
     call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "ACTIVE"})
 
-    _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})
+    _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-1111-7777", "privacy_agreed": True, "liability_agreed": True})
     pending = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
     _, products = call(c, "GET", "/api/public/products", code)
     pid = {p["title"]: p["id"] for p in products}
@@ -457,8 +457,8 @@ def request_limit_check(ca, cb):
     trial = lambda: call(anon, "POST", "/api/trials", "studio-a", {"name": "한도", "phone": "010-8282-8383", "class_id": cls["id"], "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
     invalid = [call(anon, "POST", "/api/trials", "studio-a", {"name": ""})[0] for _ in range(12)]
     trials = [trial() for _ in range(11)]
-    register = lambda: call(anon, "POST", "/api/register", "studio-a", {"name": "한도", "phone": "010-8282-8484", "privacy_agreed": True, "liability_agreed": True})[0]
-    registers = [register() for _ in range(21)]
+    register = lambda i: call(anon, "POST", "/api/register", "studio-a", {"name": "한도", "phone": f"010-8282-{8400 + i}", "privacy_agreed": True, "liability_agreed": True})[0]
+    registers = [register(i) for i in range(21)]
     searches = [call(anon, "GET", "/api/studios/search?q=스튜", None)[0] for _ in range(31)]
     saved = call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]
     check("체험 신청·등록 카드는 시간당 한도를 넘으면 429이고 저장되지 않는다",
@@ -551,18 +551,23 @@ def trial_lookup_check(ca):
     members = lambda: len(call(ca, "GET", "/api/members", "studio-a")[1])
     count_before = members()
     converted = call(ca, "POST", f"/api/trials/{dup}/convert", "studio-a", {"product_id": product, "payment_method": "CARD"})
-    check("체험 전환: 같은 연락처의 회원이 있으면 409이고 회원 수는 그대로",
-          converted[0] == 409 and "기존 회원" in converted[1]["error"] and members() == count_before, (converted, count_before))
+    fails_before = fails()
+    card_dup = call(anon, "POST", "/api/register", "studio-a", {"name": "중복 카드", "phone": "010-6161-7373", "privacy_agreed": True, "liability_agreed": True})
+    check("같은 연락처의 회원이 있으면 체험 전환과 등록 카드가 모두 409이고 회원 수는 그대로이며 카드의 거절은 실패로 센다",
+          converted[0] == 409 and "기존 회원" in converted[1]["error"] and card_dup[0] == 409 and "기존 회원" not in card_dup[1]["error"]
+          and members() == count_before and fails() - fails_before == 1, (converted, card_dup, count_before))
 
-    attended = book("출석 체험", "010-6161-7474")
-    call(ca, "POST", f"/api/trials/{attended}/decision", "studio-a", {"decision": "ATTENDED"})
+    attended, other = book("출석 체험", "010-6161-7474"), book("다른 출석 체험", "010-6161-7575")
+    for tid in (attended, other):
+        call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": "ATTENDED"})
     _, card = call(anon, "POST", "/api/register", "studio-a", {"name": "출석 체험", "phone": "010-6161-7474", "privacy_agreed": True, "liability_agreed": True})
-    trial_row = lambda: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (attended,)).fetchone())
+    trial_row = lambda tid=attended: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (tid,)).fetchone())
     after_card = trial_row()
     call(ca, "POST", f"/api/members/{card['member']['id']}/activate", "studio-a", {"product_id": product, "payment_method": "CARD"})
     after_approve = trial_row()
     check("등록 카드: 같은 연락처의 출석 체험은 카드 제출로는 그대로이고 강사 승인 때 새 회원에 이어진다",
-          after_card == {"status": "ATTENDED", "converted_member_id": None} and after_approve == {"status": "CONVERTED", "converted_member_id": card["member"]["id"]}, (after_card, after_approve, card))
+          after_card == {"status": "ATTENDED", "converted_member_id": None} and after_approve == {"status": "CONVERTED", "converted_member_id": card["member"]["id"]}
+          and trial_row(other) == {"status": "ATTENDED", "converted_member_id": None}, (after_card, after_approve, card))
 
 
 def hold_check(ca):
