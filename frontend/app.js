@@ -89,6 +89,7 @@ const state = {
   scheduleSessions: [],
   // members tab
   memberQuery: '',
+  memberFilter: 'ALL',
   msgTplId: null,
   msgBody: '',
   msgQuery: '',
@@ -1396,10 +1397,18 @@ async function deleteMember(memberId, name) {
   render();
 }
 
+const MEMBER_FILTERS = [['ALL', '전체'], ['NORMAL', '이용 중'], ['EXPIRING', '만료 임박'], ['OVERDUE', '만료'], ['PAUSED', '홀딩'], ['PENDING', '승인 대기'], ['DORMANT', '휴면']];
+const memberGroup = m => (m.status.dormant ? 'DORMANT' : m.status.state);
+
 function renderMembersTab() {
   const regMsg = renderTpl('REGISTER_LINK', 'soft');
   const q = state.memberQuery.trim().toLowerCase();
-  const list = state.dashboard.members.filter(m => !q || m.name.toLowerCase().includes(q) || m.phone_last4.includes(q));
+  const members = state.dashboard.members;
+  const groupCount = g => (g === 'ALL' ? members.length : members.filter(m => memberGroup(m) === g).length);
+  const chips = MEMBER_FILTERS.filter(([g]) => g === 'ALL' || g === state.memberFilter || groupCount(g))
+    .map(([g, label]) => `<button class="chip ${state.memberFilter === g ? 'active' : ''}" onclick="state.memberFilter='${g}';render()">${label} ${groupCount(g)}</button>`).join('');
+  const list = members.filter(m => (state.memberFilter === 'ALL' || memberGroup(m) === state.memberFilter)
+    && (!q || m.name.toLowerCase().includes(q) || m.phone_last4.includes(q)));
 
   const cards = list.map(m => {
     const isPending = m.status.state === 'PENDING';
@@ -1443,7 +1452,8 @@ function renderMembersTab() {
       </div>
     </div>
     <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('member')">＋ 회원 직접 추가</button>
-    <input id="memberSearch" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.memberQuery)}" oninput="state.memberQuery=this.value;render()" style="margin-bottom:10px;" />
+    <input id="memberSearch" placeholder="이름 또는 번호 뒤 4자리 검색" value="${esc(state.memberQuery)}" oninput="state.memberQuery=this.value;render()" />
+    <div class="chip-row" style="margin:8px 0 12px;">${chips}</div>
     ${cards}
   `;
 }
