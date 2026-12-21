@@ -5,6 +5,7 @@ from datetime import date
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "backend", "goyo.db")
 SCHEMA_PATH = os.path.join(BASE_DIR, "db", "schema_sqlite.sql")
+BASELINE_PATH = os.path.join(BASE_DIR, "db", "baseline_v1.sql")
 
 INTRO_COLUMNS = ("intro_tagline", "intro_studio", "intro_instructor", "link_instagram", "link_kakao", "link_map")
 
@@ -36,40 +37,61 @@ def migrate_1_legacy_columns(conn):
         conn.execute("ALTER TABLE studios DROP COLUMN overdue_mode")
 
 
-# schema_sqlite.sql은 항상 최신 모양이고 매 시작 시 실행되므로, 같은 시작에서 방금 그 테이블이 최신 모양으로
-# 만들어졌을 수 있다. 마이그레이션은 기존 DB를 그 모양으로 끌어올리되 컬럼 추가는 add_column으로 건너뛰게 쓴다.
+# schema_sqlite.sql은 새 DB를 만들 때만 실행하는 최신 모양이다. 기존 DB는 마이그레이션만 실행하므로
+# 새 테이블·인덱스·컬럼은 스키마 파일과 마이그레이션 함수 양쪽에 적는다.
+# add_column은 1번이 다루는 버전 0 DB의 상태를 알 수 없어서 있다.
 MIGRATIONS = [migrate_1_legacy_columns]
 
 
 def backup_before_migration(conn, version):
     backup_path = f"{DB_PATH}.bak-v{version}-{date.today():%Y%m%d}"
-    if not os.path.exists(backup_path):
-        backup = sqlite3.connect(backup_path)
+    if os.path.exists(backup_path):
+        return
+    # 도중에 죽어도 불완전한 파일이 최종 이름으로 남지 않게 임시 이름으로 만든 뒤 바꾼다.
+    temp_path = f"{backup_path}.tmp"
+    if os.path.exists(temp_path):
+        os.remove(temp_path)
+    backup = sqlite3.connect(temp_path)
+    try:
         conn.backup(backup)
+    finally:
         backup.close()
+    os.replace(temp_path, backup_path)
 
 
 def init_db():
     conn = get_conn()
-    # 파이썬 sqlite3의 암묵적 트랜잭션은 DDL 앞에서 BEGIN을 열지 않아 롤백이 안 된다. 직접 BEGIN/COMMIT 한다.
-    conn.isolation_level = None
-    is_new = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studios'").fetchone() is None
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if not is_new and version < len(MIGRATIONS):
-        backup_before_migration(conn, version)
-    with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-        conn.executescript(f.read())
-    if is_new:
-        conn.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
-    else:
-        for number in range(version + 1, len(MIGRATIONS) + 1):
-            conn.execute("BEGIN")
-            try:
-                MIGRATIONS[number - 1](conn)
-                conn.execute(f"PRAGMA user_version = {number}")
-                conn.execute("COMMIT")
-            except BaseException:
-                conn.execute("ROLLBACK")
-                raise
-    conn.execute("UPDATE studios SET is_demo = 1 WHERE code = 'goyo-jeju'")
-    conn.close()
+    try:
+        # 파이썬 sqlite3의 암묵적 트랜잭션은 DDL 앞에서 BEGIN을 열지 않아 롤백이 안 된다. 직접 BEGIN/COMMIT 한다.
+        conn.isolation_level = None
+        is_new = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studios'").fetchone() is None
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(MIGRATIONS):
+            raise RuntimeError(f"DB 버전({version})이 이 코드가 아는 최신 번호({len(MIGRATIONS)})보다 높습니다. 더 새 코드로 만든 DB이니 코드를 최신으로 올리세요.")
+        if is_new:
+            with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+                conn.executescript(f.read())
+            conn.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+        else:
+            if version < len(MIGRATIONS):
+                backup_before_migration(conn, version)
+            if version == 0:
+                with open(BASELINE_PATH, "r", encoding="utf-8") as f:
+                    conn.executescript(f.read())
+            for number in range(version + 1, len(MIGRATIONS) + 1):
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    # 다른 프로세스가 먼저 같은 번호를 적용했을 수 있어 잠근 뒤 다시 읽는다.
+                    if conn.execute("PRAGMA user_version").fetchone()[0] >= number:
+                        conn.execute("ROLLBACK")
+                        continue
+                    MIGRATIONS[number - 1](conn)
+                    conn.execute(f"PRAGMA user_version = {number}")
+                    conn.execute("COMMIT")
+                except BaseException:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+        conn.execute("UPDATE studios SET is_demo = 1 WHERE code = 'goyo-jeju'")
+    finally:
+        conn.close()

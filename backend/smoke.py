@@ -176,8 +176,12 @@ def snapshot(c, code):
     return data
 
 
-def table_shape(conn, table):
-    return {(r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({table})")}
+def db_shape(conn):
+    tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
+    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")))
+               for t in tables for r in conn.execute(f"PRAGMA index_list({t})")}
+    return columns, indexes
 
 
 def migration_checks():
@@ -189,10 +193,11 @@ def migration_checks():
         database.init_db()
         conn = database.get_conn()
         fresh_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        fresh_studios, fresh_classes = table_shape(conn, "studios"), table_shape(conn, "classes")
+        fresh_shape = db_shape(conn)
         conn.execute("ALTER TABLE studios ADD COLUMN overdue_mode TEXT NOT NULL DEFAULT 'x'")
         conn.execute("ALTER TABLE studios DROP COLUMN closed_dates")
         conn.execute("ALTER TABLE classes DROP COLUMN one_off_date")
+        conn.execute("DROP TABLE studio_photos")
         conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
         conn.execute("PRAGMA user_version = 0")
         conn.commit()
@@ -204,7 +209,7 @@ def migration_checks():
         backups = [f for f in os.listdir(TMP_DIR) if f.startswith("fresh.db.bak-v0-")]
         check("옛 DB 올리기: 최신 버전, 새 DB와 같은 모양, 기존 행 유지, 백업 생성",
               fresh_version == len(database.MIGRATIONS) == conn.execute("PRAGMA user_version").fetchone()[0]
-              and table_shape(conn, "studios") == fresh_studios and table_shape(conn, "classes") == fresh_classes
+              and db_shape(conn) == fresh_shape
               and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오"
               and len(backups) == 1, (fresh_version, backups))
         conn.close()
@@ -222,7 +227,7 @@ def migration_checks():
         conn = database.get_conn()
         check("마이그레이션 실패 시 예외 전파, 버전 유지, 변경 롤백",
               raised and conn.execute("PRAGMA user_version").fetchone()[0] == len(old_migrations)
-              and "doomed" not in {c[0] for c in table_shape(conn, "studios")}, raised)
+              and "doomed" not in {c[0] for c in db_shape(conn)[0]["studios"]}, raised)
         conn.close()
     finally:
         database.MIGRATIONS[:] = old_migrations
