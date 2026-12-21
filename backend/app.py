@@ -63,6 +63,7 @@ CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입�
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
+TRIAL_NOTE_MAX = 50
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
 
 LOGIN_MAX_FAILS = 5
@@ -233,7 +234,10 @@ PUBLIC_TRIAL_KEYS = ("id", "class_title", "target_date", "start_time", "name", "
 
 
 def public_trial(booking):
-    return {k: booking[k] for k in PUBLIC_TRIAL_KEYS}
+    public = {k: booking[k] for k in PUBLIC_TRIAL_KEYS}
+    if booking["status"] == "REJECTED":
+        public["decision_note"] = booking["decision_note"]
+    return public
 
 
 def member_with_phone(conn, studio_id, phone):
@@ -1015,8 +1019,9 @@ def dashboard():
         SELECT t.*, c.title AS class_title, c.start_time, c.duration_min
         FROM trial_bookings t
         JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND (t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED') OR (t.status = 'EXPIRED' AND t.payment_status = 'REFUND_NEEDED'))
-          AND NOT (t.status IN ('ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < ? AND t.payment_status != 'REFUND_NEEDED')
+        WHERE t.studio_id = ? AND t.closed_at IS NULL
+          AND (t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED') OR (t.status IN ('EXPIRED', 'CANCELLED') AND t.payment_status = 'REFUND_NEEDED'))
+          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < ? AND t.payment_status != 'REFUND_NEEDED')
         ORDER BY
           CASE t.status WHEN 'REQUESTED' THEN 0 WHEN 'CONFIRMED' THEN 1 WHEN 'ATTENDED' THEN 2 ELSE 3 END,
           t.target_date ASC, c.start_time ASC, t.id DESC
@@ -1151,6 +1156,15 @@ def class_detail(class_id):
         return jsonify({"error": "수업을 찾을 수 없어요."}), 404
 
     if request.method == "DELETE":
+        lock_for_write(conn)
+        expire_unpaid_trials(conn, g.studio["id"])
+        open_trial = conn.execute(
+            "SELECT 1 FROM trial_bookings WHERE class_id=? AND (status IN ('REQUESTED', 'CONFIRMED') OR payment_status='REFUND_NEEDED')",
+            (class_id,),
+        ).fetchone()
+        if open_trial:
+            conn.close()
+            return jsonify({"error": "진행 중인 체험 신청이 있어 삭제할 수 없어요. 새 신청을 막으려면 수업을 중지해 주세요."}), 409
         conn.execute("DELETE FROM classes WHERE id=?", (class_id,))
         conn.commit()
         conn.close()
@@ -1696,6 +1710,60 @@ def lookup_trial():
     })
 
 
+@app.route("/api/trials/<int:trial_id>/cancel", methods=["POST"])
+@studio_api()
+@verify_guarded
+def cancel_trial(trial_id):
+    data = json_body()
+    conn = get_conn()
+    if not guest_trial(conn, trial_id, g.studio, data):
+        conn.close()
+        note_verify_failure()
+        return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
+    t = conn.execute(
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        (trial_id,),
+    ).fetchone()
+    if t["status"] not in ("REQUESTED", "CONFIRMED"):
+        conn.close()
+        return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
+    if datetime.now() >= datetime.fromisoformat(f"{t['target_date']}T{t['start_time']}:00"):
+        conn.close()
+        return jsonify({"error": "수업이 시작된 뒤에는 취소할 수 없어요. 강사님께 문의해 주세요."}), 409
+    pay_status = "REFUND_NEEDED" if t["payment_status"] in ("PAID_REPORTED", "CONFIRMED") else t["payment_status"]
+    conn.execute(
+        "UPDATE trial_bookings SET status='CANCELLED', payment_status=?, updated_at=? WHERE id=?",
+        (pay_status, datetime.now().isoformat(timespec="seconds"), trial_id),
+    )
+    conn.commit()
+    cancelled = dict(conn.execute(
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        (trial_id,),
+    ).fetchone())
+    conn.close()
+    return jsonify({"ok": True, "booking": public_trial(with_expiry(cancelled))})
+
+
+@app.route("/api/trials/<int:trial_id>/close", methods=["POST"])
+@studio_api(instructor=True)
+def close_trial(trial_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
+    if not t:
+        conn.close()
+        return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    if t["status"] != "ATTENDED" or t["payment_status"] == "REFUND_NEEDED" or t["closed_at"]:
+        conn.close()
+        return jsonify({"error": "목록에서 내릴 수 없는 신청이에요."}), 409
+    conn.execute("UPDATE trial_bookings SET closed_at=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), trial_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/trials/<int:trial_id>/refunded", methods=["POST"])
 @studio_api(instructor=True)
 def mark_trial_refunded(trial_id):
@@ -1731,6 +1799,8 @@ def decide_trial(trial_id):
     if decision not in ("CONFIRMED", "REJECTED", "ATTENDED", "NO_SHOW", "CANCELLED"):
         return jsonify({"error": "지원하지 않는 상태입니다."}), 400
     note = str(data.get("note", "")).strip()
+    if len(note) > TRIAL_NOTE_MAX:
+        return error_response(f"사유는 {TRIAL_NOTE_MAX}자 이하로 입력해 주세요.", 400)
 
     conn = get_conn()
     lock_for_write(conn)

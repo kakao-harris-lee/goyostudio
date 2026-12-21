@@ -50,6 +50,7 @@ def create_studio(code, name):
 
 def make_classes(c, code):
     _, rows = call(c, "GET", "/api/classes", code)
+    conn = database.get_conn(); conn.execute("DELETE FROM trial_bookings WHERE studio_id=(SELECT id FROM studios WHERE code=?)", (code,)); conn.commit(); conn.close()
     for r in rows:
         call(c, "DELETE", f"/api/classes/{r['id']}", code)
     ids = []
@@ -570,6 +571,54 @@ def trial_lookup_check(ca):
           and trial_row(other) == {"status": "ATTENDED", "converted_member_id": None}, (after_card, after_approve, card))
 
 
+def trial_cleanup_check(ca):
+    anon = new_client()
+    target = (date.today() + timedelta(days=3)).isoformat()
+    mk = lambda title: call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
+    book = lambda cls, name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+    dash = lambda: {t["id"]: t for t in call(ca, "GET", "/api/dashboard", "studio-a")[1]["trial_bookings"]}
+    status = lambda tid, phone: call(anon, "POST", f"/api/trials/{tid}/status", "studio-a", {"phone": phone})
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+
+    busy, idle = mk("삭제 막기"), mk("삭제 허용")
+    pending = book(busy, "삭제 대기", "010-7171-0001")
+    blocked = call(ca, "DELETE", f"/api/classes/{busy}", "studio-a")
+    allowed = call(ca, "DELETE", f"/api/classes/{idle}", "studio-a")[0]
+    check("수업 삭제: 진행 중인 체험 신청이 있으면 409이고 신청은 남고, 없으면 삭제된다",
+          blocked[0] == 409 and "중지" in blocked[1]["error"] and status(pending, "010-7171-0001")[0] == 200 and allowed == 200, (blocked, allowed))
+
+    done, waiting = book(busy, "내리기 완료", "010-7171-0002"), book(busy, "내리기 대기", "010-7171-0003")
+    call(ca, "POST", f"/api/trials/{done}/decision", "studio-a", {"decision": "ATTENDED"})
+    closed = call(ca, "POST", f"/api/trials/{done}/close", "studio-a")[0]
+    not_attended = call(ca, "POST", f"/api/trials/{waiting}/close", "studio-a")[0]
+    conn = database.get_conn(); kept = conn.execute("SELECT status FROM trial_bookings WHERE id=?", (done,)).fetchone()[0]; conn.close()
+    check("체험 내리기: 출석한 건만 내려져 대시보드에서 빠지고 상태는 그대로다",
+          closed == 200 and not_attended == 409 and done not in dash() and waiting in dash() and kept == "ATTENDED", (closed, not_attended, kept))
+
+    paid, late = book(busy, "취소 입금", "010-7171-0004"), book(busy, "취소 지각", "010-7171-0005")
+    call(anon, "POST", f"/api/trials/{paid}/paid", "studio-a", {"phone": "010-7171-0004"})
+    call(anon, "POST", f"/api/trials/{late}/paid", "studio-a", {"phone": "010-7171-0005"})
+    before = fails()
+    wrong = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-0000-0000"})[0]
+    counted = fails() - before
+    cancelled = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})
+    again = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})[0]
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE id=?", ((date.today() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
+    started = call(anon, "POST", f"/api/trials/{late}/cancel", "studio-a", {"phone": "010-7171-0005"})
+    check("수강생 취소: 입금한 건은 CANCELLED+REFUND_NEEDED로 환불 할 일에 남고, 틀린 연락처는 404, 두 번째와 시작 뒤는 409",
+          wrong == 404 and counted == 1 and cancelled[0] == 200 and (cancelled[1]["booking"]["status"], cancelled[1]["booking"]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED")
+          and (dash()[paid]["status"], dash()[paid]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED") and again == 409
+          and started[0] == 409 and "시작된 뒤" in started[1]["error"], (wrong, counted, cancelled, again, started))
+
+    rejected, plain = book(busy, "거절 사유", "010-7171-0006"), book(busy, "취소 사유", "010-7171-0007")
+    long_note = call(ca, "POST", f"/api/trials/{rejected}/decision", "studio-a", {"decision": "REJECTED", "note": "가" * 51})[0]
+    call(ca, "POST", f"/api/trials/{rejected}/decision", "studio-a", {"decision": "REJECTED", "note": "정원 마감"})
+    call(ca, "POST", f"/api/trials/{plain}/decision", "studio-a", {"decision": "CANCELLED", "note": "내부 메모"})
+    check("거절 사유는 거절된 건에만 수강생 응답에 실리고 50자를 넘으면 400",
+          long_note == 400 and status(rejected, "010-7171-0006")[1]["booking"].get("decision_note") == "정원 마감"
+          and "decision_note" not in status(plain, "010-7171-0007")[1]["booking"], (long_note,))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -869,6 +918,7 @@ def main():
     register_payment_check(ca, cb)
     hold_check(ca)
     trial_lookup_check(ca)
+    trial_cleanup_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

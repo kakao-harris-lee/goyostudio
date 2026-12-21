@@ -958,6 +958,19 @@ async function reportTrialPaid(trialId) {
   }
 }
 
+async function cancelTrial(trialId) {
+  if (!confirm('체험 신청을 취소할까요?')) return;
+  try {
+    const res = await api(`/api/trials/${trialId}/cancel`, { method: 'POST', body: JSON.stringify({ phone: state.trialResult.phone }) });
+    state.trialResult.booking = { ...state.trialResult.booking, ...res.booking };
+    storeSet(studioKey('goyo_trial'), state.trialResult);
+    toast('신청을 취소했어요.');
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 async function refreshTrialStatus() {
   const stored = state.trialResult?.booking;
   if (!stored) return;
@@ -1011,7 +1024,8 @@ function renderTrialView() {
         <div class="muted">${esc(b.target_date)} ${esc(b.start_time)} · ${esc(b.name)}님 · 체험비 <strong>${won(pg.price)}</strong></div>
         <div class="msg-box" style="margin-top:12px; white-space:normal;">
           ${expired && !['REFUND_NEEDED', 'REFUNDED'].includes(b.payment_status) ? `<div class="notice-box">입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요</div>`
-            : rejected || expired ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
+            : b.status === 'CANCELLED' && b.payment_status === 'REFUND_NEEDED' ? `<div class="notice-box">신청을 취소했어요 · 입금하신 금액은 강사님이 확인 후 환불해 드려요</div>${contactButtons()}`
+            : rejected || expired ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.${b.decision_note ? `<br/>거절 사유: ${esc(b.decision_note)}` : ''}</div>`
             : confirmed ? `<div class="notice-box">예약이 확정되었어요. 수업 시간에 맞춰 와 주세요.</div>`
             : done ? `<div class="notice-box">체험이 처리 완료됐어요.</div>` : `
           ${renderPaymentButtons(pg.price, pg.bank_info)}
@@ -1025,6 +1039,7 @@ function renderTrialView() {
             <input id="trDepositor" value="${esc(b.name)}" />
             <button class="btn primary block" style="margin-top:10px;" onclick="reportTrialPaid(${b.id})">입금 완료했어요</button>`}`}
         </div>
+        ${['REQUESTED', 'CONFIRMED'].includes(b.status) ? `<button class="btn block" style="margin-top:10px;" onclick="cancelTrial(${b.id})">신청 취소</button>` : ''}
         ${b.status === 'ATTENDED' ? `<button class="btn primary block" style="margin-top:10px;" onclick="setMode('register')">이어서 등록 카드 작성</button>` : ''}
         <button class="btn block" style="margin-top:10px;" onclick="state.trialResult=null;state.selectedTrialSlot=null;storeSet(studioKey('goyo_trial'),null);render()">${expired ? '다시 신청하기' : '다른 체험 신청하기'}</button>
       </div>`;
@@ -1222,6 +1237,22 @@ async function decideTrial(trialId, decision, note = '') {
 
 function trialTplVars(t) {
   return { name: t.name, target_date: t.target_date, start_time: t.start_time, class_title: t.class_title, price: won(t.price) };
+}
+
+async function closeTrial(trialId) {
+  const key = `close:${trialId}`;
+  if (pendingActions.has(key) || !confirm('이 체험 건을 할 일 목록에서 내릴까요?')) return;
+  pendingActions.add(key);
+  try {
+    await api(`/api/trials/${trialId}/close`, { method: 'POST' });
+    toast('목록에서 내렸어요.');
+    await loadDashboard();
+    render();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    pendingActions.delete(key);
+  }
 }
 
 async function markTrialRefunded(trialId) {
@@ -1493,9 +1524,9 @@ function renderCareTab() {
       : t.payment_status === 'CONFIRMED' ? '<span class="badge b-ok">입금 확인</span>'
       : t.payment_status === 'REFUND_NEEDED' ? '<span class="badge b-over">환불 필요</span>'
       : '<span class="badge b-muted">미입금</span>';
-    const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소' }[t.status] || t.status;
+    const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소', CANCELLED: '수강생 취소' }[t.status] || t.status;
     const tone = state.toneByKey[`tr_${t.id}`] || 'soft';
-    const tplCode = ['REJECTED', 'EXPIRED'].includes(t.status) ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
+    const tplCode = ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status) ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
     const previewMsg = renderTpl(tplCode, tone, trialTplVars(t));
     const noshowMsg = renderTpl('TRIAL_NOSHOW', tone, trialTplVars(t));
 
@@ -1533,9 +1564,10 @@ function renderCareTab() {
               <button class="btn sm" onclick="decideTrial(${t.id}, 'NO_SHOW', '노쇼')">노쇼</button>
               <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(noshowMsg)})'>노쇼 문자</button>` : ''}
             ${t.status === 'ATTENDED' ? `
-              <button class="btn primary sm" onclick='openConvertModal(${jsArg(t)})'>본 등록 전환</button>` : ''}
+              <button class="btn primary sm" onclick='openConvertModal(${jsArg(t)})'>본 등록 전환</button>
+              <button class="btn sm" onclick="closeTrial(${t.id})">목록에서 내리기</button>` : ''}
             ${t.payment_status === 'REFUND_NEEDED' ? `<button class="btn primary sm" onclick="markTrialRefunded(${t.id})">환불 완료</button>` : ''}
-            <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(previewMsg)})'>${['REJECTED', 'EXPIRED'].includes(t.status) ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}</button>
+            <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(previewMsg)})'>${['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status) ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}</button>
             <button class="btn sm" onclick='copyText(${jsArg(previewMsg)})'>복사</button>
           </div>`}
       </div>`;
@@ -1726,7 +1758,7 @@ function renderScheduleTab() {
         <div class="row">
           <div>
             <strong>${esc(c.start_time)} ${esc(c.title)}</strong>
-            <div class="tiny">${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분 · 정원 ${c.capacity}명 · 체험 ${won(c.trial_price)}</div>
+            <div class="tiny">${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분 ${c.allow_trial ? ` · 체험 자리 ${c.capacity}명` : ''} · 체험 ${won(c.trial_price)}</div>
           </div>
           <span class="badge ${c.is_active ? 'b-ok' : 'b-muted'}">${c.is_active ? '운영 중' : '중지'}</span>
         </div>
@@ -2466,8 +2498,8 @@ const CLASS_STEPS = [
   },
   { key: 'start_time', label: '시작 시간', title: '몇 시에 시작해요?', kind: 'preset', input: 'time', options: ['07:00', '10:00', '19:00'].map(t => [t, t]), check: v => (/^\d{2}:\d{2}$/.test(v) ? '' : '시간을 확인해 주세요.') },
   { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: positive, show: v => `${v}분` },
-  { key: 'capacity', label: '정원', title: '정원은 몇 명이에요?', kind: 'preset', input: 'number', num: true, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: positive, show: v => `${v}명` },
   { key: 'allow_trial', label: '1회 체험', title: '1회 체험 신청을 받을까요?', kind: 'choice', options: YES_NO('예, 받을게요'), show: v => (v ? '받음' : '안 받음') },
+  { key: 'capacity', label: '체험 자리', title: '체험을 몇 명까지 받을까요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: positive, show: v => `${v}명` },
   { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: positive, show: won },
 ];
 

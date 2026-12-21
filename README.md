@@ -54,6 +54,7 @@ python app.py
 
 - 스키마 파일이 바뀐 뒤 예전 DB로 시작하면 버전이 달라 서버가 오류로 멈추고 DB는 건드리지 않습니다. `backend/goyo.db`를 지우고 다시 시작하면 새 스키마와 데모 데이터로 만들어집니다.
 - 홀딩 기간 보정·연락처 공개를 위해 `passes.paused_at`, `studios.phone_public`, `studios.hold_guide`가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 다시 시작하세요.
+- 체험 정리를 위해 `trial_bookings.closed_at`이 추가됐습니다(`classes.capacity`는 의미만 체험 자리 수로 바뀌고 컬럼은 그대로). 기존 `backend/goyo.db`는 지우고 다시 시작하세요. 수업 삭제는 진행 중인 체험 신청(`REQUESTED`/`CONFIRMED`/환불 필요)이 있으면 409이고, 로그인 없는 체험 응답은 `REJECTED`일 때만 `decision_note`를 싣습니다.
 - 스키마 파일은 주석·공백만 바뀌어도 해시 값이 달라져 기존 DB로는 시작이 멈춥니다.
 - 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
 - 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
@@ -64,7 +65,7 @@ python app.py
 
 | 경로 | 세는 것 | 한도 | 창 |
 |---|---|---|---|
-| `POST /api/checkin`, `/api/pass/lookup`, `/api/renewals`, `/api/register`(같은 연락처 409), `/api/attendance/<id>/class`, `/api/trials/<id>/paid`·`status`, `/api/trials/lookup` | 같은 IP + 스튜디오의 본인 확인 실패(없는 번호·번호 불일치, 성공은 세지 않음, 형식 오류 400도 제외) | 10번 | 10분 안에 10번 실패하면 이후 10분 동안 위 경로 전부 거절(맞는 번호도) |
+| `POST /api/checkin`, `/api/pass/lookup`, `/api/renewals`, `/api/register`(같은 연락처 409), `/api/attendance/<id>/class`, `/api/trials/<id>/paid`·`status`·`cancel`, `/api/trials/lookup` | 같은 IP + 스튜디오의 본인 확인 실패(없는 번호·번호 불일치, 성공은 세지 않음, 형식 오류 400도 제외) | 10번 | 10분 안에 10번 실패하면 이후 10분 동안 위 경로 전부 거절(맞는 번호도) |
 | `POST /api/trials` | 같은 IP + 스튜디오의 저장된 체험 신청 | 10건 | 1시간 |
 | `POST /api/register` | 같은 IP + 스튜디오의 저장된 등록 카드 | 20건 | 1시간 |
 | `POST /api/renewals` | 같은 IP + 스튜디오의 저장된 재등록 요청 | 20건 | 1시간 |
@@ -103,7 +104,7 @@ cd backend && python smoke.py
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history` | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개 |
 | 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`, 같은 연락처의 회원이나 대기 카드가 있으면 409이고 본인 확인 실패로 셈), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩(`pass_status`는 `ACTIVE`/`PAUSED`만, 해제하면 쉰 날수만큼 `end_date` 연장하고 응답에 `held_days`)·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
-| 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
+| 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`·`cancel`(신청 연락처 필요, 취소는 `REQUESTED`/`CONFIRMED`이고 수업 시작 전일 때만이며 입금한 건은 `REFUND_NEEDED`로 남음), `POST /api/trials/<id>/close`(`ATTENDED` 완료 건을 할 일 목록에서 내림, 상태는 그대로), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |

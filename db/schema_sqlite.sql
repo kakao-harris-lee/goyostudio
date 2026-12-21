@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS classes (
     weekdays        TEXT NOT NULL,                  -- ISO 요일 CSV ("1,3,5", 월=1..일=7)
     start_time      TEXT NOT NULL,                  -- HH:MM
     duration_min    INTEGER NOT NULL DEFAULT 50,
-    capacity        INTEGER NOT NULL DEFAULT 4,
+    capacity        INTEGER NOT NULL DEFAULT 4,     -- 체험 신청을 받는 자리 수
     allow_trial     INTEGER NOT NULL DEFAULT 1,
     trial_price     INTEGER NOT NULL DEFAULT 25000,
     closed_dates    TEXT NOT NULL DEFAULT '',       -- YYYY-MM-DD CSV
@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS trial_bookings (
     converted_member_id INTEGER,
     requested_at        TEXT NOT NULL,
     updated_at          TEXT,
+    closed_at           TEXT,                       -- 강사가 완료 건을 할 일 목록에서 내린 시각 (NULL이면 목록에 보임)
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
     FOREIGN KEY (converted_member_id) REFERENCES members(id) ON DELETE SET NULL
