@@ -190,65 +190,27 @@ def snapshot(c, code):
     return data
 
 
-def db_shape(conn):
-    tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"], r["pk"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
-    foreign_keys = {t: {(r["table"], r["from"], r["to"], r["on_delete"], r["on_update"]) for r in conn.execute(f"PRAGMA foreign_key_list({t})")} for t in tables}
-    index_sql = {r["name"]: " ".join((r["sql"] or "").split()) for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'")}
-    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")), index_sql[r["name"]])
-               for t in tables for r in conn.execute(f"PRAGMA index_list({t})")}
-    return columns, foreign_keys, indexes
-
-
-def migration_checks():
+def schema_mismatch_check():
     scenario_db = database.DB_PATH
-    old_migrations = list(database.MIGRATIONS)
     try:
-        fresh = os.path.join(TMP_DIR, "fresh.db")
-        database.DB_PATH = fresh
+        database.DB_PATH = os.path.join(TMP_DIR, "mismatch.db")
         database.init_db()
         conn = database.get_conn()
-        fresh_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        fresh_shape = db_shape(conn)
-        conn.execute("ALTER TABLE studios ADD COLUMN overdue_mode TEXT NOT NULL DEFAULT 'x'")
-        conn.execute("ALTER TABLE studios DROP COLUMN closed_dates")
-        conn.execute("ALTER TABLE classes DROP COLUMN one_off_date")
-        conn.execute("DROP TABLE studio_photos")
-        conn.execute("DROP TABLE pass_products")
+        conn.execute("PRAGMA user_version = 1")
         conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
-        conn.execute("PRAGMA user_version = 0")
         conn.commit()
         conn.close()
-
-        database.init_db()
-        database.init_db()
-        conn = database.get_conn()
-        backups = [f for f in os.listdir(TMP_DIR) if f.startswith("fresh.db.bak-v0-")]
-        check("옛 DB 올리기: 최신 버전, 새 DB와 같은 모양, 기존 행 유지, 백업 생성",
-              fresh_version == len(database.MIGRATIONS) == conn.execute("PRAGMA user_version").fetchone()[0]
-              and db_shape(conn) == fresh_shape
-              and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오"
-              and [r["title"] for r in conn.execute("SELECT title FROM pass_products WHERE studio_id = (SELECT id FROM studios WHERE code = 'old-one') ORDER BY sort_order")] == [p[0] for p in database.DEFAULT_PASS_PRODUCTS]
-              and len(backups) == 1, (fresh_version, backups))
-        conn.close()
-
-        def failing(c):
-            c.execute("ALTER TABLE studios ADD COLUMN doomed TEXT")
-            raise ValueError("boom")
-
-        database.MIGRATIONS.append(failing)
         raised = False
         try:
             database.init_db()
-        except RuntimeError as e:
-            raised = isinstance(e.__cause__, ValueError)
+        except RuntimeError:
+            raised = True
         conn = database.get_conn()
-        check("마이그레이션 실패 시 예외 전파, 버전 유지, 변경 롤백",
-              raised and conn.execute("PRAGMA user_version").fetchone()[0] == len(old_migrations)
-              and "doomed" not in {c[0] for c in db_shape(conn)[0]["studios"]}, raised)
+        check("다른 스키마로 만든 DB는 시작을 멈추고 버전과 행을 그대로 둠",
+              raised and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+              and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오", raised)
         conn.close()
     finally:
-        database.MIGRATIONS[:] = old_migrations
         database.DB_PATH = scenario_db
 
 
@@ -438,7 +400,7 @@ def main():
     made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
-    migration_checks()
+    schema_mismatch_check()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")

@@ -13,8 +13,7 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (11개 테이블)
-│   └── baseline_v1.sql        # 버전 0 DB를 1번 마이그레이션 직전 모양으로 맞추는 고정 파일(고치지 않음)
+│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (11개 테이블)
 ├── backend/
 │   ├── requirements.txt       # Flask
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
@@ -50,17 +49,12 @@ python app.py
 - 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 코드+비밀번호 로그인)
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
-### 스키마 변경과 마이그레이션
-서버를 띄우면 `init_db()`가 `backend/goyo.db`를 자동으로 최신 모양으로 맞춥니다. 적용한 마이그레이션 번호는 DB의 `PRAGMA user_version`에 저장되고, 현재 번호보다 큰 것만 순서대로 한 번씩 실행합니다. 번호 하나는 한 트랜잭션이라 중간에 실패하면 그 번호는 되돌려지고 서버 시작이 오류로 멈춥니다. SQLite 3.35 이상은 옛 DB에 남은 `overdue_mode` 컬럼을 지울 때만 필요합니다.
+### 스키마 변경
+출시 전에는 기존 DB를 보존하지 않아 마이그레이션이 없습니다. `db/schema_sqlite.sql`이 유일한 스키마이며, 서버를 띄우면 `init_db()`가 DB가 없을 때만 이 파일로 새로 만들고 파일 내용에서 계산한 값을 `PRAGMA user_version`에 기록합니다.
 
-- 현재 버전 확인: `sqlite3 backend/goyo.db "PRAGMA user_version"`
-- 스키마 파일 `db/schema_sqlite.sql`은 새 DB를 만들 때만 실행하며 버전을 최신 번호로 바로 맞춥니다. 기존 DB는 스키마 파일 없이 마이그레이션만 실행하고, 대기 중인 마이그레이션이 하나라도 있으면 실행 전에 같은 폴더에 `goyo.db.bak-v<현재 버전>-<YYYYMMDD>` 백업을 한 번 만듭니다(이미 있으면 건너뜀). 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요.
-- 1번 마이그레이션은 v4 이후 추가된 컬럼을 옛 DB에 채웁니다: `studios.password_hash`·`is_demo`, 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`), `studios.closed_dates`(스튜디오 전체 휴무일 CSV), `classes.one_off_date`(하루만 여는 수업의 날짜). 쓰이지 않던 `studios.overdue_mode`는 `DROP COLUMN`으로 지웁니다(없으면 건너뜀). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
-- 2번 마이그레이션은 `pass_products`(스튜디오별 수강권 상품) 테이블과 인덱스를 만들고, 상품이 하나도 없는 모든 스튜디오에 기본 상품 5종(10회권·20회권·주 2회·주 3회·매일 자유 1개월)을 넣습니다.
-- 구조 도입 이전(버전 0) 기존 DB는 어느 시점 코드로 만들어졌는지 몰라 테이블이 빠져 있을 수 있어, 1번 전에 `db/baseline_v1.sql`을 실행해 빠진 테이블을 채웁니다. 이 파일은 고치지 않습니다.
-- DB 버전이 코드가 아는 최신 번호보다 높으면(더 새 코드로 만든 DB) 시작하지 않고 오류를 냅니다.
-- 새 테이블·컬럼·인덱스 추가: `db/schema_sqlite.sql`(새 DB용)을 최신 모양으로 고치고, `backend/database.py`의 `MIGRATIONS` 목록 끝에 기존 DB를 같은 모양으로 올리는 함수를 더합니다. 양쪽에 모두 적어야 하며 스모크가 두 결과의 모양(테이블·컬럼·인덱스)을 비교합니다. 모양 비교는 컬럼·PK·FK·인덱스 정의를 보며 CHECK 제약은 잡지 못합니다. 인덱스가 걸린 컬럼을 지울 때는 인덱스를 먼저 지우세요.
-- 테이블을 다시 만들어야 하는 변경(타입·제약 변경): 번호별 트랜잭션 밖에서 `PRAGMA foreign_keys = OFF` → `BEGIN IMMEDIATE` → 새 테이블 생성 → 행 복사 → 옛 테이블 삭제와 이름 바꾸기 → 인덱스 다시 만들기 → `PRAGMA foreign_key_check` → `COMMIT` → `PRAGMA foreign_keys = ON` 순으로 합니다. 지금 `init_db()`는 번호마다 트랜잭션을 미리 열기 때문에, 첫 재작성 마이그레이션을 쓸 때 이 경로를 `init_db()`에 추가해야 합니다.
+- 스키마 파일이 바뀐 뒤 예전 DB로 시작하면 버전이 달라 서버가 오류로 멈추고 DB는 건드리지 않습니다. `backend/goyo.db`를 지우고 다시 시작하면 새 스키마와 데모 데이터로 만들어집니다.
+- 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
+- 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`).
 - `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
 
 ### 비밀번호 재설정 (운영자)
