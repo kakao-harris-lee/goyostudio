@@ -3,7 +3,7 @@ const TPL_VARS = [
   ['{name}', '회원명'], ['{studio}', '스튜디오'], ['{end_date}', '만료일'],
   ['{remain}', '잔여'], ['{status_label}', '상태'], ['{bank_info}', '계좌'],
   ['{studio_guide}', '위치·주차'], ['{target_date}', '날짜'], ['{start_time}', '시간'],
-  ['{class_title}', '수업명'], ['{link}', '링크'], ['{price}', '체험비'],
+  ['{class_title}', '수업명'], ['{link}', '링크'], ['{pass_link}', '내 수강권 링크'], ['{price}', '체험비'],
 ];
 const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 const CHECK_LABELS = { NORMAL: '정상', EXPIRING: '만료 임박', OVERDUE_VISIT: '만료·초과', MAKEUP_APPROVED: '보강 인정' };
@@ -44,7 +44,7 @@ const initialMode = urlParams.get('mode');
 const initialTab = urlParams.get('tab');
 
 const state = {
-  mode: ['qr', 'trial', 'register', 'about', 'admin'].includes(initialMode) ? initialMode : 'qr',
+  mode: ['qr', 'trial', 'register', 'about', 'pass', 'admin'].includes(initialMode) ? initialMode : 'qr',
   adminTab: ADMIN_TABS.includes(initialTab) ? initialTab : 'care',
   studio: null,
   studioCode: '',
@@ -61,6 +61,8 @@ const state = {
   showChangeClass: false,
   showRenewalGuide: false,
   products: [],
+  passMember: null,
+  passCandidates: null,
   renewalProductId: null,
   renewalPayMethod: 'TRANSFER',
   lastApprovalBanner: null,
@@ -202,6 +204,7 @@ function fillTpl(body, vars = {}) {
     bank_info: s.bank_info || '',
     studio_guide: s.studio_guide || '',
     link: getLink('register'),
+    pass_link: getLink('pass'),
     ...vars,
   };
   return body.replace(/\{([a-z_]+)\}/g, (token, k) => (Object.prototype.hasOwnProperty.call(merged, k) ? String(merged[k] ?? '-') : token));
@@ -350,6 +353,7 @@ function setMode(mode) {
   if (mode === 'admin') return openAdmin();
   if (mode === 'trial') return Promise.all([loadTrialSlots(), refreshTrialStatus()]).then(() => render());
   if (mode === 'about') return loadAbout().then(() => render());
+  if (mode === 'pass') return loadPass().then(() => render());
   render();
 }
 
@@ -422,7 +426,10 @@ function selectedRenewalProduct() {
   return state.products.find(p => p.id === state.renewalProductId) || state.products[0];
 }
 
+const renewalMember = () => (state.mode === 'pass' ? state.passMember : state.lastCheckin?.member);
+
 async function submitRenewalRequest(memberId) {
+  const member = renewalMember();
   const opt = selectedRenewalProduct();
   const depositor_name = document.getElementById('renDepositor')?.value.trim() || '';
   try {
@@ -430,7 +437,7 @@ async function submitRenewalRequest(memberId) {
       method: 'POST',
       body: JSON.stringify({
         member_id: memberId,
-        phone_last4: state.lastCheckin?.member?.phone_last4,
+        phone_last4: member.phone_last4,
         product_id: opt.id,
         payment_method: state.renewalPayMethod,
         depositor_name,
@@ -438,9 +445,7 @@ async function submitRenewalRequest(memberId) {
     });
     toast(res.message);
     state.showRenewalGuide = false;
-    if (state.lastCheckin?.member?.id === memberId) {
-      state.lastCheckin.member.pending_renewal = res.renewal;
-    }
+    member.pending_renewal = res.renewal;
     render();
   } catch (e) {
     toast(e.message);
@@ -464,6 +469,144 @@ function renderPaymentButtons(amount, bankInfoOverride = '') {
     </div>
     ${tossUrl ? `<div class="tiny" style="margin-top:4px;">토스 미설치/PC 환경에서는 위 [계좌 복사] 후 평소 쓰시는 은행 앱을 이용해 주세요.</div>` : ''}
   `;
+}
+
+function renderRenewalSection(member, canRenew) {
+  const s = state.studio;
+  const pendingRen = member.pending_renewal;
+  let renewalSection = '';
+  if (pendingRen) {
+    renewalSection = `
+      <div class="msg-box" style="margin-top:10px; background:var(--warn-bg); color:var(--warn-tx);">
+        <strong>재등록 확인 대기 중</strong> · ${esc(pendingRen.pass_title)} (${won(pendingRen.amount)} / ${esc(PAY_LABELS[pendingRen.payment_method] || pendingRen.payment_method)})<br/>
+        ${esc(s.instructor_name)} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.
+      </div>`;
+  } else if (canRenew && state.showRenewalGuide) {
+    const selOpt = selectedRenewalProduct();
+    const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
+    renewalSection = !selOpt ? `
+      <div class="msg-box" style="margin-top:10px;">등록된 수강권이 없어요. 강사님께 문의해 주세요.</div>` : `
+      <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage);">
+        <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
+        ${s.renewal_guide ? `<div class="tiny" style="margin-top:4px;">${esc(s.renewal_guide)}</div>` : ''}
+        <label>희망 수강권 선택</label>
+        <div class="chip-row">
+          ${state.products.map(o => `<button type="button" class="chip ${selOpt.id === o.id ? 'active' : ''}" onclick="state.renewalProductId=${o.id};render()">${esc(`${o.title} (${o.days}일 · ${won(o.price)})`)}</button>`).join('')}
+        </div>
+        ${renderPaymentButtons(selOpt.price)}
+        <label>결제 수단</label>
+        <div class="chip-row">
+          ${methods.map(([v, l]) => `<button type="button" class="chip ${state.renewalPayMethod === v ? 'active' : ''}" onclick="state.renewalPayMethod='${v}';render()">${l}</button>`).join('')}
+        </div>
+        <label>입금자명 (회원명과 다를 때만 입력)</label>
+        <input id="renDepositor" placeholder="${esc(member.name)}" />
+        <div class="btn-row">
+          <button class="btn primary sm" style="flex:1;" onclick="submitRenewalRequest(${member.id})">입금/재등록 확인 요청</button>
+          <button class="btn sm" onclick="state.showRenewalGuide=false;render()">취소</button>
+        </div>
+      </div>`;
+  } else if (canRenew) {
+    renewalSection = `<button class="btn primary sm block" style="margin-top:10px;" onclick="state.showRenewalGuide=true;render()">재등록 안내 보기</button>`;
+  }
+  return renewalSection;
+}
+
+const PASS_BADGE = { NORMAL: 'b-ok', EXPIRING: 'b-warn', OVERDUE: 'b-over', PENDING: 'b-warn', PAUSED: 'b-muted' };
+
+async function loadPass() {
+  Object.assign(state, { passMember: null, passCandidates: null, showRenewalGuide: false });
+  const saved = storeGet(studioKey('goyo_last_member'));
+  if (!saved) return;
+  try {
+    state.passMember = (await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: saved.last4, member_id: saved.id }) })).member;
+  } catch (e) {
+    if (e.status === 404) storeSet(studioKey('goyo_last_member'), null);
+    else toast(e.message);
+  }
+}
+
+async function submitPassLast4() {
+  const last4 = document.getElementById('passLast4').value.trim();
+  if (!/^\d{4}$/.test(last4)) {
+    toast('연락처 뒤 4자리를 숫자로 입력해 주세요.');
+    return;
+  }
+  try {
+    state.passCandidates = (await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: last4 }) })).candidates;
+    state.passLast4 = last4;
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function choosePassMember(memberId) {
+  try {
+    const res = await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: state.passLast4, member_id: memberId }) });
+    state.passMember = res.member;
+    state.passCandidates = null;
+    storeSet(studioKey('goyo_last_member'), { id: res.member.id, name: res.member.name, last4: res.member.phone_last4 });
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function forgetPassMember() {
+  storeSet(studioKey('goyo_last_member'), null);
+  Object.assign(state, { passMember: null, passCandidates: null, showRenewalGuide: false });
+  render();
+}
+
+function renderPassView() {
+  const m = state.passMember;
+  if (m) {
+    const st = m.status;
+    const pending = st.state === 'PENDING';
+    const carryUntil = st.carry_until ? new Date(`${st.carry_until}T00:00:00`) : null;
+    return `
+      <div class="card">
+        <div class="row">
+          <span class="badge ${PASS_BADGE[st.state] || 'b-muted'}">${esc(st.label)}</span>
+          <span class="tiny">${esc(m.pass?.title || '')}</span>
+        </div>
+        <h3 style="margin:8px 0 4px;">${esc(m.name)}님</h3>
+        ${pending
+          ? '<p style="margin:0; font-size:13px; color:var(--muted);">등록 카드를 확인하고 있어요. 승인되면 바로 출석할 수 있어요.</p>'
+          : `<div class="row" style="padding:4px 0;"><span class="muted">이용 현황</span><strong>${esc(st.remain_text)}</strong></div>
+        <div class="row" style="padding:4px 0;"><span class="muted">만료일</span><strong>${esc(st.end_date)}</strong></div>`}
+        ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(st.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
+        ${renderRenewalSection(m, !pending)}
+        <div class="btn-row">
+          <button class="btn xs" onclick="forgetPassMember()">다른 사람이에요</button>
+          <button class="btn xs" onclick="setMode('qr')">출석하러 가기</button>
+        </div>
+      </div>`;
+  }
+  if (state.passCandidates) {
+    const list = state.passCandidates;
+    return `
+      <div class="card">
+        ${list.length === 1 ? `
+          <h3 style="margin:0 0 8px;">${esc(list[0].name)}님 맞으세요?</h3>
+          <div class="btn-row">
+            <button class="btn primary sm" onclick="choosePassMember(${list[0].id})">맞아요</button>
+            <button class="btn sm" onclick="state.passCandidates=null;render()">아니에요</button>
+          </div>` : `
+          <h3 style="margin:0 0 8px;">이름을 골라 주세요</h3>
+          <div class="btn-row">${list.map(c => `<button class="btn sm" onclick="choosePassMember(${c.id})">${esc(c.name)}</button>`).join('')}</div>`}
+      </div>`;
+  }
+  return `
+    <div class="card">
+      <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(state.studio.name)} · 내 수강권</div>
+      <label>연락처 뒤 4자리</label>
+      <input id="passLast4" inputmode="numeric" maxlength="4" placeholder="1234" onkeydown="if(event.key==='Enter'&&!event.isComposing)submitPassLast4()" />
+      <div class="btn-row">
+        <button class="btn primary sm" onclick="submitPassLast4()">확인</button>
+        <button class="btn xs" onclick="setMode('qr')">출석하러 가기</button>
+      </div>
+    </div>`;
 }
 
 function renderQrView() {
@@ -499,7 +642,6 @@ function renderQrView() {
       : res.check_status === 'DUPLICATE_SLOT' ? '이미 출석한 수업'
       : '출석 기록됨 · 확인 필요';
     const matchedLabel = res.matched_class ? `${res.matched_class.start_time} ${res.matched_class.title}` : '자율/기타 수업';
-    const pendingRen = res.member?.pending_renewal;
     const canRenew = res.check_status === 'EXPIRING' || res.check_status === 'OVERDUE_VISIT';
     const carryUntil = res.member?.status?.carry_until ? new Date(`${res.member.status.carry_until}T00:00:00`) : null;
 
@@ -519,41 +661,6 @@ function renderQrView() {
       }
     }
 
-    let renewalSection = '';
-    if (pendingRen) {
-      renewalSection = `
-        <div class="msg-box" style="margin-top:10px; background:var(--warn-bg); color:var(--warn-tx);">
-          <strong>재등록 확인 대기 중</strong> · ${esc(pendingRen.pass_title)} (${won(pendingRen.amount)} / ${esc(PAY_LABELS[pendingRen.payment_method] || pendingRen.payment_method)})<br/>
-          ${esc(s.instructor_name)} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.
-        </div>`;
-    } else if (canRenew && state.showRenewalGuide) {
-      const selOpt = selectedRenewalProduct();
-      const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
-      renewalSection = !selOpt ? `
-        <div class="msg-box" style="margin-top:10px;">등록된 수강권이 없어요. 강사님께 문의해 주세요.</div>` : `
-        <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage);">
-          <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
-          ${s.renewal_guide ? `<div class="tiny" style="margin-top:4px;">${esc(s.renewal_guide)}</div>` : ''}
-          <label>희망 수강권 선택</label>
-          <div class="chip-row">
-            ${state.products.map(o => `<button type="button" class="chip ${selOpt.id === o.id ? 'active' : ''}" onclick="state.renewalProductId=${o.id};render()">${esc(`${o.title} (${o.days}일 · ${won(o.price)})`)}</button>`).join('')}
-          </div>
-          ${renderPaymentButtons(selOpt.price)}
-          <label>결제 수단</label>
-          <div class="chip-row">
-            ${methods.map(([v, l]) => `<button type="button" class="chip ${state.renewalPayMethod === v ? 'active' : ''}" onclick="state.renewalPayMethod='${v}';render()">${l}</button>`).join('')}
-          </div>
-          <label>입금자명 (회원명과 다를 때만 입력)</label>
-          <input id="renDepositor" placeholder="${esc(res.member.name)}" />
-          <div class="btn-row">
-            <button class="btn primary sm" style="flex:1;" onclick="submitRenewalRequest(${res.member.id})">입금/재등록 확인 요청</button>
-            <button class="btn sm" onclick="state.showRenewalGuide=false;render()">취소</button>
-          </div>
-        </div>`;
-    } else if (canRenew) {
-      renewalSection = `<button class="btn primary sm block" style="margin-top:10px;" onclick="state.showRenewalGuide=true;render()">재등록 안내 보기</button>`;
-    }
-
     resultHtml = `
       <div class="card">
         <div class="row">
@@ -564,7 +671,7 @@ function renderQrView() {
         <p style="margin:0; font-size:13px; color:var(--muted);">${esc(res.message)}</p>
         ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(res.member.status.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
         ${changeClassHtml}
-        ${renewalSection}
+        ${renderRenewalSection(res.member, canRenew)}
         <button class="btn sm block" style="margin-top:10px;" onclick="state.lastCheckin=null;state.showRenewalGuide=false;state.showChangeClass=false;render()">닫기</button>
       </div>`;
   }
@@ -612,6 +719,7 @@ function renderQrView() {
         <button class="btn sm" onclick="setMode('register')">등록 카드 작성</button>
         <button class="btn sm" onclick="showHome()">다른 스튜디오 선택</button>
         <button class="btn xs" onclick="setMode('about')">시간표 · 소개</button>
+        <button class="btn xs" onclick="setMode('pass')">내 수강권</button>
         ${state.isInstructor ? '' : `<button class="btn xs" onclick="state.view='login';render()">강사 로그인</button>`}
       </div>
     </div>
@@ -2603,6 +2711,7 @@ function render(keepForm = true) {
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
   else if (state.mode === 'about') paint(renderAboutView());
+  else if (state.mode === 'pass') paint(renderPassView());
   else if (state.mode === 'trial') paint(ABOUT_LINK + renderTrialView());
   else if (state.mode === 'register') paint(ABOUT_LINK + renderRegisterView());
   else if (state.adminTab === 'care') paint(renderCareTab());

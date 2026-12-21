@@ -1233,6 +1233,30 @@ def checkin():
     })
 
 
+@app.route("/api/pass/lookup", methods=["POST"])
+@studio_api()
+def lookup_pass():
+    data = json_body()
+    last4 = data.get("phone_last4")
+    if not isinstance(last4, str) or not re.fullmatch(r"\d{4}", last4):
+        return error_response("연락처 뒤 4자리를 숫자로 입력해 주세요.", 400)
+    conn = get_conn()
+    studio = g.studio
+    if "member_id" not in data:
+        rows = conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)).fetchall()
+        conn.close()
+        if not rows:
+            return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
+        return jsonify({"candidates": [dict(r) for r in rows]})
+    member = guest_member(conn, studio, data)
+    if not member:
+        conn.close()
+        return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
+    res = public_member(row_to_member_dict(conn, member, studio))
+    conn.close()
+    return jsonify({"member": res})
+
+
 @app.route("/api/attendance/<int:log_id>/class", methods=["POST"])
 @studio_api()
 def update_attendance_class(log_id):

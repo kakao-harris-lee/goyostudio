@@ -3,9 +3,9 @@ from database import get_conn, seed_default_products
 
 DEFAULT_TEMPLATES = [
     ("CARE_OVERDUE", "만료 임박 · 만료 후 방문", "soft",
-     "{name}님, 오늘도 수고하셨어요 :) 기존 수강권이 {end_date}({status_label}) 기준이라 확인 차 안내드려요. 누락되신 보강 일정이나 연장 여부는 편하게 말씀해 주세요!"),
+     "{name}님, 오늘도 수고하셨어요 :) 기존 수강권이 {end_date}({status_label}) 기준이라 확인 차 안내드려요. 누락되신 보강 일정이나 연장 여부는 편하게 말씀해 주세요!\n내 수강권 확인: {pass_link}"),
     ("CARE_OVERDUE", "만료 임박 · 만료 후 방문", "plain",
-     "[{studio}] {name}님 수강권 안내입니다. 현재 {status_label} (만료일 {end_date}, 잔여 {remain}). 연장 또는 보강 확인이 필요하시면 답장 부탁드립니다."),
+     "[{studio}] {name}님 수강권 안내입니다. 현재 {status_label} (만료일 {end_date}, 잔여 {remain}). 연장 또는 보강 확인이 필요하시면 답장 부탁드립니다.\n내 수강권 확인: {pass_link}"),
 
     ("REGISTER_LINK", "등록 카드 링크 안내", "soft",
      "[{studio}] 안녕하세요! 첫 수업 전 아래 링크에서 간단한 회원 등록 카드를 작성해 주세요 :)\n{link}"),

@@ -297,6 +297,29 @@ def snapshot(c, code):
     return data
 
 
+def pass_lookup_check(ca, cb):
+    anon = new_client()
+    _, m1 = call(ca, "POST", "/api/members", "studio-a", {"name": "조회 하나", "phone": "010-1111-6161", "pass_type": "BOTH", "total_count": 5})
+    _, m2 = call(ca, "POST", "/api/members", "studio-a", {"name": "조회 둘", "phone": "010-2222-6161", "pass_type": "BOTH", "total_count": 5})
+    _, other = call(cb, "POST", "/api/members", "studio-b", {"name": "다른 스튜디오", "phone": "010-3333-6161", "pass_type": "BOTH", "total_count": 5})
+    lookup = lambda body: call(anon, "POST", "/api/pass/lookup", "studio-a", body)
+    snapshot_counts = lambda: (call(ca, "GET", "/api/backup", "studio-a")[1]["attendance_logs"].__len__(), [p["used_count"] for p in call(ca, "GET", "/api/backup", "studio-a")[1]["passes"]])
+    before = snapshot_counts()
+    _, found = lookup({"phone_last4": "6161"})
+    _, picked = lookup({"phone_last4": "6161", "member_id": m2["id"]})
+    after = snapshot_counts()
+    wrong = [lookup({"phone_last4": "0000", "member_id": m2["id"]})[0], lookup({"phone_last4": "6161", "member_id": other["id"]})[0], lookup({"phone_last4": "5151"})[0]]
+    bad = [lookup({"phone_last4": x})[0] for x in ("12a4", "123", 1234)]
+    pid = call(anon, "GET", "/api/public/products", "studio-a")[1][0]["id"]
+    call(anon, "POST", "/api/renewals", "studio-a", {"member_id": m2["id"], "phone_last4": "6161", "product_id": pid})
+    _, again = lookup({"phone_last4": "6161", "member_id": m2["id"]})
+    check("내 수강권 조회는 차감하지 않고 본인만 봄: 후보 둘, 선택한 회원의 수강권, 조회 전후 출석·사용 횟수 그대로, 틀린 번호·타 스튜디오는 404, 대기 요청 표시, 개인정보 필드 없음",
+          sorted(c["id"] for c in found["candidates"]) == sorted([m1["id"], m2["id"]]) and picked["member"]["id"] == m2["id"] and picked["member"]["pass"]["total_count"] == 5
+          and before == after and wrong == [404, 404, 404] and bad == [400] * 3
+          and again["member"]["pending_renewal"]["member_id"] == m2["id"]
+          and not {"phone", "memo", "emergency_contact"} & set(picked["member"]) and "010-" not in json.dumps(found), (found, picked, wrong, bad))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -537,6 +560,7 @@ def main():
     made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
+    pass_lookup_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()
 
