@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS passes (
     start_date      TEXT NOT NULL,
     end_date        TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'PAUSED'
-    paused_at       TEXT,                           -- 홀딩 시작일 YYYY-MM-DD (홀딩 중이 아니면 NULL)
+    paused_at       TEXT,                           -- 홀딩 시작일 YYYY-MM-DD. status가 PAUSED일 때만 값이 있고, 해제하면 쉰 날수만큼 end_date를 늘린 뒤 NULL
     created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 );

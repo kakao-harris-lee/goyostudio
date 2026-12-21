@@ -531,22 +531,27 @@ def hold_check(ca):
     row = lambda mid: next(x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if x["id"] == mid)
     put = lambda mid, status: call(ca, "PUT", f"/api/members/{mid}", "studio-a", {"pass_status": status})
     end_before = row(m["id"])["pass"]["end_date"]
+    bad_end = [call(ca, "POST", "/api/members", "studio-a", {"name": "날짜 오류", "phone": "010-1414-9393", "end_date": v})[0] for v in ("garbage", "2026-13-45", 20260101)]
+    dashboard_ok = call(ca, "GET", "/api/dashboard", "studio-a")[0]
     paused = put(m["id"], "PAUSED")[1]
     same = put(m["id"], "PAUSED")[1]
     started = row(m["id"])["pass"]["paused_at"]
+    lookup = lambda: call(new_client(), "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "9191", "member_id": m["id"]})[1]["member"]["status"]
+    public_while_held = lookup().get("paused_at")
     conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((date.today() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
     call(ca, "POST", f"/api/members/{m['id']}/extend", "studio-a", {"product_id": product, "payment_method": "CARD"})
     mid_pass = row(m["id"])["pass"]
     released = put(m["id"], "ACTIVE")[1]
     again = put(m["id"], "ACTIVE")[1]
     final = row(m["id"])["pass"]
+    public_after = lookup()
     check("홀딩을 풀면 쉰 날수만큼 만료일이 늘고 시작일이 비며, 잘못된 상태는 400·승인 대기는 409",
           started == date.today().isoformat() and paused["pass"]["paused_at"] == started and "held_days" not in same
           and (mid_pass["status"], mid_pass["paused_at"]) == ("PAUSED", (date.today() - timedelta(days=10)).isoformat())
           and released["held_days"] == 10 and "held_days" not in again
           and final["end_date"] == (date.fromisoformat(mid_pass["end_date"]) + timedelta(days=10)).isoformat() and final["paused_at"] is None and final["status"] == "ACTIVE"
-          and end_before < mid_pass["end_date"] and put(m["id"], "EXPIRED")[0] == 400 and put(pending["member"]["id"], "PAUSED")[0] == 409,
-          (paused, same, started, mid_pass, released, final))
+          and end_before < mid_pass["end_date"] and bad_end == [400] * 3 and public_while_held == started and "paused_at" not in public_after and dashboard_ok == 200 and put(m["id"], "EXPIRED")[0] == 400 and put(pending["member"]["id"], "PAUSED")[0] == 409,
+          (paused, same, started, public_while_held, public_after, mid_pass, released, final))
 
 
 def studio_contact_check(ca):
@@ -557,11 +562,13 @@ def studio_contact_check(ca):
     call(ca, "POST", "/api/studio", "studio-a", {"phone_public": True, "hold_guide": "1회 최대 2주"})
     shown = public()
     too_long = call(ca, "POST", "/api/studio", "studio-a", {"hold_guide": "가" * 301})[0]
+    bad_types = [call(ca, "POST", "/api/studio", "studio-a", body)[0] for body in ({"phone_public": "false"}, {"phone_public": 2}, {"hold_guide": 123}, {"hold_guide": ["a"]})]
+    still_public = public()["phone"]
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "phone_public": True})
     no_phone = public()
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-9090-1111", "phone_public": False, "hold_guide": ""})
     check("스튜디오 연락처는 공개로 켠 뒤에만 공개 응답에 실린다", "phone" not in hidden and shown["phone"] == "010-9090-1111" and shown["hold_guide"] == "1회 최대 2주"
-          and too_long == 400 and "phone" not in no_phone, (hidden, shown, too_long, no_phone))
+          and too_long == 400 and bad_types == [400] * 4 and still_public == "010-9090-1111" and "phone" not in no_phone, (hidden, shown, too_long, bad_types, still_public, no_phone))
 
 
 def concurrent_approval_check():

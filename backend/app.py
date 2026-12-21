@@ -898,7 +898,15 @@ def studio_endpoint():
         conn.close()
         return error_response("데모 스튜디오에서는 외부 링크를 저장할 수 없어요.", 403)
 
-    hold_guide = str(data.get("hold_guide", s["hold_guide"])).strip()
+    phone_public = data.get("phone_public", bool(s["phone_public"]))
+    if not isinstance(phone_public, bool):
+        conn.close()
+        return error_response("연락처 공개 여부는 켜기 또는 끄기로 보내 주세요.", 400)
+    hold_guide = data.get("hold_guide", s["hold_guide"])
+    if not isinstance(hold_guide, str):
+        conn.close()
+        return error_response("홀딩 규칙은 글로 입력해 주세요.", 400)
+    hold_guide = hold_guide.strip()
     if len(hold_guide) > HOLD_GUIDE_MAX:
         conn.close()
         return error_response(f"홀딩 규칙은 {HOLD_GUIDE_MAX}자 이하로 입력해 주세요.", 400)
@@ -926,7 +934,7 @@ def studio_endpoint():
             str(data.get("instructor_name", s["instructor_name"])).strip() or "원장님",
             str(data.get("categories", s["categories"])).strip(),
             str(data.get("phone", s["phone"])).strip(),
-            1 if data.get("phone_public", bool(s["phone_public"])) else 0,
+            int(phone_public),
             hold_guide,
             str(data.get("studio_guide", s["studio_guide"])).strip(),
             *(intro[k] for k in INTRO_LIMITS),
@@ -1901,6 +1909,13 @@ def members_endpoint():
         conn.close()
         return jsonify({"error": "이름과 연락처를 정확히 입력해 주세요."}), 400
 
+    end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
+    try:
+        end_s = parse_date(end_s).isoformat()
+    except (TypeError, ValueError):
+        conn.close()
+        return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
+
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(
         data.get("pass_type", "BOTH"),
         data.get("total_count", 10),
@@ -1913,7 +1928,6 @@ def members_endpoint():
     )
     mid = cur.lastrowid
     today_s = date.today().isoformat()
-    end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
     conn.execute(
         """
         INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
