@@ -40,6 +40,13 @@ app.config.update(
 def request_too_large(_):
     return jsonify({"error": "요청 내용이 너무 커요. 크기를 줄여서 다시 시도해 주세요."}), 413
 
+@app.errorhandler(sqlite3.OperationalError)
+def database_busy(error):
+    if str(error) != "database is locked":
+        raise error
+    return jsonify({"error": "잠시 후 다시 시도해 주세요."}), 503
+
+
 init_db()
 seed_demo_data(force=False)
 
@@ -120,12 +127,8 @@ def get_owned(conn, table, row_id, studio_id):
 PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
 
 
-def payment_needs_receipt(method, amount):
-    return method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
-
-
 def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
-    needs_receipt = payment_needs_receipt(method, amount)
+    needs_receipt = method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
     conn.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
@@ -1661,7 +1664,7 @@ def activate_member(member_id):
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()
-    return jsonify({"ok": True, "member": res, "cash_receipt_notice": payment_needs_receipt(pay_method, product["price"]), "amount": product["price"]})
+    return jsonify({"ok": True, "member": res})
 
 
 @app.route("/api/members/<int:member_id>", methods=["PUT", "DELETE"])
@@ -1727,7 +1730,7 @@ def extend_pass(member_id):
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()
-    return jsonify({"ok": True, "member": res, "cash_receipt_notice": payment_needs_receipt(pay_method, product["price"]), "amount": product["price"]})
+    return jsonify({"ok": True, "member": res})
 
 
 MAX_PRODUCTS = 20
@@ -1844,6 +1847,7 @@ def create_renewal_request():
         return jsonify({"error": "회원 정보가 필요해요."}), 400
 
     conn = get_conn()
+    lock_for_write(conn)
     studio = g.studio
     m = guest_member(conn, studio, data)
     if not m:
@@ -1950,7 +1954,6 @@ def approve_renewal(renewal_id):
         "ok": True,
         "member": member_info,
         "cash_receipt_notice": cash_notice,
-        "amount": int(r["amount"] or 0),
     })
 
 

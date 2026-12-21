@@ -124,10 +124,11 @@ def scenario(label, c, code, demo):
     no_pass = next(m for m in no_pass if m["id"] == reg["member"]["id"])["pass"]
     _, act = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["매일 자유 1개월"], "payment_method": "CARD"})
     act_cross = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": other_pid})[0]
+    act_again = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["20회권"], "payment_method": "CARD"})[0]
     activated = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
     reg_lines = [(x["kind"], x["amount"], x["payment_method"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == reg["member"]["id"]]
     check(f"[{label}] 등록 승인: 결제 수단이 없거나 틀리면 400이고 수강권·결제 줄이 생기지 않음, 카드 승인은 REGISTER 한 줄(영수증 NONE)",
-          bad_pay == [400, 400] and no_pass["status"] == "PENDING" and reg_lines == [("REGISTER", 200000, "CARD", "NONE")], (bad_pay, no_pass, reg_lines))
+          bad_pay == [400, 400] and no_pass["status"] == "PENDING" and act_again == 409 and reg_lines == [("REGISTER", 200000, "CARD", "NONE")], (bad_pay, no_pass, reg_lines))
     check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED"
           and (act["member"]["pass"]["title"], act["member"]["pass"]["pass_type"]) == ("매일 자유 1개월", "PERIOD") and act_cross == 404, (pending, activated, act, act_cross))
 

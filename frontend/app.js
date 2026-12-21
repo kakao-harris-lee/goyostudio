@@ -982,9 +982,9 @@ async function markTrialRefunded(trialId) {
 }
 
 const PASS_MODAL_TEXT = {
-  TRIAL: { title: name => `${name}님 본 등록 전환`, note: '체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.', submit: '회원 전환 완료' },
-  REGISTER: { title: name => `${name}님 등록 승인`, note: '승인하면 바로 출석할 수 있어요.', submit: '승인' },
-  EXTEND: { title: name => `${name}님 수강권 연장`, note: '기존 만료일 뒤로 이어서 연장돼요.', submit: '연장' },
+  TRIAL: { title: name => `${name}님 본 등록 전환`, note: '체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.', submit: '회원 전환 완료', receiptNote: '전환하면 할 일 탭에 현금영수증 발급 카드가 남아요.' },
+  REGISTER: { title: name => `${name}님 등록 승인`, note: '승인하면 바로 출석할 수 있어요.', submit: '승인', receiptNote: '승인하면 할 일 탭에 현금영수증 발급 카드가 남아요.' },
+  EXTEND: { title: name => `${name}님 수강권 연장`, note: '기존 만료일 뒤로 이어서 연장돼요.', submit: '연장', receiptNote: '연장하면 할 일 탭에 현금영수증 발급 카드가 남아요.' },
 };
 
 function extendNotice(member, product) {
@@ -2434,18 +2434,19 @@ function renderModal() {
     const m = state.modal;
     const text = PASS_MODAL_TEXT[m.kind];
     const picked = state.dashboard.products.find(p => p.id === m.productId);
+    const expired = m.kind === 'EXTEND' && m.member.status.end_date < state.dashboard.today;
     root.innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
         <div class="modal-sheet">
           <div class="row"><strong>${esc(text.title(m.name))}</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
-          <div class="tiny" style="margin-top:4px;">${text.note}</div>
+          <div class="tiny" style="margin-top:4px;">${expired ? '만료된 수강권이라 오늘부터 기간을 계산해요.' : text.note}</div>
           <label>부여할 수강권</label>
           <select onchange="state.modal.productId=Number(this.value);renderModal()">${state.dashboard.products.filter(p => p.is_active).map(p => `<option value="${p.id}" ${p.id === m.productId ? 'selected' : ''}>${esc(`${p.title} (${p.days}일 · ${won(p.price)})`)}</option>`).join('')}</select>
           <label>결제 수단</label>
-          <select onchange="state.modal.pay=this.value">
+          <select onchange="state.modal.pay=this.value;renderModal()">
             ${[['TRANSFER', '계좌이체'], ['CARD', '카드'], ['CASH', '현금']].map(([v, l]) => `<option value="${v}" ${v === m.pay ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
-          <div class="tax-box">계좌이체·현금으로 10만 원 이상 수령하면 할 일 탭에 현금영수증 발급 카드가 남아요.</div>
+          ${m.pay !== 'CARD' && picked.price >= 100000 ? `<div class="tax-box">${text.receiptNote}</div>` : ''}
           ${m.kind === 'EXTEND' ? extendNotice(m.member, picked) : ''}
           <button class="btn primary block" style="margin-top:12px;" onclick="submitPassModal()">${text.submit}</button>
         </div>
