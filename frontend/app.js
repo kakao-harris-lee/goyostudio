@@ -359,6 +359,7 @@ async function openAdmin() {
 function setMode(mode) {
   state.mode = mode;
   state.view = null;
+  state.showRenewalGuide = false;
   document.getElementById('modeQrBtn').classList.toggle('active', mode === 'qr');
   document.getElementById('modeTrialBtn').classList.toggle('active', mode === 'trial');
   document.getElementById('modeRegBtn').classList.toggle('active', mode === 'register');
@@ -541,7 +542,7 @@ async function loadPass() {
 
 async function submitPassLast4() {
   const last4 = document.getElementById('passLast4').value.trim();
-  if (!/^\d{4}$/.test(last4)) {
+  if (!/^[0-9]{4}$/.test(last4)) {
     toast('연락처 뒤 4자리를 숫자로 입력해 주세요.');
     return;
   }

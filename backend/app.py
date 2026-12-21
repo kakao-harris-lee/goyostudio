@@ -1264,7 +1264,7 @@ def checkin():
 def lookup_pass():
     data = json_body()
     last4 = data.get("phone_last4")
-    if not isinstance(last4, str) or not re.fullmatch(r"\d{4}", last4):
+    if not isinstance(last4, str) or not re.fullmatch(r"[0-9]{4}", last4):
         return error_response("연락처 뒤 4자리를 숫자로 입력해 주세요.", 400)
     conn = get_conn()
     studio = g.studio

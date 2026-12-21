@@ -316,7 +316,7 @@ def pass_lookup_check(ca, cb):
     _, picked = lookup({"phone_last4": "6161", "member_id": m2["id"]})
     after = snapshot_counts()
     wrong = [lookup({"phone_last4": "0000", "member_id": m2["id"]})[0], lookup({"phone_last4": "6161", "member_id": other["id"]})[0], lookup({"phone_last4": "5151"})[0]]
-    bad = [lookup({"phone_last4": x})[0] for x in ("12a4", "123", 1234)]
+    bad = [lookup({"phone_last4": x})[0] for x in ("12a4", "123", 1234, "７７７７")]
     odd_ids = [lookup({"phone_last4": "6161", "member_id": x})[0] for x in (2**70, True)]
     pid = call(anon, "GET", "/api/public/products", "studio-a")[1][0]["id"]
     call(anon, "POST", "/api/renewals", "studio-a", {"member_id": m2["id"], "phone_last4": "6161", "product_id": pid})
@@ -326,7 +326,7 @@ def pass_lookup_check(ca, cb):
     shown = [picked["member"], again["member"], checked["member"]]
     check("내 수강권 조회는 차감하지 않고 본인만 봄: 후보 둘, 선택한 회원의 수강권, 조회 전후 출석·사용 횟수 그대로, 틀린 번호·타 스튜디오는 404, 대기 요청 표시, 개인정보 필드 없음",
           sorted(c["id"] for c in found["candidates"]) == sorted([m1["id"], m2["id"]]) and picked["member"]["id"] == m2["id"] and picked["member"]["status"]["remain"] == 5
-          and before == after and wrong == [404, 404, 404] and bad == [400] * 3
+          and before == after and wrong == [404, 404, 404] and bad == [400] * 4
           and again["member"]["pending_renewal"]["amount"] > 0
           and odd_ids == [404, 404] and "010-" not in json.dumps(found)
           and all(set(x) <= {"id", "name", "phone_last4", "pass", "status", "pending_renewal"} and set(x["pass"]) == {"title"} for x in shown)
