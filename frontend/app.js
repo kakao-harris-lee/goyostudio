@@ -957,7 +957,7 @@ function renderTrialView() {
     const confirmed = b.status === 'CONFIRMED';
     const done = !rejected && !expired && !confirmed && b.status !== 'REQUESTED';
     const expiresAt = b.expires_at ? new Date(b.expires_at) : null;
-    const expiresText = expiresAt ? `${expiresAt.getMonth() + 1}월 ${expiresAt.getDate()}일 ${expiresAt.getHours()}시${expiresAt.getMinutes() ? ` ${expiresAt.getMinutes()}분` : ''}` : '';
+    const expiresText = expiresAt ? `${expiresAt.getMonth() + 1}월 ${expiresAt.getDate()}일 ${expiresAt.getHours() < 12 ? '오전' : '오후'} ${expiresAt.getHours() % 12 || 12}시${expiresAt.getMinutes() ? ` ${expiresAt.getMinutes()}분` : ''}` : '';
     const [badgeCls, badgeText] = expired ? ['b-muted', '자동 취소']
       : rejected ? ['b-over', '신청 취소 · 마감']
       : confirmed ? ['b-ok', '예약 확정']
@@ -968,7 +968,7 @@ function renderTrialView() {
         <span class="badge ${badgeCls}">${badgeText}</span>
         <h2 style="margin:10px 0 4px; font-size:18px;">${esc(b.class_title)}</h2>
         <div class="muted">${esc(b.target_date)} ${esc(b.start_time)} · ${esc(b.name)}님 · 체험비 <strong>${won(pg.price)}</strong></div>
-        <div class="msg-box" style="margin-top:12px;">
+        <div class="msg-box" style="margin-top:12px; white-space:normal;">
           ${expired ? `<div class="notice-box">입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요</div>`
             : rejected ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
             : confirmed ? `<div class="notice-box">예약이 확정되었어요. 수업 시간에 맞춰 와 주세요.</div>`
