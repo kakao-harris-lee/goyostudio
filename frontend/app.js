@@ -182,7 +182,7 @@ async function loadRoster() {
 
 async function loadDashboard() {
   state.dashboard = await api('/api/dashboard');
-  await loadRoster();
+  await loadRoster().catch(() => { state.roster = null; });
   state.studio = { ...state.studio, ...state.dashboard.studio };
   setBrand();
 }
@@ -292,7 +292,7 @@ function syncUrl() {
 }
 
 function showHome(forgetLast = true) {
-  Object.assign(state, { studio: null, studioCode: '', isInstructor: false, dashboard: null, view: 'home', homeQuery: '', homeResults: null, modal: null, flow: null });
+  Object.assign(state, { studio: null, studioCode: '', isInstructor: false, dashboard: null, view: 'home', homeQuery: '', homeResults: null, modal: null, flow: null, roster: null, rosterBack: 0, rosterOpen: new Set() });
   if (forgetLast) storeSet(LAST_STUDIO_KEY, null);
   setBrand();
   renderModal();
@@ -319,7 +319,7 @@ async function enterStudio(code, mode, studio = null) {
   state.regSymptoms.clear();
   Object.assign(state, {
     products, renewalProductId: null, regPass: '상담 후 결정',
-    view: null, isInstructor: instructor, dashboard: null, about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
+    view: null, isInstructor: instructor, dashboard: null, roster: null, rosterBack: 0, rosterOpen: new Set(), about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
     trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
@@ -1280,7 +1280,7 @@ function attendCandidatesHtml() {
   const q = m.query.trim();
   if (!q) return '<div class="tiny">이름 또는 뒤 4자리를 입력해 주세요.</div>';
   const done = new Set(state.roster.classes.find(c => c.id === m.classId).attendees.map(x => x.member_id));
-  const found = state.dashboard.members.filter(x => x.status.state !== 'PENDING' && !done.has(x.id) && (x.name.includes(q) || x.phone_last4.includes(q)));
+  const found = state.dashboard.members.filter(x => x.status.state !== 'PENDING' && !done.has(x.id) && (x.name.toLowerCase().includes(q.toLowerCase()) || x.phone_last4.includes(q)));
   if (!found.length) return '<div class="tiny">찾는 회원이 없어요.</div>';
   return found.map(x => `
     <button class="btn block" style="justify-content:space-between; margin-top:6px;" onclick="attendMember(${x.id})">
@@ -1312,6 +1312,7 @@ async function attendMember(memberId) {
 
 function renderRosterCard() {
   const r = state.roster;
+  if (!r) return '';
   const d = new Date(`${r.date}T00:00:00`);
   const isToday = state.rosterBack === 0;
   const dayLabel = isToday ? '오늘' : `${Number(r.date.slice(5, 7))}/${Number(r.date.slice(8, 10))} (${'일월화수목금토'[d.getDay()]})`;
@@ -1905,8 +1906,7 @@ async function logout() {
     toast(e.message);
     return;
   }
-  state.dashboard = null;
-  state.isInstructor = false;
+  Object.assign(state, { dashboard: null, isInstructor: false, roster: null, rosterBack: 0, rosterOpen: new Set() });
   setMode('qr');
 }
 

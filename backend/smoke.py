@@ -380,13 +380,15 @@ def attendance_manage_check(ca, cb):
     carry_log = manual(carried["id"], iso(0), c1["id"])[1]["log_id"]
     conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", (iso(40), reset["id"])); conn.commit(); conn.close()
     extended = (extend(reset["id"]), extend(carried["id"]))
-    manual(reset["id"], iso(0), c2["id"])
+    new_log = manual(reset["id"], iso(0), c2["id"])[1]["log_id"]
     call(ca, "DELETE", f"/api/attendance/{old_log}", "studio-a")
+    kept_after_old = used_of(reset["id"])
+    call(ca, "DELETE", f"/api/attendance/{new_log}", "studio-a")
     call(ca, "DELETE", f"/api/attendance/{carry_log}", "studio-a")
     check("출석 취소: 차감이 한 번만 돌아오고 명단에서 사라짐, 다른 스튜디오 기록과 두 번째 취소는 404, 횟수가 새로 시작된 뒤에는 그 전 출석을 취소해도 횟수를 돌리지 않고 이어 쓴 경우에는 돌림",
           (second[0], foreign_cancel, cancel, again) == (200, 404, 200, 404) and used() == 2 and attendees(None, c1["id"]) == [] and m["id"] in attendees(None, c2["id"])
-          and extended == (200, 200) and attendees(None, c1["id"]) == [] and used_of(reset["id"]) == 1 and used_of(carried["id"]) == 0,
-          (second, foreign_cancel, cancel, again, used(), extended, used_of(reset["id"]), used_of(carried["id"])))
+          and extended == (200, 200) and attendees(None, c1["id"]) == [] and kept_after_old == 1 and used_of(reset["id"]) == 0 and used_of(carried["id"]) == 0,
+          (second, foreign_cancel, cancel, again, used(), extended, kept_after_old, used_of(reset["id"]), used_of(carried["id"])))
 
 
 def concurrent_approval_check():

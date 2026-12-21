@@ -1969,10 +1969,10 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
             new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
             new_used = p["used_count"] if carry else 0
-            counted_from = p["counted_from"] if carry else datetime.now().isoformat(timespec="seconds")
+            counted_after = p["counted_after_log_id"] if carry else conn.execute("SELECT COALESCE(MAX(id), 0) FROM attendance_logs").fetchone()[0]
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, counted_from=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
-                (title, new_total, new_used, counted_from, new_end, status, p["id"]),
+                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, counted_after_log_id=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                (title, new_total, new_used, counted_after, new_end, status, p["id"]),
             )
         elif ptype == "WEEKLY":
             conn.execute(
@@ -2199,8 +2199,8 @@ def cancel_attendance(log_id):
     conn.execute("DELETE FROM attendance_logs WHERE id = ?", (log_id,))
     if log["count_deducted"] and log["pass_id"]:
         conn.execute(
-            "UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ? AND (counted_from IS NULL OR counted_from < ?)",
-            (log["count_deducted"], log["pass_id"], log["checked_at"]),
+            "UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ? AND (counted_after_log_id IS NULL OR counted_after_log_id < ?)",
+            (log["count_deducted"], log["pass_id"], log_id),
         )
     conn.commit()
     conn.close()
