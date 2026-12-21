@@ -1586,8 +1586,6 @@ def create_trial():
 
     conn = get_conn()
     studio = g.studio
-    lock_for_write(conn)
-    expire_unpaid_trials(conn, studio["id"])
     c = conn.execute("SELECT * FROM classes WHERE id=? AND studio_id=? AND is_active=1 AND allow_trial=1", (class_id, studio["id"])).fetchone()
     if not c:
         conn.close()
@@ -1595,6 +1593,12 @@ def create_trial():
     if c["id"] not in {x["id"] for x in trial_classes_on(conn, studio["id"], day)}:
         conn.close()
         return jsonify({"error": "그 날짜에는 신청할 수 없는 수업이에요. 다른 날짜나 시간을 선택해 주세요."}), 400
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, studio["id"])
+    # 잠금 전에 읽은 수업이 그 사이 삭제됐으면 INSERT가 외래 키 위반으로 500이 된다
+    if not conn.execute("SELECT 1 FROM classes WHERE id=?", (c["id"],)).fetchone():
+        conn.close()
+        return jsonify({"error": "체험 신청 가능한 수업을 찾을 수 없어요."}), 404
 
     booked = count_occupied_trials(conn, studio["id"], c["id"], target_date)
     if booked >= c["capacity"]:
