@@ -361,16 +361,32 @@ def attendance_manage_check(ca, cb):
     check("강사 수동 출석: 명단에 나오고 QR 출석처럼 1회 차감, 같은 수업 재처리는 409(차감 없음), 지난 날짜도 그 날짜 명단에, 7일 밖 명단은 400, 로그인 없이는 401",
           ok_today[0] == 200 and ok_today[1]["check_status"] == "NORMAL" and dup[0] == 409 and ok_past[0] == 200 and used() == 2
           and attendees(None, c1["id"]) == [m["id"]] and attendees(iso(2), c1["id"]) == [m["id"]]
-          and roster(iso(7))[0] == 400 and call(new_client(), "GET", "/api/attendance/roster", "studio-a")[0] == 401, (ok_today, dup, ok_past, used()))
+          and roster(iso(7))[0] == 400 and call(new_client(), "GET", "/api/attendance/roster", "studio-a")[0] == 401
+          and [roster("20261221")[0], roster("2026-12-2１")[0]] == [400, 400]
+          and manual(m["id"], iso(0), True)[0] == 400
+          and not {ok_today[1]["log_id"], ok_past[1]["log_id"]} & {x["log_id"] for k in call(cb, "GET", "/api/attendance/roster", "studio-b")[1]["classes"] + [{"attendees": call(cb, "GET", "/api/attendance/roster", "studio-b")[1]["others"]}] for x in k["attendees"]}, (ok_today, dup, ok_past, used()))
 
     second = manual(m["id"], iso(0), c2["id"])
     log_id = ok_today[1]["log_id"]
     foreign_cancel = call(cb, "DELETE", f"/api/attendance/{log_id}", "studio-b")[0]
     cancel = call(ca, "DELETE", f"/api/attendance/{log_id}", "studio-a")[0]
     again = call(ca, "DELETE", f"/api/attendance/{log_id}", "studio-a")[0]
-    check("출석 취소: 차감이 한 번만 돌아오고 명단에서 사라짐, 다른 스튜디오 기록과 두 번째 취소는 404",
-          (second[0], foreign_cancel, cancel, again) == (200, 404, 200, 404) and used() == 2 and attendees(None, c1["id"]) == [] and attendees(None, c2["id"]) == [m["id"]],
-          (second, foreign_cancel, cancel, again, used()))
+    product = next(x["id"] for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
+    extend = lambda mid: call(ca, "POST", f"/api/members/{mid}/extend", "studio-a", {"product_id": product, "payment_method": "CARD"})[0]
+    used_of = lambda mid: next(x["used_count"] for x in call(ca, "GET", "/api/backup", "studio-a")[1]["passes"] if x["member_id"] == mid)
+    _, reset = call(ca, "POST", "/api/members", "studio-a", {"name": "명단 새기간", "phone": "010-1212-7676", "pass_type": "BOTH", "total_count": 5})
+    _, carried = call(ca, "POST", "/api/members", "studio-a", {"name": "명단 이어쓰기", "phone": "010-1212-7777", "pass_type": "BOTH", "total_count": 5})
+    old_log = manual(reset["id"], iso(0), c1["id"])[1]["log_id"]
+    carry_log = manual(carried["id"], iso(0), c1["id"])[1]["log_id"]
+    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", (iso(40), reset["id"])); conn.commit(); conn.close()
+    extended = (extend(reset["id"]), extend(carried["id"]))
+    manual(reset["id"], iso(0), c2["id"])
+    call(ca, "DELETE", f"/api/attendance/{old_log}", "studio-a")
+    call(ca, "DELETE", f"/api/attendance/{carry_log}", "studio-a")
+    check("출석 취소: 차감이 한 번만 돌아오고 명단에서 사라짐, 다른 스튜디오 기록과 두 번째 취소는 404, 횟수가 새로 시작된 뒤에는 그 전 출석을 취소해도 횟수를 돌리지 않고 이어 쓴 경우에는 돌림",
+          (second[0], foreign_cancel, cancel, again) == (200, 404, 200, 404) and used() == 2 and attendees(None, c1["id"]) == [] and m["id"] in attendees(None, c2["id"])
+          and extended == (200, 200) and attendees(None, c1["id"]) == [] and used_of(reset["id"]) == 1 and used_of(carried["id"]) == 0,
+          (second, foreign_cancel, cancel, again, used(), extended, used_of(reset["id"]), used_of(carried["id"])))
 
 
 def concurrent_approval_check():

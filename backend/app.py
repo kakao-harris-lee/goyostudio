@@ -1132,6 +1132,7 @@ def checkin():
         conn.close()
         return jsonify({"error": "해당 번호의 회원을 찾을 수 없어요."}), 404
 
+    lock_for_write(conn)
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     ev_before = evaluate_member(conn, m, p, studio)
     if ev_before["state"] == "PENDING":
@@ -1289,8 +1290,10 @@ def update_attendance_class(log_id):
     data = request.get_json(force=True)
     new_cid = data.get("class_id")
     conn = get_conn()
-    log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
     member = guest_member(conn, g.studio, data)
+    if member:
+        lock_for_write(conn)
+    log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
     if not log or not member or log["member_id"] != member["id"]:
         conn.close()
         return jsonify({"error": "출석 기록을 찾을 수 없어요."}), 404
@@ -1966,9 +1969,10 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
             new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
             new_used = p["used_count"] if carry else 0
+            counted_from = p["counted_from"] if carry else datetime.now().isoformat(timespec="seconds")
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
-                (title, new_total, new_used, new_end, status, p["id"]),
+                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, counted_from=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                (title, new_total, new_used, counted_from, new_end, status, p["id"]),
             )
         elif ptype == "WEEKLY":
             conn.execute(
@@ -2098,9 +2102,11 @@ def history():
 
 
 def parse_recent_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return None
     try:
         d = date.fromisoformat(value)
-    except (TypeError, ValueError):
+    except ValueError:
         return None
     return d if date.today() - timedelta(days=6) <= d <= date.today() else None
 
@@ -2152,7 +2158,7 @@ def manual_attendance():
     conn = get_conn()
     studio = g.studio
     classes = get_classes_on_date(conn, studio["id"], day) if day else []
-    selected_class = next((c for c in classes if c["id"] == data.get("class_id")), None)
+    selected_class = next((c for c in classes if is_sql_int(data.get("class_id")) and c["id"] == data["class_id"]), None)
     if not selected_class:
         conn.close()
         return error_response("최근 7일 안의 수업만 출석 처리할 수 있어요.", 400)
@@ -2175,7 +2181,7 @@ def manual_attendance():
     rec = record_attendance(conn, studio, m, p, ev, selected_class, day, datetime.now().isoformat(timespec="seconds"), " (강사 수동 출석)")
     conn.commit()
     conn.close()
-    return jsonify({"ok": True, "check_status": rec["check_status"], "message": rec["message"], "log_id": rec["log_id"]})
+    return jsonify({"ok": True, "check_status": rec["check_status"], "log_id": rec["log_id"]})
 
 
 @app.route("/api/attendance/<int:log_id>", methods=["DELETE"])
@@ -2192,7 +2198,10 @@ def cancel_attendance(log_id):
         return error_response("최근 7일 안의 출석만 취소할 수 있어요.", 400)
     conn.execute("DELETE FROM attendance_logs WHERE id = ?", (log_id,))
     if log["count_deducted"] and log["pass_id"]:
-        conn.execute("UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ?", (log["count_deducted"], log["pass_id"]))
+        conn.execute(
+            "UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ? AND (counted_from IS NULL OR counted_from < ?)",
+            (log["count_deducted"], log["pass_id"], log["checked_at"]),
+        )
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -2202,6 +2211,7 @@ def cancel_attendance(log_id):
 @studio_api(instructor=True)
 def approve_makeup(log_id):
     conn = get_conn()
+    lock_for_write(conn)
     if not get_owned(conn, "attendance_logs", log_id, g.studio["id"]):
         conn.close()
         return jsonify({"error": "출석 기록을 찾을 수 없어요."}), 404
