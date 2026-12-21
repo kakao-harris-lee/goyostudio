@@ -603,7 +603,7 @@ function renderQrView() {
         <button class="btn sm" onclick="setMode('trial')">1회 체험 신청</button>
         <button class="btn sm" onclick="setMode('register')">등록 카드 작성</button>
         <button class="btn sm" onclick="showHome()">다른 스튜디오 선택</button>
-        <button class="btn xs" onclick="setMode('about')">스튜디오 소개</button>
+        <button class="btn xs" onclick="setMode('about')">시간표 · 소개</button>
         ${state.isInstructor ? '' : `<button class="btn xs" onclick="state.view='login';render()">강사 로그인</button>`}
       </div>
     </div>
@@ -640,11 +640,14 @@ function renderAboutView() {
       ${days.map(([d, list]) => `
         <div style="margin-top:8px;">
           <div class="tiny">${WD_LABELS[d]}요일</div>
-          ${list.map(c => `
+          ${list.map(c => {
+            const closedToday = c.closed_this_week.some(day => new Date(`${day}T00:00:00`).getDay() === d % 7);
+            return `
             <div class="row" style="padding:4px 0;">
               <span>${esc(c.start_time)} ${esc(c.title)} <span class="tiny">${c.duration_min}분</span></span>
-              ${c.allow_trial ? `<span class="badge b-ok">체험 가능 · ${won(c.trial_price)}</span>` : ''}
-            </div>`).join('')}
+              ${closedToday ? '<span class="badge b-over">이번 주 휴강</span>' : c.allow_trial ? `<span class="badge b-ok">체험 가능 · ${won(c.trial_price)}</span>` : ''}
+            </div>`;
+          }).join('')}
         </div>`).join('')}
     </div>` : ''}
     ${section('위치 · 주차 · 복장 안내', a.studio_guide)}

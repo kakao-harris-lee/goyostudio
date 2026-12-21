@@ -529,16 +529,24 @@ def public_about():
     s = g.studio
     conn = get_conn()
     classes = conn.execute(
-        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
+        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price, closed_dates FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
         (s["id"],),
     ).fetchall()
     photos = photo_ids(conn, s["id"])
     conn.close()
+    week_start, week_end = week_bounds(date.today())
+    items = []
+    for c in classes:
+        item = dict(c)
+        closed = {x.strip() for x in (item.pop("closed_dates") or "").split(",")}
+        item["allow_trial"] = bool(item["allow_trial"])
+        item["closed_this_week"] = sorted(d for d in closed if week_start <= d <= week_end)
+        items.append(item)
     return jsonify({
         **{k: s[k] for k in INTRO_LIMITS},
         "studio_guide": s["studio_guide"],
         "photos": photos,
-        "classes": [{**dict(c), "allow_trial": bool(c["allow_trial"])} for c in classes],
+        "classes": items,
     })
 
 

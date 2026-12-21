@@ -218,7 +218,7 @@ def main():
     check("스튜디오 코드 없음·없는 코드는 404", call(new_client(), "GET", "/api/public/studio")[0] == 404 and call(new_client(), "GET", "/api/public/studio", "nope-nope")[0] == 404)
 
     call(cb, "POST", "/api/members", "studio-b", {"name": "B 회원", "phone": "010-0000-1234", "pass_type": "BOTH", "total_count": 5})
-    call(ca, "POST", "/api/classes", "studio-a", {"title": "비체험반", "weekdays": "1", "start_time": "12:00", "allow_trial": False})
+    _, no_trial_class = call(ca, "POST", "/api/classes", "studio-a", {"title": "비체험반", "weekdays": "1", "start_time": "12:00", "allow_trial": False})
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-7777-0000", "intro_tagline": "한 줄", "intro_studio": "스튜디오 글", "intro_instructor": "강사 글", "link_instagram": "https://instagram.com/a"})
     about_res = call(new_client(), "GET", "/api/public/about", "studio-a")
     about, about_text = about_res[1], json.dumps(about_res[1])
@@ -227,6 +227,13 @@ def main():
           about["intro_tagline"] == "한 줄" and about["link_instagram"] == "https://instagram.com/a" and about["studio_guide"] == before["studio_guide"]
           and "010-7777-0000" not in about_text and "password_hash" not in about_text and "capacity" not in about_text and "closed_dates" not in about_text
           and no_trial and no_trial[0]["allow_trial"] is False, about)
+
+    today_iso = date.today().isoformat()
+    call(ca, "PUT", f"/api/classes/{no_trial_class['id']}", "studio-a", {"closed_dates": today_iso})
+    closed_about = call(new_client(), "GET", "/api/public/about", "studio-a")[1]
+    closed_cls = [c for c in closed_about["classes"] if c["title"] == "비체험반"][0]
+    check("이번 주 휴강일은 공개 about 수업의 closed_this_week로만 노출", closed_cls["closed_this_week"] == [today_iso] and "closed_dates" not in closed_cls, closed_cls)
+    call(ca, "PUT", f"/api/classes/{no_trial_class['id']}", "studio-a", {"closed_dates": ""})
 
     jpeg = b"\xff\xd8\xff" + b"0" * 100
     bad_type = upload(ca, "studio-a", "STUDIO", b"\x89PNG" + b"0" * 100)[0]
