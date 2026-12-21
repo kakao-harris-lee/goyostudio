@@ -1614,7 +1614,7 @@ def create_trial():
 @studio_api()
 @verify_guarded
 def report_trial_paid(trial_id):
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     conn = get_conn()
     if not guest_trial(conn, trial_id, g.studio, data):
         conn.close()
@@ -1648,7 +1648,7 @@ def report_trial_paid(trial_id):
 @studio_api()
 @verify_guarded
 def trial_status(trial_id):
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     conn = get_conn()
     expire_unpaid_trials(conn, g.studio["id"])
     t = guest_trial(conn, trial_id, g.studio, data)
@@ -1668,7 +1668,7 @@ def trial_status(trial_id):
 @studio_api()
 @verify_guarded
 def lookup_trial():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     digits = only_digits(data.get("phone"))
     studio = g.studio
     conn = get_conn()
@@ -1852,7 +1852,6 @@ def self_register():
             conn.close()
             return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
     preferred = product["title"] if product else "상담 후 결정"
-    lock_for_write(conn)
     cur = conn.execute(
         """
         INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
@@ -1874,9 +1873,6 @@ def self_register():
         "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (?, ?, 'BOTH', 0, 0, ?, ?, 'PENDING')",
         (mid, preferred, today_s, today_s),
     )
-    for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
-        if only_digits(trial["phone"]) == digits:
-            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (mid, datetime.now().isoformat(timespec="seconds"), trial["id"]))
     conn.commit()
     res = public_member(row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio))
     conn.close()
@@ -2021,6 +2017,10 @@ def activate_member(member_id):
         )
     member = conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone()
     record_payment(conn, studio["id"], member_id, member["name"], "REGISTER", title, product["price"], pay_method)
+    digits = only_digits(member["phone"])
+    for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
+        if only_digits(trial["phone"]) == digits:
+            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, datetime.now().isoformat(timespec="seconds"), trial["id"]))
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()

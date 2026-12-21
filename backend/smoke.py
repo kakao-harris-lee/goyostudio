@@ -539,10 +539,11 @@ def trial_lookup_check(ca):
     counted = fails() - before
     conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((date.today() - timedelta(days=15)).isoformat(), "010-6161-7171")); conn.commit(); conn.close()
     stale = lookup("010-6161-7171")[0]
+    bad_bodies = [call(new_client(), "POST", "/api/trials/lookup", "studio-a", body)[0] for body in ([1], "x")]
     check("체험 조회: 연락처가 맞으면 그 신청이 오고 개인 정보 키는 없으며, 틀리면 404와 실패 횟수, 15일 지난 신청은 404",
           found[0] == 200 and found[1]["booking"]["id"] == recent and found[1]["payment_guide"]["price"] == 20000
           and not {"phone", "memo", "studio_id", "depositor_name", "converted_member_id", "privacy_agreed"} & set(found[1]["booking"])
-          and wrong == 404 and blank == 404 and counted == 2 and stale == 404, (found, wrong, blank, counted, stale, old))
+          and wrong == 404 and blank == 404 and counted == 2 and stale == 404 and bad_bodies == [400, 400], (found, wrong, blank, counted, stale, old))
 
     product = next(x["id"] for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
     dup = book("중복 체험", "010-6161-7373")
@@ -556,8 +557,12 @@ def trial_lookup_check(ca):
     attended = book("출석 체험", "010-6161-7474")
     call(ca, "POST", f"/api/trials/{attended}/decision", "studio-a", {"decision": "ATTENDED"})
     _, card = call(anon, "POST", "/api/register", "studio-a", {"name": "출석 체험", "phone": "010-6161-7474", "privacy_agreed": True, "liability_agreed": True})
-    conn = database.get_conn(); row = conn.execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (attended,)).fetchone(); conn.close()
-    check("등록 카드: 같은 연락처의 출석 체험은 전환 처리되고 새 회원에 이어진다", (row["status"], row["converted_member_id"]) == ("CONVERTED", card["member"]["id"]), (dict(row), card))
+    trial_row = lambda: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (attended,)).fetchone())
+    after_card = trial_row()
+    call(ca, "POST", f"/api/members/{card['member']['id']}/activate", "studio-a", {"product_id": product, "payment_method": "CARD"})
+    after_approve = trial_row()
+    check("등록 카드: 같은 연락처의 출석 체험은 카드 제출로는 그대로이고 강사 승인 때 새 회원에 이어진다",
+          after_card == {"status": "ATTENDED", "converted_member_id": None} and after_approve == {"status": "CONVERTED", "converted_member_id": card["member"]["id"]}, (after_card, after_approve, card))
 
 
 def hold_check(ca):

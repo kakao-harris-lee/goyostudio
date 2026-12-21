@@ -929,7 +929,7 @@ async function submitTrialBooking() {
         name, phone, memo, privacy_agreed, liability_agreed,
       }),
     });
-    state.trialResult = { ...res, phone, memo };
+    state.trialResult = { ...res, phone };
     storeSet(studioKey('goyo_trial'), state.trialResult);
     state.trialSymptoms.clear();
     await loadTrialSlots();
@@ -979,7 +979,7 @@ async function lookupTrial() {
   const phone = document.getElementById('trLookupPhone').value.trim();
   try {
     const res = await api('/api/trials/lookup', { method: 'POST', body: JSON.stringify({ phone }) });
-    state.trialResult = { ...res, phone, memo: '' };
+    state.trialResult = { ...res, phone };
     storeSet(studioKey('goyo_trial'), state.trialResult);
     render();
   } catch (e) {
@@ -1130,6 +1130,8 @@ async function submitRegisterCard() {
       method: 'POST',
       body: JSON.stringify({ name, phone, emergency_contact, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
     });
+    state.trialResult = null;
+    storeSet(studioKey('goyo_trial'), null);
     state.regSubmitted = { member_id: res.member.id, name, phone, product: res.product, payment_guide: res.payment_guide, paid_reported: false, depositor_name: '' };
     if (res.payment_guide) storeSet(studioKey('goyo_register'), state.regSubmitted);
     state.regSymptoms.clear();
@@ -1185,7 +1187,7 @@ function renderRegisterView() {
       </div>
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
-      <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요.">${esc(trial?.memo ?? '')}</textarea>
+      <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
       <label>비상 연락처 (선택)</label><input id="regEmergency" placeholder="예: 가족 010-0000-0000" />
       <label class="chk"><input id="regPrivacy" type="checkbox" />[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="regLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>
