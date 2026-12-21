@@ -968,6 +968,10 @@ async function cancelTrial(trialId) {
     render();
   } catch (e) {
     toast(e.message);
+    if (e.status === 409) {
+      await refreshTrialStatus();
+      render();
+    }
   }
 }
 

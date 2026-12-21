@@ -1771,11 +1771,8 @@ def cancel_trial(trial_id):
         (pay_status, datetime.now().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
-    cancelled = dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
-        (trial_id,),
-    ).fetchone())
     conn.close()
+    cancelled = {**t, "status": "CANCELLED", "payment_status": pay_status}
     return jsonify({"ok": True, "booking": public_trial(with_expiry(cancelled))})
 
 
