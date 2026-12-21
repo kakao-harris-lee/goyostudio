@@ -113,9 +113,15 @@ def scenario(label, c, code, demo):
 
     _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})
     pending = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
-    call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"pass_type": "PERIOD", "days": 30})
+    _, products = call(c, "GET", "/api/public/products", code)
+    pid = {p["title"]: p["id"] for p in products}
+    other_code = "studio-b" if code != "studio-b" else "studio-a"
+    other_pid = call(c, "GET", "/api/public/products", other_code)[1][0]["id"]
+    _, act = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["매일 자유 1개월"]})
+    act_cross = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": other_pid})[0]
     activated = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
-    check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED", (pending, activated))
+    check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED"
+          and (act["pass"]["title"], act["pass"]["pass_type"]) == ("매일 자유 1개월", "PERIOD") and act_cross == 404, (pending, activated, act, act_cross))
 
     _, slots = call(c, "GET", "/api/trials/slots", code)
     slot = next(s for s in slots["slots"] if s["class_id"] == a)
@@ -141,23 +147,46 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
 
-    _, products = call(c, "GET", "/api/public/products", code)
-    pid = {p["title"]: p["id"] for p in products}
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
     check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
     _, fm = call(c, "POST", "/api/members", code, {"name": f"{label} 상품검증", "phone": "010-7777-9999", "pass_type": "BOTH", "total_count": 10})
-    other_pid = call(c, "GET", "/api/public/products", "studio-b" if code != "studio-b" else "studio-a")[1][0]["id"]
     conn = database.get_conn()
     conn.execute("INSERT INTO pass_products (studio_id, title, pass_type, total_count, days, price, is_active) SELECT studio_id, '비활성', 'BOTH', 5, 30, 1, 0 FROM pass_products WHERE id=?", (pid["10회권"],))
     off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
     conn.commit(); conn.close()
+    off_listed = off_pid in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
     bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None)]
     conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
     fr = forged["renewal"]
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
-          bad == [400] * 4 and rows_after_bad == 0 and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
+          bad == [400] * 4 and rows_after_bad == 0 and not off_listed and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
+    base = {"title": "새수강권", "pass_type": "BOTH", "total_count": 10, "days": 30, "price": 100000}
+    invalid = [{**base, "total_count": 1.5}, {**base, "total_count": True}, {**base, "total_count": -1}, {**base, "total_count": 1000}, {**base, "total_count": None},
+               {**base, "days": 0}, {**base, "days": 731}, {**base, "price": 999}, {**base, "price": "100000"}, {**base, "title": "10회권"}, {**base, "title": " "},
+               {**base, "title": "가" * 21}, {**base, "pass_type": "X"}, {**base, "pass_type": "WEEKLY", "weekly_limit": 8}]
+    count_products = lambda: len(call(c, "GET", "/api/dashboard", code)[1]["products"])
+    n_before = count_products()
+    invalid_codes = [call(c, "POST", "/api/products", code, b)[0] for b in invalid]
+    st_new, weekly = call(c, "POST", "/api/products", code, {**base, "title": " 주 4회 ", "pass_type": "WEEKLY", "total_count": 5, "weekly_limit": 4})
+    listed = next((p for p in call(c, "GET", "/api/public/products", code)[1] if p["id"] == weekly.get("id")), None)
+    check(f"[{label}] 상품 생성: 잘못된 값은 400이고 행이 늘지 않음, WEEKLY는 total_count NULL로 저장되어 공개 목록에 나옴",
+          invalid_codes == [400] * len(invalid) and st_new == 201 and count_products() == n_before + 1
+          and weekly["total_count"] is None and weekly["title"] == "주 4회" and listed and listed["weekly_limit"] == 4, (invalid_codes, weekly))
+    _, edited = call(c, "PUT", f"/api/products/{weekly['id']}", code, {**weekly, "is_active": True, "title": "주 4회 정기권", "price": 150000})
+    dup_edit = call(c, "PUT", f"/api/products/{weekly['id']}", code, {**weekly, "is_active": True, "title": "10회권"})[0]
+    _, hidden = call(c, "PUT", f"/api/products/{weekly['id']}", code, {**edited, "is_active": False})
+    hidden_listed = weekly["id"] in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
+    _, tmp = call(c, "POST", "/api/products", code, {**base, "title": "삭제될 3회권", "total_count": 3})
+    _, dm2 = call(c, "POST", "/api/members", code, {"name": f"{label} 삭제상품", "phone": "010-7777-4444", "pass_type": "BOTH", "total_count": 10})
+    call(c, "POST", "/api/renewals", code, {"member_id": dm2["id"], "phone_last4": "4444", "product_id": tmp["id"]})
+    gone = call(c, "DELETE", f"/api/products/{tmp['id']}", code)[0]
+    pending_ren = next(r for r in call(c, "GET", "/api/dashboard", code)[1]["renewal_requests"] if r["member_id"] == dm2["id"])
+    _, appr_gone = call(c, "POST", f"/api/renewals/{pending_ren['id']}/approve", code)
+    check(f"[{label}] 상품 수정·숨김(공개 목록에서 빠짐)·삭제 뒤에도 접수된 재등록은 원래 값으로 승인",
+          edited["price"] == 150000 and dup_edit == 400 and hidden["is_active"] == 0 and not hidden_listed and gone == 200
+          and appr_gone["member"]["pass"]["total_count"] == 13 and appr_gone["member"]["pass"]["title"] == "삭제될 3회권", (edited, dup_edit, hidden, appr_gone))
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
         conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
@@ -181,7 +210,7 @@ def scenario(label, c, code, demo):
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
     check(f"[{label}] 템플릿 18개 · 수정 → 복원", len(tpls) == 18 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
 
-    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"]}
+    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"]}
 
 
 def snapshot(c, code):
@@ -279,6 +308,7 @@ def main():
         ("POST", "/api/attendance/1/makeup", None), ("GET", "/api/templates", None), ("POST", "/api/templates", {}),
         ("PUT", "/api/templates/1", {}), ("DELETE", "/api/templates/1", None), ("POST", "/api/templates/1/reset", None),
         ("POST", "/api/contact", {"member_id": 1}), ("GET", "/api/backup", None), ("POST", "/api/auth/password", {}),
+        ("POST", "/api/products", {}), ("PUT", "/api/products/1", {}), ("DELETE", "/api/products/1", None),
     ]
     anon = new_client()
     codes = {(m, p): call(anon, m, p, "studio-a", b)[0] for m, p, b in instructor_calls}
@@ -346,9 +376,10 @@ def main():
         ("POST", f"/api/attendance/{ids['log']}/makeup", None), ("POST", f"/api/attendance/{ids['log']}/class", {"class_id": ids["class"], "member_id": ids["member"], "phone_last4": "1234"}),
         ("PUT", f"/api/templates/{ids['template']}", {"body": "해킹"}), ("DELETE", f"/api/templates/{ids['template']}", None),
         ("POST", f"/api/templates/{ids['template']}/reset", None),
+        ("PUT", f"/api/products/{ids['product']}", {"title": "해킹"}), ("DELETE", f"/api/products/{ids['product']}", None),
     ]
     res = {(m, p): call(cb, m, p, "studio-b", b)[0] for m, p, b in attempts}
-    check("B가 A의 수업·회원·체험·재등록·출석·템플릿을 id로 건드리면 전부 404", set(res.values()) == {404}, {k: v for k, v in res.items() if v != 404})
+    check("B가 A의 수업·회원·체험·재등록·출석·템플릿·수강권을 id로 건드리면 전부 404", set(res.values()) == {404}, {k: v for k, v in res.items() if v != 404})
     check("B의 시도 뒤에도 A 데이터는 그대로", snapshot(ca, "studio-a") == a_before)
     cross = call(cb, "POST", "/api/renewals", "studio-b", {"member_id": ids["member"], "phone_last4": "1234", "pass_type": "BOTH"})[0]
     wrong_last4 = call(ca, "POST", "/api/checkin", "studio-a", {"member_id": ids["member"], "phone_last4": "0000"})

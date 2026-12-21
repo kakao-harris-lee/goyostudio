@@ -54,7 +54,7 @@ python app.py
 
 - 스키마 파일이 바뀐 뒤 예전 DB로 시작하면 버전이 달라 서버가 오류로 멈추고 DB는 건드리지 않습니다. `backend/goyo.db`를 지우고 다시 시작하면 새 스키마와 데모 데이터로 만들어집니다.
 - 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
-- 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`).
+- 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
 - `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
 
 ### 비밀번호 재설정 (운영자)
@@ -91,6 +91,7 @@ cd backend && python smoke.py
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개와 사진(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
+| 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
 | 재등록 | `POST /api/renewals`(`product_id`만 받음), `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
 | 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 9종 + 커스텀 템플릿·원복·발송 기록 |
 

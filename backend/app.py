@@ -1436,6 +1436,7 @@ def convert_trial_to_member(trial_id):
     if product:
         ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
         days = product["days"]
+        amount = product["price"]
     else:
         ptype, total_cnt, wlim, title = pass_defaults_from_choice(
             data.get("pass_type", "BOTH"),
@@ -1444,7 +1445,7 @@ def convert_trial_to_member(trial_id):
             data.get("title", ""),
         )
         days = int(data.get("days", 30))
-    amount = int(data.get("amount", 0))
+        amount = int(data.get("amount", 0))
     pay_method = str(data.get("payment_method", "TRANSFER")).upper()
     today_d = date.today()
     end_s = (today_d + timedelta(days=days)).isoformat()
@@ -1670,6 +1671,91 @@ def extend_pass(member_id):
     res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone(), studio)
     conn.close()
     return jsonify(res)
+
+
+MAX_PRODUCTS = 20
+
+
+def is_int_in(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def validate_product(conn, studio_id, data, own_id=None):
+    title = str(data.get("title") or "").strip()
+    if not 1 <= len(title) <= 20:
+        return None, "수강권 이름을 1~20자로 입력해 주세요."
+    if conn.execute("SELECT 1 FROM pass_products WHERE studio_id = ? AND title = ? AND id IS NOT ?", (studio_id, title, own_id)).fetchone():
+        return None, "같은 이름의 수강권이 이미 있어요."
+    pass_type = data.get("pass_type")
+    if pass_type not in ("BOTH", "WEEKLY", "PERIOD"):
+        return None, "수강권 유형을 선택해 주세요."
+    total_count = data.get("total_count") if pass_type == "BOTH" else None
+    weekly_limit = data.get("weekly_limit") if pass_type == "WEEKLY" else None
+    if pass_type == "BOTH" and not is_int_in(total_count, 1, 999):
+        return None, "횟수는 1~999 사이 정수로 입력해 주세요."
+    if pass_type == "WEEKLY" and not is_int_in(weekly_limit, 1, 7):
+        return None, "주당 횟수는 1~7 사이 정수로 입력해 주세요."
+    if not is_int_in(data.get("days"), 1, 730):
+        return None, "기간은 1~730일 사이 정수로 입력해 주세요."
+    if not is_int_in(data.get("price"), 1000, 10000000):
+        return None, "가격은 1,000원~10,000,000원 사이 정수로 입력해 주세요."
+    return (title, pass_type, total_count, weekly_limit, data["days"], data["price"]), None
+
+
+@app.route("/api/products", methods=["POST"])
+@studio_api(instructor=True)
+def create_product():
+    data = request.get_json(silent=True) or {}
+    studio_id = g.studio["id"]
+    conn = get_conn()
+    values, error = validate_product(conn, studio_id, data)
+    if not error and conn.execute("SELECT COUNT(*) FROM pass_products WHERE studio_id = ?", (studio_id,)).fetchone()[0] >= MAX_PRODUCTS:
+        error = f"수강권은 {MAX_PRODUCTS}개까지 만들 수 있어요."
+    if error:
+        conn.close()
+        return error_response(error, 400)
+    cur = conn.execute(
+        """
+        INSERT INTO pass_products (studio_id, title, pass_type, total_count, weekly_limit, days, price, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pass_products WHERE studio_id = ?))
+        """,
+        (studio_id, *values, studio_id),
+    )
+    conn.commit()
+    created = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (cur.lastrowid,)).fetchone())
+    conn.close()
+    return jsonify(created), 201
+
+
+@app.route("/api/products/<int:product_id>", methods=["PUT", "DELETE"])
+@studio_api(instructor=True)
+def product_detail(product_id):
+    conn = get_conn()
+    product = get_owned(conn, "pass_products", product_id, g.studio["id"])
+    if not product:
+        conn.close()
+        return error_response("수강권을 찾을 수 없어요.", 404)
+    if request.method == "DELETE":
+        conn.execute("DELETE FROM pass_products WHERE id = ?", (product_id,))
+        conn.commit()
+        conn.close()
+        return jsonify({"ok": True})
+    data = request.get_json(silent=True) or {}
+    is_active = data.get("is_active", bool(product["is_active"]))
+    values, error = validate_product(conn, g.studio["id"], data, product_id)
+    if not error and not isinstance(is_active, bool):
+        error = "표시 여부를 확인해 주세요."
+    if error:
+        conn.close()
+        return error_response(error, 400)
+    conn.execute(
+        "UPDATE pass_products SET title=?, pass_type=?, total_count=?, weekly_limit=?, days=?, price=?, is_active=? WHERE id=?",
+        (*values, int(is_active), product_id),
+    )
+    conn.commit()
+    updated = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (product_id,)).fetchone())
+    conn.close()
+    return jsonify(updated)
 
 
 # ---------- 재등록 요청 & 승인 ----------

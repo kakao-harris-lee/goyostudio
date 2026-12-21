@@ -999,7 +999,6 @@ async function submitConvertTrial() {
       method: 'POST',
       body: JSON.stringify({
         product_id: opt.id,
-        amount: opt.price,
         payment_method,
       }),
     });
@@ -1402,6 +1401,7 @@ function renderMembersTab() {
   const q = state.memberQuery.trim().toLowerCase();
   const members = state.dashboard.members;
   const activeProducts = state.dashboard.products.filter(p => p.is_active);
+  const primaryIdx = m => Math.max(0, activeProducts.findIndex(p => p.title === m.preferred_pass));
   const groupCount = g => (g === 'ALL' ? members.length : members.filter(m => memberGroup(m) === g).length);
   const chips = MEMBER_FILTERS.filter(([g]) => g === 'ALL' || g === state.memberFilter || groupCount(g))
     .map(([g, label]) => `<button class="chip ${state.memberFilter === g ? 'active' : ''}" onclick="state.memberFilter='${g}';render()">${label} ${groupCount(g)}</button>`).join('');
@@ -1426,7 +1426,7 @@ function renderMembersTab() {
         </div>
         <div class="btn-row">
           ${isPending ? `
-            ${activeProducts.map((p, i) => `<button class="btn ${i === 0 ? 'primary ' : ''}xs" onclick="activateMember(${m.id},${p.id})">${esc(p.title)}</button>`).join('')}` : `
+            ${activeProducts.map((p, i) => `<button class="btn ${i === primaryIdx(m) ? 'primary ' : ''}xs" onclick="activateMember(${m.id},${p.id})">${esc(p.title)}</button>`).join('')}` : `
             <button class="btn xs" onclick="extendMember(${m.id})">+연장</button>
             <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
           <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
@@ -1906,6 +1906,8 @@ function renderSettingsTab() {
         </div>`).join('')}
     </div>
 
+    ${renderProductSettings()}
+
     <div class="card accent row">
       <div><strong style="color:var(--sage);">안내 문구</strong><div class="tiny">안내 문구는 [메시지] 탭에서 관리해요.</div></div>
       <button class="btn primary sm" onclick="setAdminTab('message')">이동</button>
@@ -1930,6 +1932,66 @@ function renderSettingsTab() {
     </div>
   `;
 }
+
+const PASS_TYPE_LABELS = { BOTH: '횟수권', WEEKLY: '주 N회권', PERIOD: '기간권' };
+const productSummary = p => [
+  p.pass_type === 'BOTH' ? `${p.total_count}회` : p.pass_type === 'WEEKLY' ? `주 ${p.weekly_limit}회` : '',
+  `${p.days}일`, won(p.price),
+].filter(Boolean).join(' · ');
+
+function renderProductSettings() {
+  const rows = state.dashboard.products.map(p => `
+    <div class="flow-sum" style="cursor:default; display:block;">
+      <div class="row">
+        <strong>${esc(p.title)}</strong>
+        ${p.is_active ? '' : '<span class="badge b-muted">숨김</span>'}
+      </div>
+      <div class="tiny">${esc(productSummary(p))}</div>
+      <div class="btn-row" style="margin-top:6px;">
+        <button class="btn xs" onclick="openFlow('product', ${p.id})">수정</button>
+        <button class="btn xs" onclick="toggleProduct(${p.id})">${p.is_active ? '숨기기' : '다시 보이기'}</button>
+        <button class="btn xs danger" onclick="deleteProduct(${p.id})">삭제</button>
+      </div>
+    </div>`).join('');
+  return `
+    <div class="card wide">
+      <strong>수강권과 가격</strong>
+      <div class="tiny">숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.</div>
+      ${rows}
+      <button class="btn primary block" style="margin-top:10px;" onclick="openFlow('product')">＋ 수강권 추가</button>
+    </div>`;
+}
+
+const productBody = (p, is_active = Boolean(p.is_active)) => ({
+  title: p.title, pass_type: p.pass_type, days: p.days, price: p.price, is_active,
+  ...(p.pass_type === 'BOTH' ? { total_count: p.total_count } : {}),
+  ...(p.pass_type === 'WEEKLY' ? { weekly_limit: p.weekly_limit } : {}),
+});
+
+async function toggleProduct(id) {
+  const p = state.dashboard.products.find(x => x.id === id);
+  await api(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(productBody(p, !p.is_active)) });
+  await loadDashboard();
+  render();
+}
+
+async function deleteProduct(id) {
+  const p = state.dashboard.products.find(x => x.id === id);
+  if (!confirm(`'${p.title}' 수강권을 삭제할까요? 이미 접수된 재등록 요청은 그대로 유지돼요.`)) return;
+  await api(`/api/products/${id}`, { method: 'DELETE' });
+  await loadDashboard();
+  render();
+}
+
+const intInRange = (low, high, msg) => v => (Number.isInteger(v) && v >= low && v <= high ? '' : msg);
+const PRODUCT_STEPS = [
+  { key: 'pass_type', label: '유형', title: '어떤 수강권이에요?', hint: '횟수권은 정해진 횟수만큼, 주 N회권은 일주일에 N번까지, 기간권은 기간 동안 자유롭게 다녀요.', kind: 'choice', options: Object.entries(PASS_TYPE_LABELS), show: v => PASS_TYPE_LABELS[v] },
+  { key: 'title', label: '이름', title: '수강권 이름을 알려 주세요', hint: '예: 10회권 (20자까지)', kind: 'text', check: v => (v.length <= 20 ? '' : '이름은 20자까지예요.') },
+  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: intInRange(1, 999, '1~999 사이 정수로 입력해 주세요.'), show: v => `${v}회` },
+  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3, 5].map(n => [n, `주 ${n}회`]), check: intInRange(1, 7, '1~7 사이 정수로 입력해 주세요.'), show: v => `주 ${v}회` },
+  { key: 'days', label: '기간', title: '며칠 동안 쓸 수 있어요?', kind: 'preset', input: 'number', num: true, options: [30, 60, 90].map(n => [n, `${n}일`]), check: intInRange(1, 730, '1~730일 사이 정수로 입력해 주세요.'), show: v => `${v}일` },
+  { key: 'price', label: '가격', title: '가격은 얼마예요?', kind: 'preset', input: 'number', num: true, options: [140000, 180000, 220000].map(n => [n, won(n)]), check: intInRange(1000, 10000000, '1,000원~10,000,000원 사이로 입력해 주세요.'), show: won },
+];
 
 const positive = v => (v > 0 ? '' : '1 이상으로 입력해 주세요.');
 const dateAfter = days => {
@@ -2079,6 +2141,21 @@ function buildFlow(kind, arg) {
         toast(`'${d.title}' 수업이 개설되었어요.`);
         await loadDashboard();
         await loadSchedule();
+        render();
+      },
+    };
+  }
+  if (kind === 'product') {
+    const editing = arg ? state.dashboard.products.find(p => p.id === Number(arg)) : null;
+    return {
+      key: 'product', draft: editing ? { ...editing } : {}, steps: PRODUCT_STEPS, submitLabel: editing ? '저장' : '수강권 추가',
+      submit: async d => {
+        await api(editing ? `/api/products/${editing.id}` : '/api/products', {
+          method: editing ? 'PUT' : 'POST',
+          body: JSON.stringify(productBody(d, editing ? Boolean(editing.is_active) : true)),
+        });
+        toast(editing ? '수강권을 저장했어요.' : `'${d.title}' 수강권을 추가했어요.`);
+        await loadDashboard();
         render();
       },
     };
