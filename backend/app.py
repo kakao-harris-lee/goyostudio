@@ -7,7 +7,7 @@ import sqlite3
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
-from flask import Flask, g, jsonify, request, send_from_directory, session
+from flask import Flask, Response, g, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_conn, init_db
@@ -31,7 +31,13 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
     PERMANENT_SESSION_LIFETIME=timedelta(days=14),
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
+
+
+@app.errorhandler(413)
+def request_too_large(_):
+    return jsonify({"error": "요청 내용이 너무 커요. 크기를 줄여서 다시 시도해 주세요."}), 413
 
 init_db()
 seed_demo_data(force=False)
@@ -44,6 +50,12 @@ LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_SEC = 300
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
+INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
+INTRO_LINK_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f/?#]+[^\s\x00-\x1f\x7f]*$")
+INTRO_LINK_KEYS = ("link_instagram", "link_kakao", "link_map")
+INTRO_LABELS = {"intro_tagline": "한 줄 소개", "intro_studio": "스튜디오 소개", "intro_instructor": "강사 소개", "link_instagram": "인스타그램 링크", "link_kakao": "카카오톡 링크", "link_map": "지도 링크"}
+PHOTO_MAX_BYTES = 600 * 1024
+STUDIO_PHOTO_MAX = 5
 STUDIO_CODE_RE = re.compile(r"^[a-z0-9-]{3,30}$")
 RESERVED_CODES = {"admin", "api", "demo", "goyo-jeju", "login", "logout", "auth", "public", "static", "studio", "studios", "root"}
 
@@ -155,11 +167,14 @@ def is_logged_in(studio):
     return session.get("studio_id") == studio["id"] and session.get("pw") == password_token(studio)
 
 
-def studio_api(instructor=False):
+def studio_api(instructor=False, query_code=False):
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
-            studio = load_studio_by_code(request.headers.get("X-Studio-Code", "").strip())
+            code = request.headers.get("X-Studio-Code", "").strip()
+            if query_code and not code:
+                code = request.args.get("studio", "").strip()
+            studio = load_studio_by_code(code)
             if not studio:
                 return error_response("스튜디오를 찾을 수 없어요.", 404)
             if instructor and not studio["is_demo"] and not is_logged_in(studio):
@@ -496,6 +511,87 @@ def auth_password():
     return jsonify({"ok": True})
 
 
+def photo_ids(conn, studio_id):
+    rows = conn.execute("SELECT id, kind FROM studio_photos WHERE studio_id=? ORDER BY id ASC", (studio_id,)).fetchall()
+    profile = [r["id"] for r in rows if r["kind"] == "PROFILE"]
+    return {"profile": profile[-1] if profile else None, "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"]}
+
+
+@app.route("/api/public/about")
+@studio_api()
+def public_about():
+    s = g.studio
+    conn = get_conn()
+    classes = conn.execute(
+        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
+        (s["id"],),
+    ).fetchall()
+    photos = photo_ids(conn, s["id"])
+    conn.close()
+    return jsonify({
+        **{k: s[k] for k in INTRO_LIMITS},
+        "studio_guide": s["studio_guide"],
+        "photos": photos,
+        "classes": [{**dict(c), "allow_trial": bool(c["allow_trial"])} for c in classes],
+    })
+
+
+@app.route("/api/public/photos/<int:photo_id>")
+@studio_api(query_code=True)
+def public_photo(photo_id):
+    conn = get_conn()
+    row = conn.execute("SELECT mime, data FROM studio_photos WHERE id=? AND studio_id=?", (photo_id, g.studio["id"])).fetchone()
+    conn.close()
+    if not row:
+        return error_response("사진을 찾을 수 없어요.", 404)
+    return Response(row["data"], mimetype=row["mime"], headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
+
+
+@app.route("/api/studio/photos", methods=["POST"])
+@studio_api(instructor=True)
+def upload_studio_photo():
+    s = g.studio
+    if s["is_demo"]:
+        return error_response("데모 스튜디오에서는 사진을 올릴 수 없어요.", 403)
+    kind = request.form.get("kind", "")
+    if kind not in ("PROFILE", "STUDIO"):
+        return error_response("사진 종류를 선택해 주세요.", 400)
+    upload = request.files.get("file")
+    if not upload:
+        return error_response("사진 파일을 선택해 주세요.", 400)
+    data = upload.read(PHOTO_MAX_BYTES + 1)
+    if len(data) > PHOTO_MAX_BYTES:
+        return error_response("사진은 600KB 이하만 올릴 수 있어요.", 413)
+    if data[:3] != b"\xff\xd8\xff":
+        return error_response("JPEG 사진만 올릴 수 있어요.", 400)
+
+    conn = get_conn()
+    if kind == "PROFILE":
+        conn.execute("DELETE FROM studio_photos WHERE studio_id=? AND kind='PROFILE'", (s["id"],))
+    elif len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX:
+        conn.close()
+        return error_response(f"스튜디오 사진은 {STUDIO_PHOTO_MAX}장까지 올릴 수 있어요.", 400)
+    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (?, ?, 'image/jpeg', ?)", (s["id"], kind, data))
+    conn.commit()
+    photos = photo_ids(conn, s["id"])
+    conn.close()
+    return jsonify({"id": cur.lastrowid, "kind": kind, "photos": photos}), 201
+
+
+@app.route("/api/studio/photos/<int:photo_id>", methods=["DELETE"])
+@studio_api(instructor=True)
+def delete_studio_photo(photo_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM studio_photos WHERE id=? AND studio_id=?", (photo_id, g.studio["id"]))
+    if not cur.rowcount:
+        conn.close()
+        return error_response("사진을 찾을 수 없어요.", 404)
+    conn.commit()
+    photos = photo_ids(conn, g.studio["id"])
+    conn.close()
+    return jsonify({"photos": photos})
+
+
 @app.route("/api/studio", methods=["GET", "POST"])
 @studio_api(instructor=True)
 def studio_endpoint():
@@ -524,11 +620,24 @@ def studio_endpoint():
         conn.close()
         return jsonify({"error": "카카오페이 링크는 https:// 로 시작하는 주소를 입력해 주세요."}), 400
 
+    intro = {k: str(data.get(k, s[k])).strip() for k in INTRO_LIMITS}
+    for key, value in intro.items():
+        if len(value) > INTRO_LIMITS[key]:
+            conn.close()
+            return error_response(f"{INTRO_LABELS[key]}은(는) {INTRO_LIMITS[key]}자 이하로 입력해 주세요.", 400)
+        if key in INTRO_LINK_KEYS and value and not INTRO_LINK_RE.match(value):
+            conn.close()
+            return error_response(f"{INTRO_LABELS[key]}는 https:// 로 시작하는 주소를 입력해 주세요.", 400)
+    if s["is_demo"] and any(intro[k] != s[k] for k in INTRO_LINK_KEYS):
+        conn.close()
+        return error_response("데모 스튜디오에서는 외부 링크를 저장할 수 없어요.", 403)
+
     sid = s["id"]
     conn.execute(
         """
         UPDATE studios
         SET name=?, instructor_name=?, categories=?, phone=?, studio_guide=?,
+            intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
             grace_days=?, remind_days=?, remind_count=?, overdue_mode=?,
             bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
             renewal_guide=?, msg_soft=?, msg_plain=?
@@ -540,6 +649,7 @@ def studio_endpoint():
             str(data.get("categories", s["categories"])).strip(),
             str(data.get("phone", s["phone"])).strip(),
             str(data.get("studio_guide", s["studio_guide"])).strip(),
+            *(intro[k] for k in INTRO_LIMITS),
             grace_days, remind_days, remind_count,
             data.get("overdue_mode", s["overdue_mode"]),
             bank_info, bank_name, bank_account, bank_holder, toss_enabled, kakaopay_url,
@@ -1792,6 +1902,7 @@ def backup_json():
         "renewal_requests": [dict(r) for r in conn.execute("SELECT * FROM renewal_requests WHERE studio_id=?", (sid,)).fetchall()],
         "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=?", (sid,)).fetchall()],
         "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=?", (sid,)).fetchall()],
+        "photo_count": conn.execute("SELECT COUNT(*) FROM studio_photos WHERE studio_id=?", (sid,)).fetchone()[0],
     }
     conn.close()
     return jsonify(payload)

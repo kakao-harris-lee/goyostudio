@@ -21,12 +21,13 @@
   - 상황별 안내 문자 템플릿 관리(`message_templates`, 기본 9종 + 커스텀 추가 + 변수 칩 삽입)
 - **v4.1 (멀티 스튜디오):** 스튜디오 개설·코드+비밀번호 로그인·이름 검색 선택, 스튜디오별 데이터 격리, `goyo-jeju` 공개 데모 유지
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
-- **v5 (차기 예정):** `.app` 도메인 배포(HTTPS 필수), PostgreSQL/Supabase 전환, 선택형 알림톡 실비 충전
+- **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
+- **v5 (출시 준비):** `goyostudio.app` 배포(HTTPS 필수), SQLite 유지, 작업 범위와 순서는 `docs/04_launch_readiness.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) — 빌드 도구 없이 정적 서빙
-- **DB:** 로컬 `db/schema_sqlite.sql`, 배포용 `db/schema_postgres.sql` 동기화 유지 (9개 테이블)
+- **DB:** 로컬 `db/schema_sqlite.sql`, 배포용 `db/schema_postgres.sql` 동기화 유지 (10개 테이블)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. 프론트엔드 동적 문자열은 `esc()`로 이스케이프.
 - **환경 분리:** 스키마 변경 시 `README.md`에 기존 `goyo.db` 재생성/마이그레이션 방법을 명시한다.
 
@@ -68,3 +69,37 @@ python -m py_compile app.py database.py seed.py
 ### 4. 최종 검수 (메인 Claude 역할)
 - Kimi의 작업이 끝나면 메인은 반드시 `git diff`를 확인하여 **요구사항 외 변경(Slop)이나 과도한 테스트**가 포함되었는지 검수하고, 불필요한 코드를 정리한 뒤 사용자에게 최종 보고한다.
 
+<!-- ASTRYX:START -->
+Astryx v0.7.30 · 180 components
+CLI: run every command as `npx astryx <cmd>` (shown below as `astryx ...`).
+
+SETUP (once, in app entry e.g. main.tsx) — without these, components render unstyled:
+  import "@astryxdesign/core/reset.css";
+  import "@astryxdesign/core/astryx.css";
+  reset.css makes the page follow the OS light/dark setting. Existing app whose own colors don't follow it (no light-dark() or prefers-color-scheme): add :where(html:not([data-theme])) { color-scheme: light } after the imports, plus .dark { color-scheme: dark } if it puts .dark on <html>. A <Theme> doesn't change the app's own colors.
+
+WORKFLOW — start every page from a template, never from scratch:
+1. `astryx build "<idea>"` — names the template to scaffold from and the parts it lacks.
+2. `astryx template <name> <path>` — scaffold it; keep its frame, gap and padding; replace the content.
+3. `astryx component <Name>` to read props before using one; `astryx template <Block>` prints a block example to read for a part it lacks. Astryx names differ from other libraries: buttons, badges, tokens and tabs take their text in `label` (Text, Heading and Link take children), booleans start with `is` or `has` (`isOpen`, `isDisabled`), and every input takes `value` and `onChange`.
+Changing an existing page? Keep it: skip step 2 and add components inside its sections; read a block example when it helps.
+Before you deliver a build, run `astryx doctor --built <dir>`; don't deliver it if it fails.
+When asked to share a page as one file, run `astryx experimental export <page.tsx>`: the file opens anywhere and its controls work; `--reverse` gets the source back.
+
+RULES:
+- No <div> — components handle all layout and spacing.
+- Read `astryx docs layout` before changing a template's frame.
+- Dense data = rows (Table, List/Item), not Card-wrapped lists. Badge = counts only.
+- Style with component props first, then tokens (var(--color-*|--spacing-*|--radius-*)). No raw hex/px. No StyleX/Tailwind compiler here — don't use xstyle/utility classes directly. Some templates use StyleX and need a compiler plugin; see `astryx docs styling-overview`.
+- Palettes and custom colors go through the theme, never :root overrides; so does a denser or roomier app, never gap and padding changes page by page. A change to one kind of part (the sidebar, its selected item, the gaps in a form) is a theme change too, not props on one page. Run `astryx theme add <slug>` to import; in code, extend an imported theme to customize it; `theme eject <slug>` only forks source. See `astryx docs theme`.
+- SELF-CHECK: re-read the file; replace any raw <div>/<span>, imported .css/@apply, or hardcoded #hex/px with the component or a token.
+
+`astryx help` lists every command. Key ones beyond the workflow:
+  search "<query>"   find any component / hook / doc / template
+  discover <words>   integrations you could add
+  docs <topic>       getting-started, principles, tokens, theme … (`astryx docs` lists all)
+  docs cli           commands and API reference
+  docs authoring     build an integration package, and every field it holds
+  upgrade --from <old version> --apply   run after a dependency bump
+To remove this block, run `astryx init --remove-agents`, which removes it from the agent files at the project root and in the folder you run it in; from any other file it leaves, delete everything from ASTRYX:START to ASTRYX:END.
+<!-- ASTRYX:END -->

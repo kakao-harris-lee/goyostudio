@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -25,6 +26,11 @@ def check(name, ok, detail=""):
 def call(client, method, path, code=None, body=None):
     headers = {"X-Studio-Code": code} if code else {}
     res = client.open(path, method=method, headers=headers, json=body)
+    return res.status_code, res.get_json(silent=True)
+
+
+def upload(client, code, kind, data):
+    res = client.post("/api/studio/photos", headers={"X-Studio-Code": code}, data={"kind": kind, "file": (io.BytesIO(data), "p.jpg")}, content_type="multipart/form-data")
     return res.status_code, res.get_json(silent=True)
 
 
@@ -202,6 +208,37 @@ def main():
     check("스튜디오 코드 없음·없는 코드는 404", call(new_client(), "GET", "/api/public/studio")[0] == 404 and call(new_client(), "GET", "/api/public/studio", "nope-nope")[0] == 404)
 
     call(cb, "POST", "/api/members", "studio-b", {"name": "B 회원", "phone": "010-0000-1234", "pass_type": "BOTH", "total_count": 5})
+    call(ca, "POST", "/api/classes", "studio-a", {"title": "비체험반", "weekdays": "1", "start_time": "12:00", "allow_trial": False})
+    call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-7777-0000", "intro_tagline": "한 줄", "intro_studio": "스튜디오 글", "intro_instructor": "강사 글", "link_instagram": "https://instagram.com/a"})
+    about_res = call(new_client(), "GET", "/api/public/about", "studio-a")
+    about, about_text = about_res[1], json.dumps(about_res[1])
+    no_trial = [c for c in about["classes"] if c["title"] == "비체험반"]
+    check("소개 저장 → 공개 about에 반영, 연락처·해시·정원 미노출, 체험 미운영 수업은 allow_trial 거짓",
+          about["intro_tagline"] == "한 줄" and about["link_instagram"] == "https://instagram.com/a" and about["studio_guide"] == before["studio_guide"]
+          and "010-7777-0000" not in about_text and "password_hash" not in about_text and "capacity" not in about_text and "closed_dates" not in about_text
+          and no_trial and no_trial[0]["allow_trial"] is False, about)
+
+    jpeg = b"\xff\xd8\xff" + b"0" * 100
+    bad_type = upload(ca, "studio-a", "STUDIO", b"\x89PNG" + b"0" * 100)[0]
+    too_big = upload(ca, "studio-a", "STUDIO", b"\xff\xd8\xff" + b"0" * 600 * 1024)[0]
+    huge = upload(ca, "studio-a", "STUDIO", b"\xff\xd8\xff" + b"0" * 2 * 1024 * 1024)
+    p1 = upload(ca, "studio-a", "PROFILE", jpeg)[1]
+    p2 = upload(ca, "studio-a", "PROFILE", jpeg)[1]
+    studio_ids = [upload(ca, "studio-a", "STUDIO", jpeg)[1]["id"] for _ in range(5)]
+    sixth = upload(ca, "studio-a", "STUDIO", jpeg)[0]
+    served = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-a")
+    cross = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-b").status_code
+    cross_delete = call(cb, "DELETE", f"/api/studio/photos/{p2['id']}", "studio-b")[0]
+    _, deleted = call(ca, "DELETE", f"/api/studio/photos/{studio_ids[0]}", "studio-a")
+    check("사진: JPEG 아님·용량 초과·2MB 초과 본문·6번째 거절, 프로필 대체, 다른 스튜디오 404, 데모 업로드 403",
+          (bad_type, too_big, sixth, cross, cross_delete) == (400, 413, 400, 404, 404) and huge[0] == 413 and "error" in huge[1] and p2["photos"]["profile"] == p2["id"] != p1["id"]
+          and served.status_code == 200 and served.mimetype == "image/jpeg" and served.headers["X-Content-Type-Options"] == "nosniff"
+          and len(deleted["photos"]["studio"]) == 4 and upload(demo_client, DEMO, "PROFILE", jpeg)[0] == 403, (bad_type, too_big, sixth, cross, cross_delete))
+
+    link_codes = [call(ca, "POST", "/api/studio", "studio-a", {"link_map": v})[0] for v in ("http://map.example", "javascript:alert(1)", "", "https://map.example", "https://", "https://a b", "https://x\njavascript:1")]
+    demo_link = call(demo_client, "POST", "/api/studio", DEMO, {"link_kakao": "https://pf.kakao.com/x"})[0]
+    check("링크는 https만 허용(빈 값 허용), 데모의 링크 저장은 403", link_codes == [400, 400, 200, 200, 400, 400, 400] and demo_link == 403, (link_codes, demo_link))
+
     a_before = snapshot(ca, "studio-a")
     b_hit = checkin(cb, "studio-b", phone_last4="1234", class_id_explicit=True, class_id=None)
     b_before = snapshot(cb, "studio-b")

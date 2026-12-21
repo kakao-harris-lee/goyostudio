@@ -13,8 +13,8 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   ├── schema_sqlite.sql      # 로컬 실행용 SQLite 스키마 (9개 테이블)
-│   └── schema_postgres.sql    # Supabase / PostgreSQL 배포용 스키마 (9개 테이블)
+│   ├── schema_sqlite.sql      # 로컬 실행용 SQLite 스키마 (10개 테이블)
+│   └── schema_postgres.sql    # Supabase / PostgreSQL 배포용 스키마 (10개 테이블)
 ├── backend/
 │   ├── requirements.txt       # Flask
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
@@ -53,6 +53,9 @@ python app.py
 ### 기존 `goyo.db` 보정 (v4 → v4.1)
 서버를 띄우면 `init_db()`가 `studios`에 `password_hash`, `is_demo` 컬럼을 자동으로 추가하고 `goyo-jeju`를 데모(`is_demo=1`)로 표시합니다. 여러 번 실행해도 결과는 같고 기존 회원·출석 행은 유지됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 기존 `goyo-jeju`에 쌓은 데이터를 보존해야 하면 실행 전에 `backend/goyo.db`를 복사해 두세요. 데모가 아닌 스튜디오는 건드리지 않습니다. v4 DB를 처음 보정할 때는 같은 폴더에 `goyo.db.bak-v4-<YYYYMMDD>` 백업을 자동으로 만듭니다(이미 있으면 덮어쓰지 않음). 이 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
 
+### 기존 `goyo.db` 보정 (v4.2 → v4.3)
+서버를 띄우면 `init_db()`가 `studios`에 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`)를 자동으로 추가하고 `studio_photos` 테이블(소개 사진)을 만듭니다. 여러 번 실행해도 결과는 같고 기존 행은 바뀌지 않습니다.
+
 ### 비밀번호 재설정 (운영자)
 ```bash
 cd backend && python -c "from database import get_conn; from werkzeug.security import generate_password_hash as h; c=get_conn(); c.execute('UPDATE studios SET password_hash=? WHERE code=?', (h('새비밀번호8자이상'), '스튜디오코드')); c.commit()"
@@ -85,6 +88,7 @@ cd backend && python smoke.py
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개 |
 | 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장 |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
+| 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개와 사진(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 재등록 | `POST /api/renewals`, `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
 | 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 9종 + 커스텀 템플릿·원복·발송 기록 |
 

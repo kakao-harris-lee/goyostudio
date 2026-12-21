@@ -6,6 +6,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "backend", "goyo.db")
 SCHEMA_PATH = os.path.join(BASE_DIR, "db", "schema_sqlite.sql")
 
+INTRO_COLUMNS = ("intro_tagline", "intro_studio", "intro_instructor", "link_instagram", "link_kakao", "link_map")
+
 
 def get_conn():
     conn = sqlite3.connect(DB_PATH)
@@ -28,6 +30,9 @@ def init_db():
         conn.execute("ALTER TABLE studios ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
     if "is_demo" not in studio_cols:
         conn.execute("ALTER TABLE studios ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0")
+    for column in INTRO_COLUMNS:
+        if column not in studio_cols:
+            conn.execute(f"ALTER TABLE studios ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
     conn.execute("UPDATE studios SET is_demo = 1 WHERE code = 'goyo-jeju'")
     conn.commit()
     conn.close()

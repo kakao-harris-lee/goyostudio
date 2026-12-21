@@ -51,7 +51,7 @@ const initialMode = urlParams.get('mode');
 const initialTab = urlParams.get('tab');
 
 const state = {
-  mode: ['qr', 'trial', 'register', 'admin'].includes(initialMode) ? initialMode : 'qr',
+  mode: ['qr', 'trial', 'register', 'about', 'admin'].includes(initialMode) ? initialMode : 'qr',
   adminTab: ADMIN_TABS.includes(initialTab) ? initialTab : 'care',
   studio: null,
   studioCode: '',
@@ -60,6 +60,7 @@ const state = {
   homeQuery: '',
   homeResults: null,
   dashboard: null,
+  about: null,
   pin: '',
   debugTime: '',
   needClassSel: null,
@@ -134,7 +135,7 @@ function toast(msg) {
 }
 
 async function api(path, opts = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
   if (state.studioCode) headers['X-Studio-Code'] = state.studioCode;
   const res = await fetch(path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
@@ -168,6 +169,10 @@ async function loadDashboard() {
   state.dashboard = await api('/api/dashboard');
   state.studio = { ...state.studio, ...state.dashboard.studio };
   setBrand();
+}
+
+async function loadAbout() {
+  state.about = await api('/api/public/about');
 }
 
 async function loadTrialSlots() {
@@ -294,7 +299,7 @@ async function enterStudio(code, mode, studio = null) {
   state.trialSymptoms.clear();
   state.regSymptoms.clear();
   Object.assign(state, {
-    view: null, isInstructor: instructor, dashboard: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
+    view: null, isInstructor: instructor, dashboard: null, about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
     trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
@@ -336,6 +341,7 @@ function setMode(mode) {
   syncUrl();
   if (mode === 'admin') return openAdmin();
   if (mode === 'trial') return Promise.all([loadTrialSlots(), refreshTrialStatus()]).then(() => render());
+  if (mode === 'about') return loadAbout().then(() => render());
   render();
 }
 
@@ -349,6 +355,7 @@ function setAdminTab(tab) {
   render();
   const loads = [loadDashboard()];
   if (tab === 'schedule') loads.push(loadSchedule());
+  if (tab === 'settings') loads.push(loadAbout());
   return Promise.all(loads).then(() => render());
 }
 
@@ -594,11 +601,111 @@ function renderQrView() {
         <button class="btn sm" onclick="setMode('trial')">1회 체험 신청</button>
         <button class="btn sm" onclick="setMode('register')">등록 카드 작성</button>
         <button class="btn sm" onclick="showHome()">다른 스튜디오 선택</button>
+        <button class="btn xs" onclick="setMode('about')">스튜디오 소개</button>
         ${state.isInstructor ? '' : `<button class="btn xs" onclick="state.view='login';render()">강사 로그인</button>`}
       </div>
     </div>
     ${quickBanner}
   `;
+}
+
+const ABOUT_LINK = '<button class="btn xs" style="margin-bottom:10px;" onclick="setMode(\'about\')">스튜디오 소개 보기</button>';
+
+const photoUrl = id => `/api/public/photos/${id}?studio=${encodeURIComponent(state.studioCode)}`;
+const aboutText = v => esc(v).replace(/\n/g, '<br/>');
+
+function renderAboutView() {
+  const s = state.studio;
+  const a = state.about;
+  if (!a) return '<div class="card muted" style="text-align:center;">불러오는 중...</div>';
+  const section = (title, body) => (body ? `<div class="card"><strong>${esc(title)}</strong><p class="about-text">${aboutText(body)}</p></div>` : '');
+  const days = [1, 2, 3, 4, 5, 6, 7].map(d => [d, a.classes.filter(c => String(c.weekdays).split(',').includes(String(d)))]).filter(([, list]) => list.length);
+  const links = [['인스타그램', a.link_instagram], ['카카오톡 채널', a.link_kakao], ['지도', a.link_map]].filter(([, url]) => isHttpsLink(url));
+  const trialOpen = a.classes.some(c => c.allow_trial);
+  return `
+    <div class="card" style="text-align:center;">
+      ${a.photos.profile ? `<img class="about-avatar" src="${esc(photoUrl(a.photos.profile))}" alt="" />` : ''}
+      <h2 style="margin:8px 0 2px; font-size:20px;">${esc(s.name)}</h2>
+      ${a.intro_tagline ? `<div style="font-size:13.5px;">${esc(a.intro_tagline)}</div>` : ''}
+      ${s.categories ? `<div class="tiny" style="margin-top:4px;">${esc(s.categories)}</div>` : ''}
+    </div>
+    ${a.photos.studio.length ? `<div class="about-photos">${a.photos.studio.map(id => `<img src="${esc(photoUrl(id))}" alt="" />`).join('')}</div>` : ''}
+    ${section('스튜디오 소개', a.intro_studio)}
+    ${section(s.instructor_name || '강사 소개', a.intro_instructor)}
+    ${days.length ? `
+    <div class="card">
+      <strong>주간 수업 시간표</strong>
+      ${days.map(([d, list]) => `
+        <div style="margin-top:8px;">
+          <div class="tiny">${WD_LABELS[d]}요일</div>
+          ${list.map(c => `
+            <div class="row" style="padding:4px 0;">
+              <span>${esc(c.start_time)} ${esc(c.title)} <span class="tiny">${c.duration_min}분</span></span>
+              ${c.allow_trial ? `<span class="badge b-ok">체험 가능 · ${won(c.trial_price)}</span>` : ''}
+            </div>`).join('')}
+        </div>`).join('')}
+    </div>` : ''}
+    ${section('위치 · 주차 · 복장 안내', a.studio_guide)}
+    ${links.length ? `<div class="btn-row" style="margin:0 0 12px;">${links.map(([label, url]) => `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</div>` : ''}
+    ${trialOpen
+      ? `<button class="btn primary block" onclick="setMode('trial')">1회 체험 신청</button>`
+      : '<div class="card muted" style="text-align:center;">지금은 체험 신청을 받지 않아요.</div>'}
+  `;
+}
+
+function resizeJpeg(file, maxSide) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('사진을 열 수 없어요.'));
+    };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const encode = q => canvas.toBlob(blob => {
+        if (!blob) reject(new Error('사진을 처리하지 못했어요.'));
+        else if (blob.size > 600 * 1024 && q > 0.5) encode(q - 0.2);
+        else resolve(blob);
+      }, 'image/jpeg', q);
+      encode(0.85);
+    };
+    img.src = url;
+  });
+}
+
+async function uploadPhoto(kind, input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const blob = await resizeJpeg(file, kind === 'PROFILE' ? 640 : 1280);
+    const form = new FormData();
+    form.append('kind', kind);
+    form.append('file', blob, 'photo.jpg');
+    const res = await api('/api/studio/photos', { method: 'POST', body: form });
+    state.about.photos = res.photos;
+    toast('사진을 올렸어요.');
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function deletePhoto(id) {
+  if (!confirm('이 사진을 삭제할까요?')) return;
+  try {
+    const res = await api(`/api/studio/photos/${id}`, { method: 'DELETE' });
+    state.about.photos = res.photos;
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 // ---------- 1회 체험 신청 ----------
@@ -1396,6 +1503,7 @@ const QR_TEXT = {
   qr: ['QR 출석', '카메라로 QR을 찍고 휴대폰 뒤 4자리로 출석하세요'],
   trial: ['1회 체험 신청', '카메라로 QR을 찍고 체험 수업을 신청하세요'],
   register: ['수강 등록 카드', '카메라로 QR을 찍고 등록 카드를 작성하세요'],
+  about: ['스튜디오 소개', '카메라로 QR을 찍어 스튜디오 소개를 확인하세요'],
 };
 
 function openQr(mode, print = false) {
@@ -1648,6 +1756,55 @@ function renderMessageTab() {
   `;
 }
 
+function renderAboutSettings() {
+  const s = state.dashboard.studio;
+  const demo = state.studio.is_demo;
+  const link = getLink('about');
+  const shareMsg = `[${s.name}] 스튜디오 소개 링크입니다 :)\n${link}`;
+  const photos = state.about?.photos;
+  const items = demo ? INTRO_STEPS.slice(0, 3) : INTRO_STEPS;
+  const thumb = id => `
+    <div class="about-thumb">
+      <img src="${esc(photoUrl(id))}" alt="" />
+      <button class="btn xs danger" onclick="deletePhoto(${id})">삭제</button>
+    </div>`;
+  const filePick = (kind, label) => `
+    <button class="btn sm" onclick="this.nextElementSibling.click()">${label}</button>
+    <input type="file" accept="image/*" hidden onchange="uploadPhoto('${kind}', this)" />`;
+  const photoCard = demo ? '<div class="tiny" style="margin-top:8px;">사진과 링크는 데모에서는 쓸 수 없어요.</div>' : !photos ? '' : `
+    <div class="tiny" style="margin-top:10px;">프로필 사진</div>
+    <div class="btn-row" style="margin-top:4px;">
+      ${photos.profile ? thumb(photos.profile) : ''}
+      ${filePick('PROFILE', photos.profile ? '바꾸기' : '추가')}
+    </div>
+    <div class="tiny" style="margin-top:10px;">스튜디오 사진 (${photos.studio.length}/5)</div>
+    <div class="btn-row" style="margin-top:4px;">
+      ${photos.studio.map(thumb).join('')}
+      ${photos.studio.length < 5 ? filePick('STUDIO', '추가') : ''}
+    </div>`;
+  const empty = !s.intro_tagline && !s.intro_studio && !s.intro_instructor;
+  return `
+    <div class="card accent wide">
+      <strong style="color:var(--sage);">소개 페이지 링크</strong>
+      <div class="tiny" style="margin-top:3px; word-break:break-all;">${esc(link)}</div>
+      <div class="btn-row">
+        <button class="btn primary sm" onclick="openQr('about')">QR</button>
+        <button class="btn sm" onclick="setMode('about')">미리보기</button>
+        <button class="btn sm" onclick='copyText(${jsArg(link)},"소개 링크를 복사했어요.")'>링크 복사</button>
+        <button class="btn sm" onclick='sendText("SHARE","",${jsArg(shareMsg)})'>공유</button>
+      </div>
+    </div>
+    <div class="card wide">
+      <strong>소개 페이지</strong>
+      <div class="tiny">${empty ? '아직 소개글이 없어요. ' : ''}항목을 누르면 그 항목만 고칠 수 있어요.</div>
+      ${items.map(st => `
+        <div class="row flow-sum" onclick='openFlow("settingsEdit",${jsArg(st.key)})'>
+          <span class="muted">${st.label}</span><strong class="flow-val">${esc(flowShow(st, s[st.key]))}</strong>
+        </div>`).join('')}
+      ${photoCard}
+    </div>`;
+}
+
 function renderSettingsTab() {
   const s = state.dashboard.studio;
   const qrLink = getLink('qr');
@@ -1664,6 +1821,7 @@ function renderSettingsTab() {
         <button class="btn sm" onclick="setMode('qr')">미리보기</button>
       </div>
     </div>
+    ${renderAboutSettings()}
     <div class="card accent row">
       <div><strong style="color:var(--sage);">처음부터 다시 설정</strong><div class="tiny">기본 정보·송금 계좌·안내 기준을 차례로 점검해요.</div></div>
       <button class="btn primary sm" onclick="openFlow('settings')">시작</button>
@@ -1716,7 +1874,7 @@ const STUDIO_STEPS = [
   { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text' },
   { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
   { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true },
-  { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}에 들어가요.', kind: 'textarea', optional: true },
+  { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', optional: true },
   { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '국민', '신한', '우리', '하나', '농협', '기업'].map(b => [b, b]) },
   { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', optional: true },
   { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', optional: true },
@@ -1725,6 +1883,17 @@ const STUDIO_STEPS = [
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: positive, show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
   { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },
+];
+
+const isHttpsLink = v => /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v);
+const linkCheck = v => (isHttpsLink(v) && v.length <= 300 ? '' : 'https://로 시작하는 주소를 300자 이내로 입력해 주세요.');
+const INTRO_STEPS = [
+  { key: 'intro_tagline', label: '한 줄 소개', title: '스튜디오를 한 줄로 소개해 주세요', hint: '60자까지예요.', kind: 'text', optional: true, check: v => (v.length <= 60 ? '' : '60자 이내로 입력해 주세요.') },
+  { key: 'intro_studio', label: '스튜디오 소개글', title: '스튜디오를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
+  { key: 'intro_instructor', label: '강사 소개글', title: '강사를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
+  { key: 'link_instagram', label: '인스타그램', title: '인스타그램 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
+  { key: 'link_kakao', label: '카카오톡 채널', title: '카카오톡 채널 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
+  { key: 'link_map', label: '지도', title: '지도 링크가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
 ];
 
 const CLASS_STEPS = [
@@ -1822,7 +1991,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settingsEdit') {
     return {
-      key: `settingsEdit:${arg}`, draft: { ...studio }, steps: STUDIO_STEPS.filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
+      key: `settingsEdit:${arg}`, draft: { ...studio }, steps: [...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
       submit: d => saveStudioDraft(d, '저장됐어요.'),
     };
   }
@@ -2205,8 +2374,9 @@ function render(keepForm = true) {
   const paint = html => paintMain(demoNote + html, keepForm);
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
-  else if (state.mode === 'trial') paint(renderTrialView());
-  else if (state.mode === 'register') paint(renderRegisterView());
+  else if (state.mode === 'about') paint(renderAboutView());
+  else if (state.mode === 'trial') paint(ABOUT_LINK + renderTrialView());
+  else if (state.mode === 'register') paint(ABOUT_LINK + renderRegisterView());
   else if (state.adminTab === 'care') paint(renderCareTab());
   else if (state.adminTab === 'schedule') paint(renderScheduleTab());
   else if (state.adminTab === 'members') paint(renderMembersTab());

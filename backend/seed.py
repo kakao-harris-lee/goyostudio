@@ -119,6 +119,15 @@ def seed_demo_data(force=False):
         ),
     )
     studio_id = cur.lastrowid
+    cur.execute(
+        "UPDATE studios SET intro_tagline=?, intro_studio=?, intro_instructor=? WHERE id=?",
+        (
+            "제주 바다 옆, 조용히 몸을 돌보는 작은 스튜디오",
+            "고요 필라테스는 최대 6명이 함께하는 소규모 스튜디오예요.\n새벽 요가부터 저녁 릴랙스까지, 하루 중 편한 시간에 오세요.",
+            "10년째 몸을 가르치고 있어요. 처음이라 낯설어도 괜찮아요. 가장 편한 자세부터 같이 찾아드릴게요.",
+            studio_id,
+        ),
+    )
     seed_templates(conn, studio_id)
 
     # 반복 수업 시간표 (새벽/오전 연강/오후/저녁/주말)

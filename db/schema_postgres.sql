@@ -25,6 +25,12 @@ CREATE TABLE studios (
     msg_plain         TEXT NOT NULL DEFAULT '',
     password_hash     TEXT NOT NULL DEFAULT '',
     is_demo           BOOLEAN NOT NULL DEFAULT FALSE,
+    intro_tagline     VARCHAR(60) NOT NULL DEFAULT '',
+    intro_studio      TEXT NOT NULL DEFAULT '',
+    intro_instructor  TEXT NOT NULL DEFAULT '',
+    link_instagram    VARCHAR(300) NOT NULL DEFAULT '',
+    link_kakao        VARCHAR(300) NOT NULL DEFAULT '',
+    link_map          VARCHAR(300) NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -150,4 +156,13 @@ CREATE TABLE message_templates (
     is_builtin  BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at  TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE (studio_id, code, tone)
+);
+
+CREATE TABLE studio_photos (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    studio_id   UUID NOT NULL REFERENCES studios(id) ON DELETE CASCADE,
+    kind        VARCHAR(10) NOT NULL,
+    mime        VARCHAR(30) NOT NULL,
+    data        BYTEA NOT NULL,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
 );

@@ -301,6 +301,12 @@ label { display: block; font-size: 11.5px; color: var(--muted); margin: 9px 0 4p
   overflow-y: auto;
 }
 .qr-box { width: min(100%, 320px); margin-left: auto; margin-right: auto; }
+.about-avatar { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; }
+.about-photos { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; margin-bottom: 12px; }
+.about-photos img { flex: none; width: 85%; height: 200px; object-fit: cover; border-radius: 12px; scroll-snap-align: start; }
+.about-text { margin: 6px 0 0; font-size: 13px; line-height: 1.6; word-break: break-word; }
+.about-thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.about-thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
 .btn.lg { padding: 15px 14px; font-size: 16px; border-radius: 14px; }
 .flow-screen {
   position: fixed;

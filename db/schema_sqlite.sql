@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS studios (
     msg_plain         TEXT NOT NULL DEFAULT '',
     password_hash     TEXT NOT NULL DEFAULT '',       -- werkzeug 해시, 데모 스튜디오는 빈 값(로그인 없음)
     is_demo           INTEGER NOT NULL DEFAULT 0,     -- 1이면 로그인 없이 쓰는 공개 데모
+    intro_tagline     TEXT NOT NULL DEFAULT '',       -- 소개 페이지 한 줄 소개 (60자)
+    intro_studio      TEXT NOT NULL DEFAULT '',       -- 스튜디오 소개글 (1000자)
+    intro_instructor  TEXT NOT NULL DEFAULT '',       -- 강사 소개글 (1000자)
+    link_instagram    TEXT NOT NULL DEFAULT '',       -- https:// 링크 (300자)
+    link_kakao        TEXT NOT NULL DEFAULT '',
+    link_map          TEXT NOT NULL DEFAULT '',
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -162,5 +168,15 @@ CREATE TABLE IF NOT EXISTS message_templates (
     is_builtin  INTEGER NOT NULL DEFAULT 1,         -- 1=기본 복원 가능
     updated_at  TEXT DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (studio_id, code, tone),
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS studio_photos (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id   INTEGER NOT NULL,
+    kind        TEXT NOT NULL,                      -- 'PROFILE' | 'STUDIO'
+    mime        TEXT NOT NULL,
+    data        BLOB NOT NULL,
+    created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
 );
