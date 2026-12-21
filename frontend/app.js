@@ -32,7 +32,7 @@ function storeSet(key, value) {
   } catch (_) {}
 }
 
-const studioKey = base => `${base}:${state.studioCode}`;
+const studioKey = (base, code = state.studioCode) => `${base}:${code}`;
 
 function recentStudios() {
   const list = storeGet(RECENT_STUDIOS_KEY);
@@ -311,8 +311,13 @@ async function enterStudio(code, mode, studio = null) {
   return true;
 }
 
-function pickStudio(code) {
-  enterStudio(code, 'qr');
+async function pickStudio(code) {
+  code = String(code).trim().toLowerCase();
+  if (storeGet(studioKey('goyo_last_member', code))) return enterStudio(code, 'qr');
+  if (!await enterStudio(code, 'about')) return;
+  const a = state.about;
+  const hasIntro = a.intro_tagline || a.intro_studio || a.intro_instructor || a.photos.profile || a.photos.studio.length || a.classes.length;
+  if (!hasIntro && state.studioCode === code && state.mode === 'about') setMode('qr');
 }
 
 async function openAdmin() {
@@ -2344,7 +2349,7 @@ function renderHomeView() {
     </div>` : ''}
     <div class="card">
       <div class="btn-row" style="margin-top:0;">
-        <button class="btn sm" style="flex:1;" onclick="pickStudio('${DEMO_STUDIO_CODE}')">데모 둘러보기</button>
+        <button class="btn sm" style="flex:1;" onclick="enterStudio('${DEMO_STUDIO_CODE}', 'qr')">데모 둘러보기</button>
         <button class="btn primary sm" style="flex:1;" onclick="openFlow('create')">스튜디오 만들기</button>
       </div>
       <button class="btn sm block" style="margin-top:8px;" onclick="state.view='login';render()">강사 로그인</button>
@@ -2389,7 +2394,8 @@ function render(keepForm = true) {
     return;
   }
   if (!state.studio) return;
-  const demoNote = state.studio.is_demo ? '<div class="notice-box" style="margin-bottom:10px;">누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요.</div>' : '';
+  const createBtn = state.mode === 'admin' ? ` <button class="btn xs" onclick="showHome(false);openFlow('create')">내 스튜디오 만들기</button>` : '';
+  const demoNote = state.studio.is_demo ? `<div class="notice-box" style="margin-bottom:10px;">누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요.${createBtn}</div>` : '';
   const paint = html => paintMain(demoNote + html, keepForm);
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
