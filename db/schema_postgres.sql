@@ -30,6 +30,7 @@ CREATE TABLE studios (
     link_instagram    VARCHAR(300) NOT NULL DEFAULT '',
     link_kakao        VARCHAR(300) NOT NULL DEFAULT '',
     link_map          VARCHAR(300) NOT NULL DEFAULT '',
+    closed_dates      TEXT NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -75,6 +76,7 @@ CREATE TABLE classes (
     allow_trial     BOOLEAN NOT NULL DEFAULT TRUE,
     trial_price     INT NOT NULL DEFAULT 25000,
     closed_dates    TEXT NOT NULL DEFAULT '',
+    one_off_date    DATE,
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ DEFAULT NOW()
 );

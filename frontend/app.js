@@ -119,6 +119,11 @@ function won(n) {
   return Number(n || 0).toLocaleString('ko-KR') + '원';
 }
 
+function oneOffText(iso) {
+  const d = new Date(`${iso}T00:00:00`);
+  return `${d.getMonth() + 1}/${d.getDate()}(${WD_LABELS[d.getDay() || 7]}) 하루만`;
+}
+
 function wdText(csv) {
   const arr = String(csv || '').split(',').map(x => Number(x.trim())).filter(Boolean).sort((a,b) => a - b);
   if (arr.join(',') === '1,2,3,4,5,6') return '매일(월~토)';
@@ -649,7 +654,7 @@ function renderAboutView() {
             const closedToday = c.closed_this_week.some(day => new Date(`${day}T00:00:00`).getDay() === d % 7);
             return `
             <div class="row" style="padding:4px 0;">
-              <span>${esc(c.start_time)} ${esc(c.title)} <span class="tiny">${c.duration_min}분</span></span>
+              <span>${esc(c.start_time)} ${esc(c.title)} <span class="tiny">${c.duration_min}분${c.one_off_date ? ' · 하루만' : ''}</span></span>
               ${closedToday ? '<span class="badge b-over">이번 주 휴강</span>' : c.allow_trial ? `<span class="badge b-ok">체험 가능 · ${won(c.trial_price)}</span>` : ''}
             </div>`;
           }).join('')}
@@ -1231,6 +1236,27 @@ async function removeClosedDate(classId, currentClosed, target) {
   render();
 }
 
+async function saveStudioClosed(merged) {
+  await api('/api/studio', { method: 'POST', body: JSON.stringify({ closed_dates: merged }) });
+  await loadDashboard();
+  await loadSchedule();
+  render();
+}
+
+async function addStudioClosedDate() {
+  const input = document.getElementById('studioClosedInput');
+  const dt = input?.value.trim();
+  if (!dt) return;
+  const merged = Array.from(new Set([...state.dashboard.studio.closed_dates.split(','), dt].filter(Boolean))).sort().join(',');
+  const trials = (state.dashboard.trial_bookings || []).filter(t => t.target_date === dt && ['REQUESTED', 'CONFIRMED'].includes(t.status)).length;
+  await saveStudioClosed(merged);
+  toast(trials ? `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.` : `${dt} 휴무일이 추가됐어요.`);
+}
+
+function removeStudioClosedDate(target) {
+  return saveStudioClosed(state.dashboard.studio.closed_dates.split(',').filter(x => x && x !== target).join(','));
+}
+
 async function toggleClassFlag(classId, field, value) {
   await api(`/api/classes/${classId}`, { method: 'PUT', body: JSON.stringify({ [field]: value }) });
   await loadDashboard();
@@ -1254,11 +1280,15 @@ function shiftScheduleMonth(delta) {
 }
 
 function renderScheduleTab() {
-  const classes = state.dashboard.classes || [];
+  const today = state.dashboard.today;
+  const allClasses = state.dashboard.classes || [];
+  const pastOneOff = allClasses.filter(c => c.one_off_date && c.one_off_date < today);
+  const classes = allClasses.filter(c => !pastOneOff.includes(c));
+  const studioClosed = state.dashboard.studio.closed_dates.split(',').filter(Boolean);
   const trialLink = getLink('trial');
   const shareMsg = `[${state.dashboard.studio.name}] 1회 체험 수업 신청 링크입니다 :)\n${trialLink}`;
 
-  const classCards = classes.map(c => {
+  const classCard = c => {
     const closedList = (c.closed_dates || '').split(',').filter(Boolean);
     const closedMsg = renderTpl('CLASS_CLOSED', 'soft', { target_date: closedList[closedList.length - 1] || state.dashboard.today, class_title: c.title });
     return `
@@ -1266,7 +1296,7 @@ function renderScheduleTab() {
         <div class="row">
           <div>
             <strong>${esc(c.start_time)} ${esc(c.title)}</strong>
-            <div class="tiny">${wdText(c.weekdays)} · ${c.duration_min}분 · 정원 ${c.capacity}명 · 체험 ${won(c.trial_price)}</div>
+            <div class="tiny">${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분 · 정원 ${c.capacity}명 · 체험 ${won(c.trial_price)}</div>
           </div>
           <span class="badge ${c.is_active ? 'b-ok' : 'b-muted'}">${c.is_active ? '운영 중' : '중지'}</span>
         </div>
@@ -1276,15 +1306,16 @@ function renderScheduleTab() {
           <button class="btn xs" onclick='copyText(${jsArg(closedMsg)},"휴강 공지 문구를 복사했어요.")'>휴강 문구</button>
           <button class="btn xs danger" onclick="deleteClass(${c.id})">삭제</button>
         </div>
-        <div style="margin-top:8px;">
+        ${c.one_off_date ? '' : `<div style="margin-top:8px;">
           <div class="row">
             <input id="closeInput_${c.id}" type="date" style="flex:1; padding:6px 8px; font-size:12px;" />
             <button class="btn xs" onclick="addClosedDate(${c.id}, '${esc(c.closed_dates)}')">휴강 추가</button>
           </div>
           ${closedList.length ? `<div class="chip-row">${closedList.map(dt => `<button class="chip" onclick="removeClosedDate(${c.id}, '${esc(c.closed_dates)}', '${dt}')">${dt} ✕</button>`).join('')}</div>` : ''}
-        </div>
+        </div>`}
       </div>`;
-  }).join('');
+  };
+  const classCards = classes.map(classCard).join('');
 
   const previewRows = state.scheduleSessions.slice(0, 18).map(se => `
     <div class="row" style="padding:6px 0; border-bottom:1px solid var(--line); font-size:12px;">
@@ -1305,8 +1336,18 @@ function renderScheduleTab() {
       </div>
     </div>
     <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('class')">＋ 반복 수업 개설</button>
+    <div class="card">
+      <strong>스튜디오 휴무일</strong>
+      <div class="tiny" style="margin:3px 0 6px;">이 날은 모든 수업이 쉬어요.</div>
+      <div class="row">
+        <input id="studioClosedInput" type="date" style="flex:1; padding:6px 8px; font-size:12px;" />
+        <button class="btn xs" onclick="addStudioClosedDate()">휴무 추가</button>
+      </div>
+      ${studioClosed.length ? `<div class="chip-row">${studioClosed.map(dt => `<button class="chip" onclick="removeStudioClosedDate('${dt}')">${dt} ✕</button>`).join('')}</div>` : ''}
+    </div>
     <div class="sec-title">개설된 수업 (${classes.length}개)</div>
     ${classCards}
+    ${pastOneOff.length ? `<details><summary>지난 하루 수업 ${pastOneOff.length}개</summary>${pastOneOff.map(classCard).join('')}</details>` : ''}
     <div class="card wide">
       <div class="row">
         <button class="btn xs" onclick="shiftScheduleMonth(-1)">◀</button>
@@ -1923,8 +1964,10 @@ const INTRO_STEPS = [
 
 const CLASS_STEPS = [
   { key: 'title', label: '수업명', title: '수업 이름을 알려 주세요', hint: '예: 저녁 바레 코어', kind: 'text' },
+  { key: 'repeat', label: '반복', title: '매주 반복하는 수업인가요?', kind: 'choice', options: [[true, '매주 반복'], [false, '하루만']], show: v => (v ? '매주 반복' : '하루만') },
+  { key: 'one_off_date', label: '날짜', title: '언제 열어요?', kind: 'date', when: d => d.repeat === false, check: v => (v >= dateAfter(0) ? '' : '오늘 이후 날짜를 골라 주세요.') },
   {
-    key: 'weekdays', label: '요일', title: '무슨 요일에 열어요?', hint: '묶음을 고르면 바로 넘어가요. 하나씩 고르려면 요일을 누른 뒤 [다음]을 눌러 주세요.', kind: 'multi',
+    key: 'weekdays', label: '요일', title: '무슨 요일에 열어요?', when: d => d.repeat !== false, hint: '묶음을 고르면 바로 넘어가요. 하나씩 고르려면 요일을 누른 뒤 [다음]을 눌러 주세요.', kind: 'multi',
     options: [['1,2,3,4,5,6', '매일(월~토)'], ['1,3,5', '주 3회(월수금)'], ['2,4', '주 2회(화목)'], ['6,7', '주말']],
     items: Object.entries(WD_LABELS), show: wdText,
   },
@@ -2026,7 +2069,7 @@ function buildFlow(kind, arg) {
       submit: async d => {
         await api('/api/classes', {
           method: 'POST',
-          body: JSON.stringify({ title: d.title, weekdays: d.weekdays, start_time: d.start_time, duration_min: d.duration_min, capacity: d.capacity, trial_price: d.allow_trial ? d.trial_price : 25000, allow_trial: d.allow_trial }),
+          body: JSON.stringify({ title: d.title, ...(d.repeat ? { weekdays: d.weekdays } : { one_off_date: d.one_off_date }), start_time: d.start_time, duration_min: d.duration_min, capacity: d.capacity, trial_price: d.allow_trial ? d.trial_price : 25000, allow_trial: d.allow_trial }),
         });
         toast(`'${d.title}' 수업이 개설되었어요.`);
         await loadDashboard();

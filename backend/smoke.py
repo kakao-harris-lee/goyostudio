@@ -202,6 +202,23 @@ def main():
           (p["total_count"], p["weekly_limit"], p["end_date"]) == (None, None, (date.today() + timedelta(days=30)).isoformat())
           and w["total_count"] is None and w["weekly_limit"] == 2, (p, w))
 
+    off_day = date.today() + timedelta(days=3)
+    off_iso = off_day.isoformat()
+    slot_dates = lambda: {s["target_date"] for s in call(new_client(), "GET", "/api/trials/slots", "studio-a")[1]["slots"]}
+    open_before = off_iso in slot_dates()
+    call(ca, "POST", "/api/studio", "studio-a", {"closed_dates": off_iso})
+    closed_hidden = off_iso not in slot_dates()
+    call(ca, "POST", "/api/studio", "studio-a", {"closed_dates": ""})
+    check("스튜디오 휴무일로 지정한 날은 체험 슬롯에서 빠지고 비우면 돌아온다", open_before and closed_hidden and off_iso in slot_dates(), (open_before, closed_hidden))
+
+    one_off_day = date.today() + timedelta(days=4)
+    st_off, one_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "하루 특강", "one_off_date": one_off_day.isoformat(), "start_time": "15:00"})
+    bad_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "잘못", "one_off_date": "2026-02-30", "start_time": "15:00"})[0]
+    _, sched = call(ca, "GET", f"/api/schedule?month={one_off_day:%Y-%m}", "studio-a")
+    off_dates = {x["date"] for x in sched["sessions"] if x["class_id"] == one_off["id"]}
+    check("일회성 수업은 월간 일정에서 그 날짜에만 나오고 없는 날짜는 400", st_off == 201 and off_dates == {one_off_day.isoformat()} and bad_off == 400, (st_off, off_dates, bad_off))
+    call(ca, "DELETE", f"/api/classes/{one_off['id']}", "studio-a")
+
     instructor_calls = [
         ("GET", "/api/dashboard", None), ("GET", "/api/studio", None), ("POST", "/api/studio", {"name": "x"}),
         ("GET", "/api/classes", None), ("POST", "/api/classes", {}), ("PUT", "/api/classes/1", {}), ("DELETE", "/api/classes/1", None),

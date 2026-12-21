@@ -33,6 +33,11 @@ def init_db():
     for column in INTRO_COLUMNS:
         if column not in studio_cols:
             conn.execute(f"ALTER TABLE studios ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if "closed_dates" not in studio_cols:
+        conn.execute("ALTER TABLE studios ADD COLUMN closed_dates TEXT NOT NULL DEFAULT ''")
+    class_cols = {r["name"] for r in conn.execute("PRAGMA table_info(classes)")}
+    if "one_off_date" not in class_cols:
+        conn.execute("ALTER TABLE classes ADD COLUMN one_off_date TEXT")
     if "overdue_mode" in studio_cols:
         conn.execute("ALTER TABLE studios DROP COLUMN overdue_mode")
     conn.execute("UPDATE studios SET is_demo = 1 WHERE code = 'goyo-jeju'")

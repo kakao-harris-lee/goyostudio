@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS studios (
     link_instagram    TEXT NOT NULL DEFAULT '',       -- https:// 링크 (300자)
     link_kakao        TEXT NOT NULL DEFAULT '',
     link_map          TEXT NOT NULL DEFAULT '',
+    closed_dates      TEXT NOT NULL DEFAULT '',       -- 스튜디오 전체 휴무일 YYYY-MM-DD CSV
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS classes (
     allow_trial     INTEGER NOT NULL DEFAULT 1,
     trial_price     INTEGER NOT NULL DEFAULT 25000,
     closed_dates    TEXT NOT NULL DEFAULT '',       -- YYYY-MM-DD CSV
+    one_off_date    TEXT,                           -- YYYY-MM-DD, NULL이면 요일 반복 수업
     is_active       INTEGER NOT NULL DEFAULT 1,
     created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE

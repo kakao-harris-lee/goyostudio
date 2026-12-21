@@ -59,6 +59,9 @@ python app.py
 ### 기존 `goyo.db` 보정 (overdue_mode 삭제)
 서버를 띄우면 `init_db()`가 쓰이지 않던 `studios.overdue_mode` 컬럼을 `ALTER TABLE ... DROP COLUMN`으로 지웁니다(SQLite 3.35 이상 필요). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수로 쓰이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
 
+### 기존 `goyo.db` 보정 (일회성 수업·스튜디오 휴무일)
+서버를 띄우면 `init_db()`가 `classes.one_off_date`(하루만 여는 수업의 날짜, 비어 있으면 요일 반복)와 `studios.closed_dates`(스튜디오 전체 휴무일, `YYYY-MM-DD` CSV) 컬럼을 자동으로 추가합니다. 여러 번 실행해도 결과는 같고 기존 행은 바뀌지 않습니다.
+
 ### 비밀번호 재설정 (운영자)
 ```bash
 cd backend && python -c "from database import get_conn; from werkzeug.security import generate_password_hash as h; c=get_conn(); c.execute('UPDATE studios SET password_hash=? WHERE code=?', (h('새비밀번호8자이상'), '스튜디오코드')); c.commit()"

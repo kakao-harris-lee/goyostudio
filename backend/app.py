@@ -228,8 +228,15 @@ def get_classes_on_date(conn, studio_id, target_date):
         "SELECT * FROM classes WHERE studio_id = ? AND is_active = 1 ORDER BY start_time ASC, id ASC",
         (studio_id,),
     ).fetchall()
+    studio_closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (studio_id,)).fetchone()["closed_dates"]
+    if date_iso in studio_closed.split(","):
+        return []
     result = []
     for r in rows:
+        if r["one_off_date"]:
+            if r["one_off_date"] == date_iso:
+                result.append(dict(r))
+            continue
         wds = [x.strip() for x in (r["weekdays"] or "").split(",") if x.strip()]
         closed = {x.strip() for x in (r["closed_dates"] or "").split(",") if x.strip()}
         if wd in wds and date_iso not in closed:
@@ -532,18 +539,21 @@ def public_about():
     s = g.studio
     conn = get_conn()
     classes = conn.execute(
-        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price, closed_dates FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
+        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price, closed_dates, one_off_date FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
         (s["id"],),
     ).fetchall()
     photos = photo_ids(conn, s["id"])
     conn.close()
     week_start, week_end = week_bounds(date.today())
     items = []
+    studio_closed = {x for x in s["closed_dates"].split(",") if week_start <= x <= week_end}
     for c in classes:
         item = dict(c)
+        if item["one_off_date"] and not week_start <= item["one_off_date"] <= week_end:
+            continue
         closed = {x.strip() for x in (item.pop("closed_dates") or "").split(",")}
         item["allow_trial"] = bool(item["allow_trial"])
-        item["closed_this_week"] = sorted(d for d in closed if week_start <= d <= week_end)
+        item["closed_this_week"] = sorted({d for d in closed if week_start <= d <= week_end} | studio_closed)
         items.append(item)
     return jsonify({
         **{k: s[k] for k in INTRO_LIMITS},
@@ -649,6 +659,15 @@ def studio_endpoint():
         conn.close()
         return error_response("데모 스튜디오에서는 외부 링크를 저장할 수 없어요.", 403)
 
+    studio_closed = {x.strip() for x in str(data.get("closed_dates", s["closed_dates"])).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}
+    try:
+        for d in studio_closed:
+            parse_date(d)
+    except ValueError:
+        conn.close()
+        return jsonify({"error": "날짜를 확인해 주세요."}), 400
+    closed_dates = ",".join(sorted(studio_closed))
+
     sid = s["id"]
     conn.execute(
         """
@@ -657,7 +676,7 @@ def studio_endpoint():
             intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
             grace_days=?, remind_days=?, remind_count=?,
             bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
-            renewal_guide=?, msg_soft=?, msg_plain=?
+            renewal_guide=?, msg_soft=?, msg_plain=?, closed_dates=?
         WHERE id=?
         """,
         (
@@ -672,6 +691,7 @@ def studio_endpoint():
             str(data.get("renewal_guide", s["renewal_guide"])).strip(),
             str(data.get("msg_soft", s["msg_soft"])),
             str(data.get("msg_plain", s["msg_plain"])),
+            closed_dates,
             sid,
         ),
     )
@@ -795,6 +815,13 @@ def classes_endpoint():
     data = request.get_json(force=True)
     title = str(data.get("title", "")).strip()
     weekdays = ",".join(sorted({x.strip() for x in str(data.get("weekdays", "")).split(",") if x.strip() in set("1234567")}))
+    one_off_date = str(data.get("one_off_date") or "").strip() or None
+    if one_off_date:
+        try:
+            weekdays = str(parse_date(one_off_date).isoweekday())
+        except ValueError:
+            conn.close()
+            return jsonify({"error": "날짜를 확인해 주세요."}), 400
     start_time = str(data.get("start_time", "10:00")).strip()
     if not title or not weekdays or not re.match(r"^\d{2}:\d{2}$", start_time):
         conn.close()
@@ -812,10 +839,10 @@ def classes_endpoint():
 
     cur = conn.execute(
         """
-        INSERT INTO classes (studio_id, title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO classes (studio_id, title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, one_off_date, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """,
-        (studio["id"], title, weekdays, start_time, max(10, duration_min), max(1, capacity), allow_trial, max(0, trial_price), closed_dates),
+        (studio["id"], title, weekdays, start_time, max(10, duration_min), max(1, capacity), allow_trial, max(0, trial_price), closed_dates, one_off_date),
     )
     cid = cur.lastrowid
     conn.commit()
@@ -880,30 +907,25 @@ def monthly_schedule():
 
     conn = get_conn()
     studio = g.studio
-    classes = [dict(r) for r in conn.execute("SELECT * FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC", (studio["id"],)).fetchall()]
     sessions = []
     for day in range(1, last_day + 1):
         dt = date(y, m, day)
-        wd = str(dt.isoweekday())
         dt_iso = dt.isoformat()
-        for c in classes:
-            wds = [x.strip() for x in c["weekdays"].split(",") if x.strip()]
-            closed = {x.strip() for x in (c["closed_dates"] or "").split(",") if x.strip()}
-            if wd in wds and dt_iso not in closed:
-                booked = count_occupied_trials(conn, studio["id"], c["id"], dt_iso)
-                sessions.append({
-                    "date": dt_iso,
-                    "weekday": dt.isoweekday(),
-                    "class_id": c["id"],
-                    "title": c["title"],
-                    "start_time": c["start_time"],
-                    "duration_min": c["duration_min"],
-                    "capacity": c["capacity"],
-                    "allow_trial": bool(c["allow_trial"]),
-                    "trial_price": c["trial_price"],
-                    "booked": booked,
-                    "remaining": max(0, c["capacity"] - booked),
-                })
+        for c in get_classes_on_date(conn, studio["id"], dt):
+            booked = count_occupied_trials(conn, studio["id"], c["id"], dt_iso)
+            sessions.append({
+                "date": dt_iso,
+                "weekday": dt.isoweekday(),
+                "class_id": c["id"],
+                "title": c["title"],
+                "start_time": c["start_time"],
+                "duration_min": c["duration_min"],
+                "capacity": c["capacity"],
+                "allow_trial": bool(c["allow_trial"]),
+                "trial_price": c["trial_price"],
+                "booked": booked,
+                "remaining": max(0, c["capacity"] - booked),
+            })
     conn.close()
     return jsonify({"month": month, "sessions": sessions})
 
