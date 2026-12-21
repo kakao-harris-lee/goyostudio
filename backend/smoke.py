@@ -67,7 +67,7 @@ def remain(res):
 
 
 def scenario(label, c, code, demo):
-    a, b, cc, _ = make_classes(c, code)
+    a, b, cc, dd = make_classes(c, code)
     _, m = call(c, "POST", "/api/members", code, {"name": f"{label} 김회원", "phone": "010-1111-1234", "pass_type": "BOTH", "total_count": 10})
     mid = m["id"]
 
@@ -102,6 +102,10 @@ def scenario(label, c, code, demo):
     log_id = w3["log_id"]
     st, _ = call(c, "POST", f"/api/attendance/{log_id}/makeup", code)
     check(f"[{label}] 보강 인정", st == 200)
+    call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "PAUSED"})
+    held = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=dd, class_id_explicit=True)
+    check(f"[{label}] 홀딩 중 출석은 홀딩 안내·차감 없음", "홀딩" in held["message"] and held["count_deducted"] == 0, held)
+    call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "ACTIVE"})
 
     _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})
     pending = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)

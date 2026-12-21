@@ -1038,7 +1038,7 @@ function isActiveTrial(t) {
 }
 
 function renderCareTab() {
-  const { counts, care_list, pending_list, renewal_requests, trial_bookings } = state.dashboard;
+  const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
 
   const banner = state.lastApprovalBanner ? `
     <div class="card accent">
@@ -1168,6 +1168,18 @@ function renderCareTab() {
       </div>`;
   }).join('');
 
+  const pausedCards = (paused_visits || []).map(m => `
+      <div class="card">
+        <div class="row">
+          <div><strong>${esc(m.name)}</strong> <span class="tiny">(${esc(m.phone_last4)})</span></div>
+          <span class="badge b-muted">홀딩 중</span>
+        </div>
+        <div class="tiny" style="margin-top:3px;">오늘 홀딩 중에 출석을 시도했어요.</div>
+        <div class="btn-row">
+          <button class="btn xs" onclick="toggleHold(${m.id}, 'PAUSED')">홀딩 해제</button>
+        </div>
+      </div>`).join('');
+
   return `
     <div class="btn-row" style="margin:0 0 8px;"><button class="btn xs" onclick="openQr('qr')">출석 QR</button></div>
     ${banner}
@@ -1178,6 +1190,7 @@ function renderCareTab() {
       <div class="kpi"><div class="num">${counts.today_checkins}</div><div class="lbl">오늘출석</div></div>
     </div>
     ${pendingBanner}
+    ${pausedCards ? `<div class="sec-title">홀딩 중 방문</div>${pausedCards}` : ''}
     ${renewalCards ? `<div class="sec-title">재등록 입금 확인</div>${renewalCards}` : ''}
     ${trialCards ? `<div class="sec-title">1회 체험 신청 · 진행</div>${trialCards}` : ''}
     <div class="sec-title">만료 임박 · 만료 후 케어</div>

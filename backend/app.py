@@ -728,6 +728,11 @@ def dashboard():
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
     ).fetchone()["cnt"]
+    visited_today = {r["member_id"] for r in conn.execute(
+        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
+        (studio["id"], today_iso),
+    ).fetchall()}
+    paused_visits = [m for m in members if m["status"]["state"] == "PAUSED" and m["id"] in visited_today]
     trial_pending_cnt = sum(1 for t in trial_rows if t["status"] == "REQUESTED")
 
     conn.close()
@@ -745,6 +750,7 @@ def dashboard():
         },
         "care_list": overdue + expiring,
         "pending_list": pending,
+        "paused_visits": paused_visits,
         "renewal_requests": [dict(r) for r in renewal_rows],
         "trial_bookings": [dict(t) for t in trial_rows],
         "classes": [dict(c) for c in classes_rows],
@@ -1017,8 +1023,12 @@ def checkin():
     ptype = p["pass_type"] or "BOTH"
     deducted = 0
 
-    if ev_before["state"] in ("OVERDUE", "PAUSED"):
-        note = class_prefix + ("홀딩 중 방문 (확인 필요)" if ev_before["state"] == "PAUSED" else f"만료 후 방문 ({ev_before['end_date']} 기준)")
+    if ev_before["state"] == "PAUSED":
+        note = class_prefix + "홀딩 중 방문 (확인 필요)"
+        result_state = "OVERDUE_VISIT"
+        message = f"지금은 홀딩 중이에요. 다시 다니시려면 {studio['instructor_name']}께 홀딩 해제를 요청해 주세요. (차감 없음)"
+    elif ev_before["state"] == "OVERDUE":
+        note = class_prefix + f"만료 후 방문 ({ev_before['end_date']} 기준)"
         result_state = "OVERDUE_VISIT"
         message = f"기존 기간이 {ev_before['end_date']} 종료되었어요. 보강/연장은 {studio['instructor_name']}과 확인해 주세요."
     elif ptype == "WEEKLY":
