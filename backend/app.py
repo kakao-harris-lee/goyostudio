@@ -2066,7 +2066,7 @@ def member_detail(member_id):
         if data["pass_status"] == "PAUSED" and p["status"] != "PAUSED":
             conn.execute("UPDATE passes SET status='PAUSED', paused_at=? WHERE id=?", (today.isoformat(), p["id"]))
         elif data["pass_status"] == "ACTIVE" and p["status"] == "PAUSED":
-            held_days = max(0, (today - parse_date(p["paused_at"])).days) if p["paused_at"] else 0
+            held_days = (today - parse_date(p["paused_at"])).days
             new_end = (parse_date(p["end_date"]) + timedelta(days=held_days)).isoformat()
             conn.execute("UPDATE passes SET status='ACTIVE', end_date=?, paused_at=NULL WHERE id=?", (new_end, p["id"]))
 

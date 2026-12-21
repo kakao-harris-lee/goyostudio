@@ -788,13 +788,14 @@ function renderAboutView() {
   const days = [1, 2, 3, 4, 5, 6, 7].map(d => [d, a.classes.filter(c => String(c.weekdays).split(',').includes(String(d)))]).filter(([, list]) => list.length);
   const links = [['인스타그램', a.link_instagram], ['카카오톡 채널', a.link_kakao], ['지도', a.link_map]].filter(([, url]) => isHttpsLink(url));
   const trialOpen = a.classes.some(c => c.allow_trial);
+  const contact = contactButtons();
   return `
     <div class="card" style="text-align:center;">
       ${a.photos.profile ? `<img class="about-avatar" src="${esc(photoUrl(a.photos.profile))}" alt="" />` : ''}
       <h2 style="margin:8px 0 2px; font-size:20px;">${esc(s.name)}</h2>
       ${a.intro_tagline ? `<div style="font-size:13.5px;">${esc(a.intro_tagline)}</div>` : ''}
       ${s.categories ? `<div class="tiny" style="margin-top:4px;">${esc(s.categories)}</div>` : ''}
-      ${contactButtons() && `<div style="display:flex; justify-content:center;">${contactButtons()}</div>`}
+      ${contact && `<div style="display:flex; justify-content:center;">${contact}</div>`}
     </div>
     ${a.photos.studio.length ? `<div class="about-photos">${a.photos.studio.map(id => `<img src="${esc(photoUrl(id))}" alt="" />`).join('')}</div>` : ''}
     ${section('스튜디오 소개', a.intro_studio)}
