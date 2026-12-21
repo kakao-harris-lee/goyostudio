@@ -101,7 +101,7 @@ cd backend && python smoke.py
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history` | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개 |
-| 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
+| 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환. 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
@@ -109,7 +109,7 @@ cd backend && python smoke.py
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
 | 결제·현금영수증 | `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |
 | 재등록 | `POST /api/renewals`(`product_id`만 받음), `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
-| 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 9종 + 커스텀 템플릿·원복·발송 기록 |
+| 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 10종(등록 승인 `REGISTER_DONE` 포함) + 커스텀 템플릿·원복·발송 기록 |
 
 - 모든 `/api/*` 요청은 `X-Studio-Code: <코드>` 헤더로 스튜디오를 지정합니다(개설·검색·로그인·로그아웃 제외). 강사 전용 엔드포인트는 해당 스튜디오 로그인 세션이 없으면 401 `{"error", "code": "AUTH_REQUIRED"}`이며 데모 스튜디오는 로그인 없이 허용됩니다. 다른 스튜디오의 id로 접근하면 404입니다.
 - 로그인 없이 부르는 `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/renewals`는 본문의 `member_id`를 같은 본문의 `phone_last4`가 그 회원과 일치할 때만 받고(불일치 404), 응답의 회원 객체에 전화번호·메모·비상 연락처를 넣지 않습니다. 체험·등록 카드의 연락처는 숫자 9자리 이상이어야 합니다.

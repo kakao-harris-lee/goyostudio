@@ -296,7 +296,7 @@ def scenario(label, c, code, demo):
     tpl = next(t for t in tpls if t["code"] == "TRIAL_ACCEPT" and t["tone"] == "soft")
     _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
-    check(f"[{label}] 템플릿 18개 · 수정 → 복원", len(tpls) == 18 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
+    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
 
     return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
@@ -481,6 +481,39 @@ def trial_date_check(ca):
     check("체험 신청은 운영일이고 시작 전인 수업만 받는다",
           rejected == [400] * 8 and before == after and not listed and ok == 201
           and call(ca, "GET", "/api/dashboard", "studio-a")[0] == 200 and call(anon, "GET", "/api/trials/slots", "studio-a")[0] == 200, (rejected, before, after, listed, ok))
+
+
+def register_payment_check(ca, cb):
+    anon = new_client()
+    base = {"title": "등록결제용", "pass_type": "BOTH", "total_count": 10, "days": 30, "price": 130000}
+    _, product = call(ca, "POST", "/api/products", "studio-a", base)
+    _, hidden = call(ca, "POST", "/api/products", "studio-a", {**base, "title": "등록중지용"})
+    call(ca, "PUT", f"/api/products/{hidden['id']}", "studio-a", {**hidden, "is_active": False})
+    foreign = call(cb, "GET", "/api/public/products", "studio-b")[1][0]["id"]
+    card = lambda phone, **extra: call(anon, "POST", "/api/register", "studio-a", {"name": "등록입금", "phone": phone, "privacy_agreed": True, "liability_agreed": True, **extra})
+    members = lambda: call(ca, "GET", "/api/backup", "studio-a")[1]["members"]
+    before = len(members())
+    rejected = [card("010-4040-5051", product_id=x)[0] for x in (hidden["id"], foreign, 10**20, "abc")]
+    no_member = len(members()) == before
+    _, free = card("010-4040-5052")
+    st, made = card("010-4040-5053", product_id=product["id"], preferred_pass="조작", price=1)
+    mid = made["member"]["id"]
+    paid = lambda phone, **extra: call(anon, "POST", f"/api/register/{mid}/paid", "studio-a", {"phone": phone, **extra})
+    wrong = paid("010-0000-0000")[0]
+    ok = paid("01040405053", depositor_name="제3자")
+    again = paid("010-4040-5053")[0]
+    row = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == mid)
+    _, looked = call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "5053", "member_id": mid})
+    approve = call(ca, "POST", f"/api/members/{mid}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})[0]
+    after_approve = paid("010-4040-5053")[0]
+    check("등록 카드: 고른 상품의 송금 안내가 오고 입금 확인 요청이 강사 화면에만 보인다",
+          rejected == [400] * 4 and no_member and free["payment_guide"] is None and free["product"] is None
+          and st == 201 and made["payment_guide"]["price"] == 130000 and made["product"] == {"title": "등록결제용", "price": 130000}
+          and row["preferred_product_id"] == product["id"] and row["preferred_pass"] == "등록결제용"
+          and wrong == 404 and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "제3자"} and again == 409
+          and row["register_depositor"] == "제3자" and row["register_paid_at"]
+          and not {"register_depositor", "register_paid_at", "preferred_product_id"} & set(looked["member"]) and "제3자" not in json.dumps(looked)
+          and approve == 200 and after_approve == 409, (rejected, free, made, wrong, ok, again, row, approve, after_approve))
 
 
 def concurrent_approval_check():
@@ -731,6 +764,7 @@ def main():
     attendance_manage_check(ca, cb)
     trial_expiry_check(ca)
     trial_date_check(ca)
+    register_payment_check(ca, cb)
     request_limit_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()

@@ -39,6 +39,13 @@ function loadStoredTrial() {
   return null;
 }
 
+function loadStoredRegister() {
+  const saved = storeGet(studioKey('goyo_register'));
+  if (saved?.member_id) return saved;
+  storeSet(studioKey('goyo_register'), null);
+  return null;
+}
+
 const urlParams = new URLSearchParams(location.search);
 const initialMode = urlParams.get('mode');
 const initialTab = urlParams.get('tab');
@@ -76,7 +83,7 @@ const state = {
   trialSymptoms: new Set(),
   trialResult: null,
   // register mode
-  regPass: '상담 후 결정',
+  regProductId: null,
   regSymptoms: new Set(),
   regSubmitted: null,
   // care
@@ -318,10 +325,10 @@ async function enterStudio(code, mode, studio = null) {
   state.trialSymptoms.clear();
   state.regSymptoms.clear();
   Object.assign(state, {
-    products, renewalProductId: null, regPass: '상담 후 결정',
+    products, renewalProductId: null, regProductId: null,
     view: null, isInstructor: instructor, dashboard: null, roster: null, rosterBack: 0, rosterOpen: new Set(), about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
-    trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
+    trialDate: null, selectedTrialSlot: null, regSubmitted: loadStoredRegister(), msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
   storeSet(LAST_STUDIO_KEY, code);
   storeSet(RECENT_STUDIOS_KEY, [{ code, name: state.studio.name }, ...recentStudios().filter(r => r.code !== code)].slice(0, 5));
@@ -1050,6 +1057,20 @@ function toggleRegSym(label) {
   render();
 }
 
+async function reportRegisterPaid() {
+  const r = state.regSubmitted;
+  const depositor_name = document.getElementById('regDepositor')?.value.trim() || '';
+  try {
+    const res = await api(`/api/register/${r.member_id}/paid`, { method: 'POST', body: JSON.stringify({ phone: r.phone, depositor_name }) });
+    state.regSubmitted = { ...r, paid_reported: true, depositor_name: res.depositor_name };
+    storeSet(studioKey('goyo_register'), state.regSubmitted);
+    toast('입금 완료 알림을 보냈어요. 강사님 확인 후 등록됩니다.');
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 async function submitRegisterCard() {
   const name = document.getElementById('regName').value.trim();
   const phone = document.getElementById('regPhone').value.trim();
@@ -1062,9 +1083,10 @@ async function submitRegisterCard() {
   try {
     const res = await api('/api/register', {
       method: 'POST',
-      body: JSON.stringify({ name, phone, emergency_contact, preferred_pass: state.regPass, memo, privacy_agreed, liability_agreed }),
+      body: JSON.stringify({ name, phone, emergency_contact, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
     });
-    state.regSubmitted = res;
+    state.regSubmitted = { member_id: res.member.id, phone, product: res.product, payment_guide: res.payment_guide, paid_reported: false, depositor_name: '' };
+    storeSet(studioKey('goyo_register'), state.regSubmitted);
     state.regSymptoms.clear();
     render();
   } catch (e) {
@@ -1074,17 +1096,33 @@ async function submitRegisterCard() {
 
 function renderRegisterView() {
   const s = state.studio;
-  if (state.regSubmitted) {
+  const r = state.regSubmitted;
+  if (r) {
+    const guide = r.payment_guide;
+    const [badgeCls, badgeText] = !guide ? ['b-warn', '강사 확인 대기'] : r.paid_reported ? ['b-ok', '입금 확인 요청 완료'] : ['b-warn', '입금 확인 대기'];
     return `
-      <div class="card" style="text-align:center; padding:24px 16px;">
-        <span class="badge b-ok">제출 완료</span>
-        <h2 style="margin:10px 0 6px;">등록 카드가 접수되었어요</h2>
-        <p class="muted" style="line-height:1.55;">${esc(state.regSubmitted.message)}</p>
-        <button class="btn primary block" style="margin-top:12px;" onclick="state.regSubmitted=null;setMode('qr')">출석 화면으로 이동</button>
-        <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;render()">새 등록 카드 작성</button>
+      <div class="card">
+        <span class="badge ${badgeCls}">${badgeText}</span>
+        <h2 style="margin:10px 0 4px; font-size:18px;">등록 카드를 받았어요 · 아직 등록 전이에요</h2>
+        <div class="tiny">① 카드 제출 ✓ → ② 입금 → ③ 강사 확인 후 등록 완료</div>
+        <div class="msg-box" style="margin-top:12px; white-space:normal;">
+          ${guide ? `
+          <div class="muted">${esc(r.product.title)} · <strong>${won(guide.price)}</strong></div>
+          ${renderPaymentButtons(guide.price, guide.bank_info)}
+          ${r.paid_reported ? `
+            <div class="notice-box" style="margin-top:8px;">
+              입금자명 <strong>${esc(r.depositor_name)}</strong>으로 확인 요청되었습니다.<br/>
+              ${esc(s.instructor_name)} 확인 후 등록이 완료돼요.
+            </div>` : `
+            <label>입금자명 (신청자명과 다를 때만 수정)</label>
+            <input id="regDepositor" />
+            <button class="btn primary block" style="margin-top:10px;" onclick="reportRegisterPaid()">입금 완료했어요</button>`}`
+          : '<div class="notice-box">강사님이 확인한 뒤 수강권을 정해 드려요</div>'}
+        </div>
+        <button class="btn primary block" style="margin-top:10px;" onclick="setMode('pass')">내 등록 상태 보기</button>
+        <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;storeSet(studioKey('goyo_register'),null);render()">새 등록 카드 작성</button>
       </div>`;
   }
-  const wishedPasses = [...state.products.map(p => p.title), '상담 후 결정'];
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '최근 수술 이력'];
   return `
     <div class="card">
@@ -1094,7 +1132,10 @@ function renderRegisterView() {
       <label>이름 *</label><input id="regName" placeholder="예: 홍길동" />
       <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" />
       <label>희망 수강권</label>
-      <div class="chip-row">${wishedPasses.map(p => `<button type="button" class="chip ${state.regPass === p ? 'active' : ''}" data-pass="${esc(p)}" onclick="state.regPass=this.dataset.pass;render()">${esc(p)}</button>`).join('')}</div>
+      <div class="chip-row">
+        ${state.products.map(p => `<button type="button" class="chip ${state.regProductId === p.id ? 'active' : ''}" onclick="state.regProductId=${p.id};render()">${esc(p.title)}</button>`).join('')}
+        <button type="button" class="chip ${state.regProductId === null ? 'active' : ''}" onclick="state.regProductId=null;render()">상담 후 결정</button>
+      </div>
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
       <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
@@ -1168,7 +1209,7 @@ function openPassModal(kind, memberId, trial = null) {
     return;
   }
   const member = kind === 'TRIAL' ? null : state.dashboard.members.find(m => m.id === memberId);
-  const preferred = member ? products.find(p => p.title === member.preferred_pass) : null;
+  const preferred = member ? products.find(p => p.id === member.preferred_product_id) : null;
   state.modal = { type: 'convert', kind, trial, member, name: trial ? trial.name : member.name, productId: (preferred || products[0]).id, pay: 'TRANSFER' };
   renderModal();
 }
@@ -1184,13 +1225,11 @@ async function submitPassModal() {
   try {
     const res = await api(url, { method: 'POST', body: JSON.stringify({ product_id: opt.id, payment_method: m.pay }) });
     state.modal = null;
-    if (m.kind !== 'REGISTER') {
-      state.lastApprovalBanner = {
-        name: res.member.name,
-        phone: res.member.phone,
-        msg: renderTpl('RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
-      };
-    }
+    state.lastApprovalBanner = {
+      name: res.member.name,
+      phone: res.member.phone,
+      msg: renderTpl(m.kind === 'REGISTER' ? 'REGISTER_DONE' : 'RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
+    };
     toast(m.kind === 'TRIAL' ? `${res.member.name}님이 정식 회원으로 전환됐어요!` : m.kind === 'REGISTER' ? '수강권이 부여되어 바로 출석할 수 있어요!' : '수강권이 연장됐어요.');
     await loadDashboard();
     render();
@@ -1391,7 +1430,7 @@ function renderCareTab() {
     <div class="card accent row">
       <div>
         <strong style="color:var(--sage);">신규 등록 카드 ${pending_list.length}건 도착</strong>
-        <div class="tiny">회원 탭에서 수강권을 부여해 주세요.</div>
+        <div class="tiny">회원 탭에서 수강권을 부여해 주세요.${pending_list.some(m => m.register_paid_at) ? ` 입금 확인 요청 ${pending_list.filter(m => m.register_paid_at).length}건` : ''}</div>
       </div>
       <button class="btn primary sm" onclick="setAdminTab('members')">확인</button>
     </div>` : '';
@@ -1744,6 +1783,8 @@ function renderMembersTab() {
           </div>
           <span class="badge ${bCls}">${m.status.dormant ? '휴면' : esc(m.status.label)}</span>
         </div>
+        ${isPending && m.register_paid_at ? `<div style="margin-top:6px;"><span class="badge b-warn">입금 확인 요청 · 입금자명 ${esc(m.register_depositor)}</span></div>`
+          : isPending && m.preferred_product_id ? '<div style="margin-top:6px;"><span class="badge b-muted">미입금</span></div>' : ''}
         <div class="btn-row">
           ${isPending ? `
             <button class="btn primary xs" onclick="openPassModal('REGISTER', ${m.id})">승인</button>` : `

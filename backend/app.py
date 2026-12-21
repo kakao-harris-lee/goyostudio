@@ -339,6 +339,18 @@ def write_limited(kind):
     return decorator
 
 
+def build_payment_guide(studio, price):
+    return {
+        "price": price,
+        "bank_info": studio["bank_info"],
+        "bank_name": studio["bank_name"],
+        "bank_account": studio["bank_account"],
+        "bank_holder": studio["bank_holder"],
+        "toss_deeplink": build_toss_deeplink(studio, price),
+        "kakaopay_url": studio["kakaopay_url"],
+    }
+
+
 def guest_trial(conn, trial_id, studio, data):
     t = get_owned(conn, "trial_bookings", trial_id, studio["id"])
     if not t or not only_digits(data.get("phone")) or only_digits(t["phone"]) != only_digits(data.get("phone")):
@@ -553,6 +565,9 @@ def row_to_member_dict(conn, m, studio):
         "memo": m["memo"] or "",
         "emergency_contact": m_dict.get("emergency_contact", ""),
         "preferred_pass": m_dict.get("preferred_pass", ""),
+        "preferred_product_id": m_dict.get("preferred_product_id"),
+        "register_paid_at": m_dict.get("register_paid_at"),
+        "register_depositor": m_dict.get("register_depositor", ""),
         "privacy_agreed": bool(m_dict.get("privacy_agreed", 0)),
         "liability_agreed": bool(m_dict.get("liability_agreed", 0)),
         "registered_via": m_dict.get("registered_via", "INSTRUCTOR"),
@@ -1551,15 +1566,7 @@ def create_trial():
     return jsonify({
         "ok": True,
         "booking": booking,
-        "payment_guide": {
-            "price": price,
-            "bank_info": studio["bank_info"],
-            "bank_name": studio["bank_name"],
-            "bank_account": studio["bank_account"],
-            "bank_holder": studio["bank_holder"],
-            "toss_deeplink": build_toss_deeplink(studio, price),
-            "kakaopay_url": studio["kakaopay_url"],
-        },
+        "payment_guide": build_payment_guide(studio, price),
     }), 201
 
 
@@ -1765,16 +1772,24 @@ def self_register():
     conn = get_conn()
     studio = g.studio
     last4 = digits[-4:]
+    product = None
+    if data.get("product_id") is not None:
+        product = find_active_product(conn, studio["id"], data["product_id"])
+        if not product:
+            conn.close()
+            return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
+    preferred = product["title"] if product else "상담 후 결정"
     cur = conn.execute(
         """
-        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, privacy_agreed, liability_agreed, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
+        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
         """,
         (
             studio["id"], name, phone, last4,
             str(data.get("memo", "")).strip(),
             str(data.get("emergency_contact", "")).strip(),
-            str(data.get("preferred_pass", "상담 후 결정")).strip(),
+            preferred,
+            product["id"] if product else None,
             1 if data.get("privacy_agreed") else 0,
             1 if data.get("liability_agreed") else 0,
         ),
@@ -1783,7 +1798,7 @@ def self_register():
     today_s = date.today().isoformat()
     conn.execute(
         "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (?, ?, 'BOTH', 0, 0, ?, ?, 'PENDING')",
-        (mid, str(data.get("preferred_pass", "등록 확인 대기")), today_s, today_s),
+        (mid, preferred, today_s, today_s),
     )
     conn.commit()
     res = public_member(row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio))
@@ -1792,7 +1807,39 @@ def self_register():
         "ok": True,
         "message": f"{name}님 등록 카드가 제출되었어요! {studio['instructor_name']} 확인 후 QR 출석을 바로 이용하실 수 있습니다.",
         "member": res,
+        "product": {"title": product["title"], "price": product["price"]} if product else None,
+        "payment_guide": build_payment_guide(studio, product["price"]) if product and product["price"] > 0 else None,
     }), 201
+
+
+@app.route("/api/register/<int:member_id>/paid", methods=["POST"])
+@studio_api()
+@verify_guarded
+def report_register_paid(member_id):
+    data = json_body()
+    conn = get_conn()
+    m = get_owned(conn, "members", member_id, g.studio["id"])
+    if not m or not only_digits(data.get("phone")) or only_digits(m["phone"]) != only_digits(data.get("phone")):
+        conn.close()
+        note_verify_failure()
+        return jsonify({"error": "등록 카드를 찾을 수 없어요."}), 404
+    lock_for_write(conn)
+    m = get_owned(conn, "members", member_id, g.studio["id"])
+    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if not current or current["status"] != "PENDING":
+        conn.close()
+        return jsonify({"error": "이미 등록이 끝난 회원이에요."}), 409
+    if m["register_paid_at"]:
+        conn.close()
+        return jsonify({"error": "이미 입금 확인을 요청했어요."}), 409
+    depositor = str(data.get("depositor_name") or m["name"]).strip()
+    conn.execute(
+        "UPDATE members SET register_paid_at=?, register_depositor=? WHERE id=?",
+        (datetime.now().isoformat(timespec="seconds"), depositor, member_id),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "paid_reported": True, "depositor_name": depositor})
 
 
 @app.route("/api/members", methods=["GET", "POST"])

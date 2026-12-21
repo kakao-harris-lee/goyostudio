@@ -32,6 +32,11 @@ DEFAULT_TEMPLATES = [
     ("RENEWAL_DONE", "재등록 승인 완료", "plain",
      "[{studio}] {name}님 재등록 승인 완료 안내드립니다. (잔여 {remain} / 만료일 {end_date})"),
 
+    ("REGISTER_DONE", "등록 승인 완료", "soft",
+     "{name}님, 입금 확인되어 등록이 완료되었어요 :) 이제 QR로 바로 출석하실 수 있어요. (잔여 {remain} / 만료일 {end_date}) 첫 수업에서 뵐게요."),
+    ("REGISTER_DONE", "등록 승인 완료", "plain",
+     "[{studio}] {name}님 등록 승인 완료 안내드립니다. (잔여 {remain} / 만료일 {end_date})"),
+
     ("CLASS_CLOSED", "휴강 · 시간 변경 공지", "soft",
      "[{studio}] 안내드립니다 :) {target_date} {class_title} 수업은 스튜디오 사정으로 휴강됩니다. 일정 확인 부탁드리며 양해 감사해요!"),
     ("CLASS_CLOSED", "휴강 · 시간 변경 공지", "plain",

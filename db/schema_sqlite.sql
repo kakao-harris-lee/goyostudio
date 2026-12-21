@@ -41,11 +41,15 @@ CREATE TABLE IF NOT EXISTS members (
     memo              TEXT DEFAULT '',
     emergency_contact TEXT DEFAULT '',
     preferred_pass    TEXT DEFAULT '',
+    preferred_product_id INTEGER,                   -- 등록 카드에서 고른 판매 상품 (고르지 않으면 NULL)
+    register_paid_at  TEXT,                         -- 등록 카드 입금 확인 요청 시각
+    register_depositor TEXT DEFAULT '',
     privacy_agreed    INTEGER NOT NULL DEFAULT 0,
     liability_agreed  INTEGER NOT NULL DEFAULT 0,
     registered_via    TEXT NOT NULL DEFAULT 'INSTRUCTOR', -- 'INSTRUCTOR' | 'SELF_CARD' | 'TRIAL_CONVERT'
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (preferred_product_id) REFERENCES pass_products(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_members_last4 ON members(studio_id, phone_last4);
