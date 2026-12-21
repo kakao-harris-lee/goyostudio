@@ -56,6 +56,7 @@ CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
 TRIAL_SLOT_DAYS = 14
 DEPOSITOR_MAX = 30
+HOLD_GUIDE_MAX = 300
 DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
@@ -188,7 +189,7 @@ def studio_dict(studio):
 
 
 def public_studio(studio):
-    return {
+    public = {
         "code": studio["code"],
         "name": studio["name"],
         "instructor_name": studio["instructor_name"],
@@ -200,11 +201,15 @@ def public_studio(studio):
         "toss_link_enabled": bool(studio["toss_link_enabled"]),
         "kakaopay_url": studio["kakaopay_url"],
         "renewal_guide": studio["renewal_guide"],
+        "hold_guide": studio["hold_guide"],
         "is_demo": bool(studio["is_demo"]),
     }
+    if studio["phone_public"] and studio["phone"]:
+        public["phone"] = studio["phone"]
+    return public
 
 
-PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until")
+PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until", "paused_at")
 PUBLIC_RENEWAL_KEYS = ("pass_title", "amount", "payment_method")
 
 
@@ -548,6 +553,8 @@ def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
 def row_to_member_dict(conn, m, studio):
     p = conn.execute("SELECT * FROM passes WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     ev = evaluate_member(conn, m, p, studio)
+    if ev["state"] == "PAUSED":
+        ev["paused_at"] = p["paused_at"]
     today_prefix = date.today().isoformat()
     contacted_today = conn.execute(
         "SELECT channel, sent_at FROM contact_logs WHERE member_id = ? AND sent_at LIKE ? ORDER BY id DESC LIMIT 1",
@@ -890,6 +897,11 @@ def studio_endpoint():
         conn.close()
         return error_response("데모 스튜디오에서는 외부 링크를 저장할 수 없어요.", 403)
 
+    hold_guide = str(data.get("hold_guide", s["hold_guide"])).strip()
+    if len(hold_guide) > HOLD_GUIDE_MAX:
+        conn.close()
+        return error_response(f"홀딩 규칙은 {HOLD_GUIDE_MAX}자 이하로 입력해 주세요.", 400)
+
     studio_closed = {x.strip() for x in str(data.get("closed_dates", s["closed_dates"])).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}
     try:
         closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in studio_closed}))
@@ -901,7 +913,7 @@ def studio_endpoint():
     conn.execute(
         """
         UPDATE studios
-        SET name=?, instructor_name=?, categories=?, phone=?, studio_guide=?,
+        SET name=?, instructor_name=?, categories=?, phone=?, phone_public=?, hold_guide=?, studio_guide=?,
             intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
             grace_days=?, remind_days=?, remind_count=?,
             bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
@@ -913,6 +925,8 @@ def studio_endpoint():
             str(data.get("instructor_name", s["instructor_name"])).strip() or "원장님",
             str(data.get("categories", s["categories"])).strip(),
             str(data.get("phone", s["phone"])).strip(),
+            1 if data.get("phone_public", bool(s["phone_public"])) else 0,
+            hold_guide,
             str(data.get("studio_guide", s["studio_guide"])).strip(),
             *(intro[k] for k in INTRO_LIMITS),
             grace_days, remind_days, remind_count,
@@ -1973,6 +1987,11 @@ def member_detail(member_id):
         return jsonify({"ok": True})
 
     data = request.get_json(force=True)
+    if "pass_status" in data:
+        if data["pass_status"] not in ("ACTIVE", "PAUSED"):
+            conn.close()
+            return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
+        lock_for_write(conn)
     if "memo" in data or "name" in data or "phone" in data:
         phone = str(data.get("phone", m["phone"])).strip()
         digits = re.sub(r"\D", "", phone)
@@ -1980,14 +1999,25 @@ def member_detail(member_id):
             "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
             (str(data.get("name", m["name"])).strip(), phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], str(data.get("memo", m["memo"])).strip(), member_id),
         )
+    held_days = None
     if "pass_status" in data:
         p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
-        if p:
-            conn.execute("UPDATE passes SET status=? WHERE id=?", (data["pass_status"], p["id"]))
+        if not p or p["status"] == "PENDING":
+            conn.close()
+            return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 409
+        today = date.today()
+        if data["pass_status"] == "PAUSED" and p["status"] != "PAUSED":
+            conn.execute("UPDATE passes SET status='PAUSED', paused_at=? WHERE id=?", (today.isoformat(), p["id"]))
+        elif data["pass_status"] == "ACTIVE" and p["status"] == "PAUSED":
+            held_days = max(0, (today - parse_date(p["paused_at"])).days) if p["paused_at"] else 0
+            new_end = (parse_date(p["end_date"]) + timedelta(days=held_days)).isoformat()
+            conn.execute("UPDATE passes SET status='ACTIVE', end_date=?, paused_at=NULL WHERE id=?", (new_end, p["id"]))
 
     conn.commit()
     updated = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone(), studio)
     conn.close()
+    if held_days is not None:
+        updated["held_days"] = held_days
     return jsonify(updated)
 
 

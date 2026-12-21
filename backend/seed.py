@@ -178,10 +178,10 @@ def seed_demo_data(force=False):
         member_ids.append(mid)
         cur.execute(
             """
-            INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status, paused_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (mid, title, ptype, total, used, wlim, sdate, edate, status),
+            (mid, title, ptype, total, used, wlim, sdate, edate, status, d(-5) if status == "PAUSED" else None),
         )
         pass_ids.append(cur.lastrowid)
 

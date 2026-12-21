@@ -493,6 +493,15 @@ function renderPaymentButtons(amount, bankInfoOverride = '') {
   `;
 }
 
+function contactButtons(smsBody = '', smsLabel = '문자') {
+  const s = state.studio;
+  const digits = String(s.phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return `<div class="btn-row"><a class="btn sm" href="${esc(`tel:${digits}`)}">전화</a><a class="btn sm" href="${esc(`sms:${digits}${smsBody ? `?body=${encodeURIComponent(smsBody)}` : ''}`)}">${esc(smsLabel)}</a></div>`;
+}
+
+const koMonthDay = iso => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
+
 function renderRenewalSection(member, canRenew) {
   const s = state.studio;
   const pendingRen = member.pending_renewal;
@@ -507,7 +516,7 @@ function renderRenewalSection(member, canRenew) {
     const selOpt = selectedRenewalProduct();
     const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
     renewalSection = !selOpt ? `
-      <div class="msg-box" style="margin-top:10px;">등록된 수강권이 없어요. 강사님께 문의해 주세요.</div>` : `
+      <div class="msg-box" style="margin-top:10px; white-space:normal;">등록된 수강권이 없어요. 강사님께 문의해 주세요.${contactButtons()}</div>` : `
       <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage); white-space:normal;">
         <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
         ${s.renewal_guide ? `<div class="tiny" style="margin-top:4px;">${esc(s.renewal_guide)}</div>` : ''}
@@ -599,6 +608,13 @@ function renderPassView() {
         <div class="row" style="padding:4px 0;"><span class="muted">만료일</span><strong>${esc(st.end_date)}</strong></div>`}
         ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(st.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
         ${renderRenewalSection(m, !pending)}
+        ${!pending && (state.studio.hold_guide || st.paused_at) ? `
+        <div class="msg-box" style="margin-top:10px; white-space:normal;">
+          <strong>홀딩 안내</strong>
+          ${st.paused_at ? `<div style="margin-top:4px;">${esc(koMonthDay(st.paused_at))}부터 홀딩 중 · 해제하면 쉰 날만큼 만료일이 늘어나요</div>` : ''}
+          ${state.studio.hold_guide ? `<div class="tiny" style="margin-top:4px;">${esc(state.studio.hold_guide)}</div>` : ''}
+          ${contactButtons(`[${m.name}] 홀딩 문의드려요. 기간: `, '홀딩 문의하기')}
+        </div>` : contactButtons()}
         <div class="btn-row">
           <button class="btn xs" onclick="forgetPassMember()">다른 사람이에요</button>
           <button class="btn xs" onclick="setMode('qr')">출석하러 가기</button>
@@ -692,6 +708,7 @@ function renderQrView() {
         </div>
         <h3 style="margin:8px 0 4px;">${esc(res.member.name)}님</h3>
         <p style="margin:0; font-size:13px; color:var(--muted);">${esc(res.message)}</p>
+        ${res.check_status === 'OVERDUE_VISIT' ? contactButtons() : ''}
         ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(res.member.status.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
         ${changeClassHtml}
         ${renderRenewalSection(res.member, canRenew)}
@@ -776,6 +793,7 @@ function renderAboutView() {
       ${a.photos.profile ? `<img class="about-avatar" src="${esc(photoUrl(a.photos.profile))}" alt="" />` : ''}
       <h2 style="margin:8px 0 2px; font-size:20px;">${esc(s.name)}</h2>
       ${a.intro_tagline ? `<div style="font-size:13.5px;">${esc(a.intro_tagline)}</div>` : ''}
+      ${contactButtons()}
       ${s.categories ? `<div class="tiny" style="margin-top:4px;">${esc(s.categories)}</div>` : ''}
     </div>
     ${a.photos.studio.length ? `<div class="about-photos">${a.photos.studio.map(id => `<img src="${esc(photoUrl(id))}" alt="" />`).join('')}</div>` : ''}
@@ -1749,8 +1767,12 @@ function renderScheduleTab() {
 // ---------- 강사: 회원 탭 ----------
 async function toggleHold(memberId, curStatus) {
   const next = curStatus === 'PAUSED' ? 'ACTIVE' : 'PAUSED';
-  await api(`/api/members/${memberId}`, { method: 'PUT', body: JSON.stringify({ pass_status: next }) });
-  toast(next === 'PAUSED' ? '홀딩 처리했어요.' : '수강을 재개했어요.');
+  try {
+    const res = await api(`/api/members/${memberId}`, { method: 'PUT', body: JSON.stringify({ pass_status: next }) });
+    toast(next === 'PAUSED' ? '홀딩 처리했어요.' : res.held_days ? `쉰 ${res.held_days}일만큼 만료일이 ${res.pass.end_date}로 늘었어요` : '수강을 재개했어요.');
+  } catch (e) {
+    toast(e.message);
+  }
   await loadDashboard();
   render();
 }
@@ -1784,7 +1806,7 @@ function renderMembersTab() {
           <div>
             <strong>${esc(m.name)}</strong> <span class="tiny">${esc(m.phone)}</span>
             <div class="muted" style="margin-top:2px;">
-              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}`}
+              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · ${esc(koMonthDay(m.status.paused_at))}부터 홀딩 중` : ''}`}
             </div>
             ${m.last_renewal ? `<div class="tiny" style="color:var(--ok-tx);">최근 재등록: ${esc(m.last_renewal.confirmed_at?.slice(0,10))} (${esc(m.last_renewal.pass_title)})</div>` : ''}
             ${m.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(m.memo)}</div>` : ''}
@@ -2382,6 +2404,7 @@ const STUDIO_STEPS = [
   { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text' },
   { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
   { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true },
+  { key: 'phone_public', label: '연락처 공개', title: '수강생에게 연락처를 보여 줄까요?', hint: '켜면 소개 페이지와 내 수강권 화면에 전화·문자 버튼이 나와요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '공개' : '비공개') },
   { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', optional: true },
   { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '국민', '신한', '우리', '하나', '농협', '기업'].map(b => [b, b]) },
   { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', optional: true },
@@ -2392,6 +2415,7 @@ const STUDIO_STEPS = [
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: positive, show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
   { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },
+  { key: 'hold_guide', label: '홀딩 규칙', title: '홀딩(일시정지) 규칙을 적어 주세요', hint: '300자까지예요. 내 수강권 화면에 보여요.', kind: 'textarea', optional: true, placeholder: '수강권 1개당 1회, 최대 2주까지 가능해요. 하루 전까지 알려 주세요.', check: v => (v.length <= 300 ? '' : '300자 이내로 입력해 주세요.') },
 ];
 
 const isHttpsLink = v => /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v);
@@ -2689,7 +2713,7 @@ function flowStepHtml(st, isLast) {
   const typed = st.kind === 'preset' ? st.input : st.kind;
   const focus = st.kind === 'preset' || st.kind === 'multi' ? '' : 'data-autofocus';
   let field = '';
-  if (st.kind === 'textarea') field = `<textarea id="flowInput" rows="4" oninput="flowSet(this.value)" ${focus}>${esc(v ?? '')}</textarea>`;
+  if (st.kind === 'textarea') field = `<textarea id="flowInput" rows="4" ${st.placeholder ? `placeholder="${esc(st.placeholder)}"` : ''} oninput="flowSet(this.value)" ${focus}>${esc(v ?? '')}</textarea>`;
   else if (st.kind !== 'multi') {
     field = `<input ${common} type="${typed}" ${typed === 'number' ? 'inputmode="numeric"' : ''} ${typed === 'password' ? 'autocomplete="new-password"' : 'autocapitalize="off"'} onkeydown="flowEnter(event)" ${focus} />`;
   }

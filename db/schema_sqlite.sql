@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS studios (
     instructor_name   TEXT NOT NULL DEFAULT '원장님',
     categories        TEXT NOT NULL DEFAULT '필라테스',
     phone             TEXT DEFAULT '',
+    phone_public      INTEGER NOT NULL DEFAULT 0,     -- 1이면 수강생 화면에 연락처를 보여 준다
+    hold_guide        TEXT NOT NULL DEFAULT '',       -- 홀딩 규칙 안내 (300자)
     studio_guide      TEXT NOT NULL DEFAULT '',       -- 주소·주차·복장 공통 안내 ({studio_guide})
     grace_days        INTEGER NOT NULL DEFAULT 7,
     remind_days       INTEGER NOT NULL DEFAULT 7,
@@ -66,6 +68,7 @@ CREATE TABLE IF NOT EXISTS passes (
     start_date      TEXT NOT NULL,
     end_date        TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'PAUSED'
+    paused_at       TEXT,                           -- 홀딩 시작일 YYYY-MM-DD (홀딩 중이 아니면 NULL)
     created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 );

@@ -525,6 +525,47 @@ def register_payment_check(ca, cb):
           and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
 
 
+def hold_check(ca):
+    anon = new_client()
+    _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
+    _, pending = call(anon, "POST", "/api/register", "studio-a", {"name": "홀딩 대기", "phone": "010-1414-9292", "privacy_agreed": True, "liability_agreed": True})
+    product = next(x["id"] for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
+    row = lambda mid: next(x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if x["id"] == mid)
+    put = lambda mid, status: call(ca, "PUT", f"/api/members/{mid}", "studio-a", {"pass_status": status})
+    end_before = row(m["id"])["pass"]["end_date"]
+    paused = put(m["id"], "PAUSED")[1]
+    same = put(m["id"], "PAUSED")[1]
+    started = row(m["id"])["pass"]["paused_at"]
+    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((date.today() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
+    call(ca, "POST", f"/api/members/{m['id']}/extend", "studio-a", {"product_id": product, "payment_method": "CARD"})
+    mid_pass = row(m["id"])["pass"]
+    released = put(m["id"], "ACTIVE")[1]
+    again = put(m["id"], "ACTIVE")[1]
+    final = row(m["id"])["pass"]
+    check("홀딩을 풀면 쉰 날수만큼 만료일이 늘고 시작일이 비며, 잘못된 상태는 400·승인 대기는 409",
+          started == date.today().isoformat() and paused["pass"]["paused_at"] == started and "held_days" not in same
+          and (mid_pass["status"], mid_pass["paused_at"]) == ("PAUSED", (date.today() - timedelta(days=10)).isoformat())
+          and released["held_days"] == 10 and "held_days" not in again
+          and final["end_date"] == (date.fromisoformat(mid_pass["end_date"]) + timedelta(days=10)).isoformat() and final["paused_at"] is None and final["status"] == "ACTIVE"
+          and end_before < mid_pass["end_date"] and put(m["id"], "EXPIRED")[0] == 400 and put(pending["member"]["id"], "PAUSED")[0] == 409,
+          (paused, same, started, mid_pass, released, final))
+
+
+def studio_contact_check(ca):
+    anon = new_client()
+    public = lambda: call(anon, "GET", "/api/public/studio", "studio-a")[1]
+    call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-9090-1111", "phone_public": False})
+    hidden = public()
+    call(ca, "POST", "/api/studio", "studio-a", {"phone_public": True, "hold_guide": "1회 최대 2주"})
+    shown = public()
+    too_long = call(ca, "POST", "/api/studio", "studio-a", {"hold_guide": "가" * 301})[0]
+    call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "phone_public": True})
+    no_phone = public()
+    call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-9090-1111", "phone_public": False, "hold_guide": ""})
+    check("스튜디오 연락처는 공개로 켠 뒤에만 공개 응답에 실린다", "phone" not in hidden and shown["phone"] == "010-9090-1111" and shown["hold_guide"] == "1회 최대 2주"
+          and too_long == 400 and "phone" not in no_phone, (hidden, shown, too_long, no_phone))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -725,7 +766,7 @@ def main():
     check("다른 스튜디오·틀린 뒤 4자리의 member_id는 404이고 연락처 노출 없음", cross == 404 and wrong_last4[0] == 404 and "010" not in raw and "phone\"" not in raw, (cross, wrong_last4))
 
     _, pub = call(new_client(), "GET", "/api/public/studio", "studio-a")
-    contract = {"code", "name", "instructor_name", "categories", "bank_info", "bank_name", "bank_account", "bank_holder", "toss_link_enabled", "kakaopay_url", "renewal_guide", "is_demo"}
+    contract = {"code", "name", "instructor_name", "categories", "bank_info", "bank_name", "bank_account", "bank_holder", "toss_link_enabled", "kakaopay_url", "renewal_guide", "hold_guide", "is_demo"}
     check("GET /api/public/studio는 계약 필드만", set(pub) == contract, set(pub) ^ contract)
     _, found = call(new_client(), "GET", "/api/studios/search?q=스튜")
     _, one = call(new_client(), "GET", "/api/studios/search?q=스")
@@ -774,6 +815,8 @@ def main():
     trial_expiry_check(ca)
     trial_date_check(ca)
     register_payment_check(ca, cb)
+    hold_check(ca)
+    studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()
