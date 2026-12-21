@@ -1402,7 +1402,7 @@ function renderCareTab() {
       : '<span class="badge b-muted">미입금</span>';
     const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소' }[t.status] || t.status;
     const tone = state.toneByKey[`tr_${t.id}`] || 'soft';
-    const tplCode = t.status === 'REJECTED' ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
+    const tplCode = ['REJECTED', 'EXPIRED'].includes(t.status) ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
     const previewMsg = renderTpl(tplCode, tone, trialTplVars(t));
     const noshowMsg = renderTpl('TRIAL_NOSHOW', tone, trialTplVars(t));
 
@@ -1442,7 +1442,7 @@ function renderCareTab() {
             ${t.status === 'ATTENDED' ? `
               <button class="btn primary sm" onclick='openConvertModal(${jsArg(t)})'>본 등록 전환</button>` : ''}
             ${t.payment_status === 'REFUND_NEEDED' ? `<button class="btn primary sm" onclick="markTrialRefunded(${t.id})">환불 완료</button>` : ''}
-            <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(previewMsg)})'>${t.status === 'REJECTED' ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}</button>
+            <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(previewMsg)})'>${['REJECTED', 'EXPIRED'].includes(t.status) ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}</button>
             <button class="btn sm" onclick='copyText(${jsArg(previewMsg)})'>복사</button>
           </div>`}
       </div>`;

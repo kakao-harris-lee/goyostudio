@@ -54,6 +54,7 @@ OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
+EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
@@ -1628,6 +1629,9 @@ def decide_trial(trial_id):
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
 
+    if t["status"] == "EXPIRED" and decision == "CONFIRMED":
+        conn.close()
+        return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     pay_status = t["payment_status"]
     if decision == "CONFIRMED" and pay_status in ("REFUND_NEEDED", "REFUNDED"):
         conn.close()
@@ -1664,6 +1668,9 @@ def convert_trial_to_member(trial_id):
     if not t:
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    if t["status"] == "EXPIRED":
+        conn.close()
+        return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     if t["converted_member_id"]:
         conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
