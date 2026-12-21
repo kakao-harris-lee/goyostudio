@@ -1085,7 +1085,7 @@ async function submitRegisterCard() {
       method: 'POST',
       body: JSON.stringify({ name, phone, emergency_contact, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
     });
-    state.regSubmitted = { member_id: res.member.id, phone, product: res.product, payment_guide: res.payment_guide, paid_reported: false, depositor_name: '' };
+    state.regSubmitted = { member_id: res.member.id, name, phone, product: res.product, payment_guide: res.payment_guide, paid_reported: false, depositor_name: '' };
     storeSet(studioKey('goyo_register'), state.regSubmitted);
     state.regSymptoms.clear();
     render();
@@ -1115,11 +1115,11 @@ function renderRegisterView() {
               ${esc(s.instructor_name)} 확인 후 등록이 완료돼요.
             </div>` : `
             <label>입금자명 (신청자명과 다를 때만 수정)</label>
-            <input id="regDepositor" />
+            <input id="regDepositor" value="${esc(r.name)}" />
             <button class="btn primary block" style="margin-top:10px;" onclick="reportRegisterPaid()">입금 완료했어요</button>`}`
           : '<div class="notice-box">강사님이 확인한 뒤 수강권을 정해 드려요</div>'}
         </div>
-        <button class="btn primary block" style="margin-top:10px;" onclick="setMode('pass')">내 등록 상태 보기</button>
+        <button class="btn ${guide && !r.paid_reported ? '' : 'primary'} block" style="margin-top:10px;" onclick="setMode('pass')">내 등록 상태 보기</button>
         <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;storeSet(studioKey('goyo_register'),null);render()">새 등록 카드 작성</button>
       </div>`;
   }
@@ -1228,7 +1228,7 @@ async function submitPassModal() {
     state.lastApprovalBanner = {
       name: res.member.name,
       phone: res.member.phone,
-      msg: renderTpl(m.kind === 'REGISTER' ? 'REGISTER_DONE' : 'RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
+      msg: renderTpl(m.kind === 'EXTEND' ? 'RENEWAL_DONE' : 'REGISTER_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
     };
     toast(m.kind === 'TRIAL' ? `${res.member.name}님이 정식 회원으로 전환됐어요!` : m.kind === 'REGISTER' ? '수강권이 부여되어 바로 출석할 수 있어요!' : '수강권이 연장됐어요.');
     await loadDashboard();
@@ -1409,10 +1409,8 @@ function renderRosterCard() {
     </div>`;
 }
 
-function renderCareTab() {
-  const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
-
-  const banner = state.lastApprovalBanner ? `
+function renderApprovalBanner() {
+  return state.lastApprovalBanner ? `
     <div class="card accent">
       <div class="row">
         <strong style="color:var(--sage);">${esc(state.lastApprovalBanner.title || `${state.lastApprovalBanner.name}님 승인 완료`)}</strong>
@@ -1425,6 +1423,11 @@ function renderCareTab() {
         <button class="btn sm" onclick='copyText(${jsArg(state.lastApprovalBanner.msg)})'>복사</button>
       </div>
     </div>` : '';
+}
+
+function renderCareTab() {
+  const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
+  const banner = renderApprovalBanner();
 
   const pendingBanner = pending_list.length ? `
     <div class="card accent row">
@@ -1797,6 +1800,7 @@ function renderMembersTab() {
   }).join('');
 
   return `
+    ${renderApprovalBanner()}
     <div class="card accent">
       <strong style="color:var(--sage);">신규 등록 카드 링크 보내기</strong>
       <div class="btn-row">
