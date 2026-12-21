@@ -347,7 +347,8 @@ def write_limited(kind):
 
 
 def depositor_name_from(data, fallback):
-    provided = str(data.get("depositor_name") or "").strip()
+    provided = data.get("depositor_name")
+    provided = provided.strip() if isinstance(provided, str) else ""
     if len(provided) > DEPOSITOR_MAX:
         return None
     return provided or fallback
@@ -1834,7 +1835,7 @@ def self_register():
         "message": f"{name}님 등록 카드가 제출되었어요! {studio['instructor_name']} 확인 후 QR 출석을 바로 이용하실 수 있습니다.",
         "member": res,
         "product": {"title": product["title"], "price": product["price"]} if product else None,
-        "payment_guide": build_payment_guide(studio, product["price"]) if product and product["price"] > 0 else None,
+        "payment_guide": build_payment_guide(studio, product["price"]) if product else None,
     }), 201
 
 

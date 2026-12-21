@@ -1085,7 +1085,7 @@ async function reportRegisterPaid() {
     toast('입금 완료 알림을 보냈어요. 강사님 확인 후 등록됩니다.');
     render();
   } catch (e) {
-    if (e.status === 409 && e.message.includes('등록이 끝난')) {
+    if (e.status === 404 || e.status === 409) {
       state.regSubmitted = null;
       storeSet(studioKey('goyo_register'), null);
       render();

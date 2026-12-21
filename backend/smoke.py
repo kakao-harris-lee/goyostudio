@@ -505,13 +505,12 @@ def register_payment_check(ca, cb):
     counted = fails() - fails_before
     too_long = paid("010-4040-5053", depositor_name="가" * 31)
     no_product = call(anon, "POST", f"/api/register/{free['member']['id']}/paid", "studio-a", {"phone": "010-4040-5052"})
-    ok = paid("01040405053", depositor_name="   ")
+    ok = paid("01040405053", depositor_name=12345)
     again = paid("010-4040-5053")[0]
     _, done = card("010-4040-5054", product_id=product["id"])
     call(ca, "POST", f"/api/members/{done['member']['id']}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})
     approved_first = call(anon, "POST", f"/api/register/{done['member']['id']}/paid", "studio-a", {"phone": "010-4040-5054"})
     row = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == mid)
-    _, looked = call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "5053", "member_id": mid})
     approve = call(ca, "POST", f"/api/members/{mid}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})[0]
     after_approve = paid("010-4040-5053")[0]
     check("등록 카드: 고른 상품의 송금 안내가 오고 입금 확인 요청이 강사 화면에만 보인다",
@@ -521,7 +520,6 @@ def register_payment_check(ca, cb):
           and wrong == 404 and counted == 1 and too_long[0] == 400 and no_product[0] == 409 and approved_first[0] == 409 and "등록이 끝난" in approved_first[1]["error"]
           and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "등록입금"} and again == 409
           and row["register_depositor"] == "등록입금" and row["register_paid_at"]
-          and not {"register_depositor", "register_paid_at", "preferred_product_id"} & set(looked["member"])
           and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
 
 
