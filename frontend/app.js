@@ -564,7 +564,7 @@ function renderQrView() {
         </div>
         <h3 style="margin:8px 0 4px;">${esc(res.member.name)}님</h3>
         <p style="margin:0; font-size:13px; color:var(--muted);">${esc(res.message)}</p>
-        ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(res.member.status.remain)}회를 이어서 쓸 수 있어요</div>` : ''}
+        ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(res.member.status.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
         ${changeClassHtml}
         ${renewalSection}
         <button class="btn sm block" style="margin-top:10px;" onclick="state.lastCheckin=null;state.showRenewalGuide=false;state.showChangeClass=false;render()">닫기</button>
@@ -1210,7 +1210,7 @@ function renderCareTab() {
     ${trialCards ? `<div class="sec-title">1회 체험 신청 · 진행</div>${trialCards}` : ''}
     <div class="sec-title">만료 임박 · 만료 후 케어</div>
     ${careCards || '<div class="card muted" style="text-align:center;">오늘 챙길 만료 회원이 없어요 :)</div>'}
-    ${counts.dormant ? `<div class="tiny" style="margin-top:8px;">휴면 회원 ${counts.dormant}명은 회원 탭에서 볼 수 있어요</div>` : ''}
+    ${counts.dormant ? `<div class="tiny" style="grid-column:1 / -1; margin:8px 2px 0;">휴면 회원 ${counts.dormant}명은 회원 탭에서 볼 수 있어요.</div>` : ''}
   `;
 }
 
@@ -1335,19 +1335,19 @@ function renderScheduleTab() {
         <button class="btn sm" onclick="setMode('trial')">미리보기</button>
       </div>
     </div>
-    <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('class')">＋ 반복 수업 개설</button>
     <div class="card">
       <strong>스튜디오 휴무일</strong>
-      <div class="tiny" style="margin:3px 0 6px;">이 날은 모든 수업이 쉬어요.</div>
+      <div class="tiny" style="margin:3px 0 8px;">이 날은 모든 수업이 쉬어요.</div>
       <div class="row">
         <input id="studioClosedInput" type="date" style="flex:1; padding:6px 8px; font-size:12px;" />
         <button class="btn xs" onclick="addStudioClosedDate()">휴무 추가</button>
       </div>
       ${studioClosed.length ? `<div class="chip-row">${studioClosed.map(dt => `<button class="chip" onclick="removeStudioClosedDate('${dt}')">${dt} ✕</button>`).join('')}</div>` : ''}
     </div>
+    <button class="btn primary block" style="grid-column:1 / -1; margin-bottom:12px;" onclick="openFlow('class')">＋ 수업 개설</button>
     <div class="sec-title">개설된 수업 (${classes.length}개)</div>
     ${classCards}
-    ${pastOneOff.length ? `<details><summary>지난 하루 수업 ${pastOneOff.length}개</summary>${pastOneOff.map(classCard).join('')}</details>` : ''}
+    ${pastOneOff.length ? `<details class="past-classes"><summary>지난 하루 수업 ${pastOneOff.length}개</summary>${pastOneOff.map(classCard).join('')}</details>` : ''}
     <div class="card wide">
       <div class="row">
         <button class="btn xs" onclick="shiftScheduleMonth(-1)">◀</button>
