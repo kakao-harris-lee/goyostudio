@@ -146,8 +146,12 @@ def record_payment(conn, studio_id, member_id, member_name, kind, product_title,
     )
 
 
+def is_sql_int(value):
+    return type(value) is int and -(2**63) <= value < 2**63
+
+
 def find_active_product(conn, studio_id, product_id):
-    if type(product_id) is not int or not -(2**63) <= product_id < 2**63:
+    if not is_sql_int(product_id):
         return None
     return conn.execute(
         "SELECT * FROM pass_products WHERE id = ? AND studio_id = ? AND is_active = 1", (product_id, studio_id)
@@ -182,16 +186,29 @@ def public_studio(studio):
     }
 
 
+PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until")
+PUBLIC_RENEWAL_KEYS = ("pass_title", "amount", "payment_method")
+
+
+def public_renewal(renewal):
+    return {k: renewal[k] for k in PUBLIC_RENEWAL_KEYS} if renewal else None
+
+
 def public_member(member):
-    for key in ("phone", "memo", "emergency_contact"):
-        member.pop(key, None)
-    return member
+    return {
+        "id": member["id"],
+        "name": member["name"],
+        "phone_last4": member["phone_last4"],
+        "pass": {"title": member["pass"]["title"]} if member["pass"] else None,
+        "status": {k: member["status"][k] for k in PUBLIC_STATUS_KEYS if k in member["status"]},
+        "pending_renewal": public_renewal(member["pending_renewal"]),
+    }
 
 
 def guest_member(conn, studio, data):
     last4 = str(data.get("phone_last4", "")).strip()
     member_id = data.get("member_id")
-    if not isinstance(member_id, int):
+    if not is_sql_int(member_id):
         return None
     m = conn.execute("SELECT * FROM members WHERE id=? AND studio_id=?", (member_id, studio["id"])).fetchone()
     if not m or not last4 or m["phone_last4"] != last4:
@@ -1922,7 +1939,7 @@ def create_renewal_request():
     return jsonify({
         "ok": True,
         "message": f"재등록 확인 요청이 접수되었어요! {studio['instructor_name']} 확인 후 자동 갱신됩니다.",
-        "renewal": created,
+        "renewal": public_renewal(created),
         "toss_deeplink": build_toss_deeplink(studio, amount),
     }), 201
 

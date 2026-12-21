@@ -91,7 +91,7 @@ cd backend && python smoke.py
 | 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
-| 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기(연락처·메모 없음). 차감·기록 없음 |
+| 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
 | 결제·현금영수증 | `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |

@@ -63,6 +63,10 @@ def checkin(c, code, **body):
     return call(c, "POST", "/api/checkin", code, body)[1]
 
 
+def latest_renewal(c, code, member_id):
+    return [r for r in call(c, "GET", "/api/backup", code)[1]["renewal_requests"] if r["member_id"] == member_id][-1]
+
+
 def remain(res):
     return res["member"]["status"]["remain"]
 
@@ -175,9 +179,10 @@ def scenario(label, c, code, demo):
           and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unconfirmed_lines == [("REGISTER", 220000)], (trial_lines, unconfirmed_lines))
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
-    _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
-    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", [x["cash_receipt_status"] for x in payments() if x["renewal_request_id"] == ren["renewal"]["id"]] == ["NEEDED"] and appr["member"]["pass"]["total_count"] == 20, appr)
-    ren_line = [x for x in payments() if x["renewal_request_id"] == ren["renewal"]["id"]]
+    ren_id = latest_renewal(c, code, mid)["id"]
+    _, appr = call(c, "POST", f"/api/renewals/{ren_id}/approve", code)
+    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", [x["cash_receipt_status"] for x in payments() if x["renewal_request_id"] == ren_id] == ["NEEDED"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    ren_line = [x for x in payments() if x["renewal_request_id"] == ren_id]
     receipt_ids = [x["id"] for x in call(c, "GET", "/api/dashboard", code)[1]["cash_receipts"]]
     issued = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]
     again = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]
@@ -197,7 +202,7 @@ def scenario(label, c, code, demo):
     bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20, True)]
     conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
-    fr = forged["renewal"]
+    fr = latest_renewal(c, code, fm["id"])
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
           bad == [400] * 8 and bad_method == 400 and pend_ren == 400 and rows_after_bad == 0 and not off_listed
           and [call(c, "POST", "/api/renewals", code, body)[0] for body in ([1], "x")] == [400, 400]
@@ -270,8 +275,8 @@ def scenario(label, c, code, demo):
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
         conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
-        _, lr = call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "product_id": pid["10회권"]})
-        _, la = call(c, "POST", f"/api/renewals/{lr['renewal']['id']}/approve", code)
+        call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "product_id": pid["10회권"]})
+        _, la = call(c, "POST", f"/api/renewals/{latest_renewal(c, code, lm['id'])['id']}/approve", code)
         check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
     _, dm = call(c, "POST", "/api/members", code, {"name": f"{label} 휴면", "phone": "010-7777-2468", "pass_type": "BOTH", "total_count": 10})
     conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
@@ -290,7 +295,7 @@ def scenario(label, c, code, demo):
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
     check(f"[{label}] 템플릿 18개 · 수정 → 복원", len(tpls) == 18 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
 
-    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": ren2["renewal"]["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
+    return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
 
 def snapshot(c, code):
@@ -312,14 +317,22 @@ def pass_lookup_check(ca, cb):
     after = snapshot_counts()
     wrong = [lookup({"phone_last4": "0000", "member_id": m2["id"]})[0], lookup({"phone_last4": "6161", "member_id": other["id"]})[0], lookup({"phone_last4": "5151"})[0]]
     bad = [lookup({"phone_last4": x})[0] for x in ("12a4", "123", 1234)]
+    odd_ids = [lookup({"phone_last4": "6161", "member_id": x})[0] for x in (2**70, True)]
     pid = call(anon, "GET", "/api/public/products", "studio-a")[1][0]["id"]
     call(anon, "POST", "/api/renewals", "studio-a", {"member_id": m2["id"], "phone_last4": "6161", "product_id": pid})
     _, again = lookup({"phone_last4": "6161", "member_id": m2["id"]})
+    _, ren_res = call(anon, "POST", "/api/renewals", "studio-a", {"member_id": m1["id"], "phone_last4": "6161", "product_id": pid, "depositor_name": "제3자"})
+    _, checked = call(anon, "POST", "/api/checkin", "studio-a", {"member_id": m1["id"], "phone_last4": "6161", "class_id": None, "class_id_explicit": True})
+    shown = [picked["member"], again["member"], checked["member"]]
     check("내 수강권 조회는 차감하지 않고 본인만 봄: 후보 둘, 선택한 회원의 수강권, 조회 전후 출석·사용 횟수 그대로, 틀린 번호·타 스튜디오는 404, 대기 요청 표시, 개인정보 필드 없음",
-          sorted(c["id"] for c in found["candidates"]) == sorted([m1["id"], m2["id"]]) and picked["member"]["id"] == m2["id"] and picked["member"]["pass"]["total_count"] == 5
+          sorted(c["id"] for c in found["candidates"]) == sorted([m1["id"], m2["id"]]) and picked["member"]["id"] == m2["id"] and picked["member"]["status"]["remain"] == 5
           and before == after and wrong == [404, 404, 404] and bad == [400] * 3
-          and again["member"]["pending_renewal"]["member_id"] == m2["id"]
-          and not {"phone", "memo", "emergency_contact"} & set(picked["member"]) and "010-" not in json.dumps(found), (found, picked, wrong, bad))
+          and again["member"]["pending_renewal"]["amount"] > 0
+          and odd_ids == [404, 404] and "010-" not in json.dumps(found)
+          and all(set(x) <= {"id", "name", "phone_last4", "pass", "status", "pending_renewal"} and set(x["pass"]) == {"title"} for x in shown)
+          and all(set(x["status"]) <= {"state", "label", "remain", "remain_text", "end_date", "carry_until"} for x in shown)
+          and set(again["member"]["pending_renewal"]) == set(ren_res["renewal"]) == {"pass_title", "amount", "payment_method"}
+          and "제3자" not in json.dumps([again, ren_res, checked]), (found, picked, wrong, bad, odd_ids, checked))
 
 
 def concurrent_approval_check():
@@ -329,7 +342,7 @@ def concurrent_approval_check():
     for i in range(8):
         _, member = call(setup, "POST", "/api/members", DEMO, {"name": f"동시승인{i}", "phone": f"010-4242-{1000 + i}", "pass_type": "BOTH", "total_count": 10})
         _, ren = call(setup, "POST", "/api/renewals", DEMO, {"member_id": member["id"], "phone_last4": str(1000 + i), "product_id": pid})
-        rid = ren["renewal"]["id"]
+        rid = latest_renewal(setup, DEMO, member["id"])["id"]
         barrier = threading.Barrier(2)
         codes = []
 
