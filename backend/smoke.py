@@ -103,8 +103,12 @@ def scenario(label, c, code, demo):
     st, _ = call(c, "POST", f"/api/attendance/{log_id}/makeup", code)
     check(f"[{label}] 보강 인정", st == 200)
     call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "PAUSED"})
+    paused_before = [m["id"] for m in call(c, "GET", "/api/dashboard", code)[1]["paused_visits"]]
     held = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=dd, class_id_explicit=True)
-    check(f"[{label}] 홀딩 중 출석은 홀딩 안내·차감 없음", "홀딩" in held["message"] and held["count_deducted"] == 0 and held["check_status"] == "OVERDUE_VISIT", held)
+    paused_after = [m["id"] for m in call(c, "GET", "/api/dashboard", code)[1]["paused_visits"]]
+    check(f"[{label}] 홀딩 중 출석은 홀딩 안내·차감 없음, 홀딩 전 출석은 해제 카드에 안 뜸",
+          "홀딩" in held["message"] and held["count_deducted"] == 0 and held["check_status"] == "OVERDUE_VISIT"
+          and w["id"] not in paused_before and w["id"] in paused_after, (held, paused_before, paused_after))
     call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "ACTIVE"})
 
     _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})

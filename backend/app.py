@@ -544,16 +544,17 @@ def public_about():
     ).fetchall()
     photos = photo_ids(conn, s["id"])
     conn.close()
+    today_iso = date.today().isoformat()
     week_start, week_end = week_bounds(date.today())
     items = []
-    studio_closed = {x for x in s["closed_dates"].split(",") if week_start <= x <= week_end}
+    studio_closed = {x for x in s["closed_dates"].split(",") if today_iso <= x <= week_end}
     for c in classes:
         item = dict(c)
         if item["one_off_date"] and not week_start <= item["one_off_date"] <= week_end:
             continue
         closed = {x.strip() for x in (item.pop("closed_dates") or "").split(",")}
         item["allow_trial"] = bool(item["allow_trial"])
-        item["closed_this_week"] = sorted({d for d in closed if week_start <= d <= week_end} | studio_closed)
+        item["closed_this_week"] = sorted({d for d in closed if today_iso <= d <= week_end} | studio_closed)
         items.append(item)
     return jsonify({
         **{k: s[k] for k in INTRO_LIMITS},

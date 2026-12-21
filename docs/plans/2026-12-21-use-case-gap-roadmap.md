@@ -165,6 +165,8 @@ T3(미입금 만료) ──► Task 6      T1·T8 ──► Task 7      P3 ─�
 
 D1이 정해진 뒤 진행한다. P2(상품 기준 재등록)와 같은 함수를 고치므로 P2 직후에 한다.
 
+**P10과의 관계:** 홀딩을 풀어도 만료일이 늘지 않는 동안(P10 미구현)에는, 홀딩 중에 만료일이 지난 회원이 해제 시점에 이미 유예 기간을 넘겨 남은 횟수가 소멸 대상이 된다. 실제 스튜디오가 쓰기 전에 P10을 넣는다.
+
 **Files:**
 - Modify: `backend/app.py` `evaluate_member()` (횟수권 분기, 314~323행), `approve_renewal()` (`new_total` 계산), `studio_endpoint()` (`overdue_mode` 입력 제거)
 - Modify: `db/schema_sqlite.sql`, 번호 붙은 마이그레이션(04 3.5) — `overdue_mode` 삭제

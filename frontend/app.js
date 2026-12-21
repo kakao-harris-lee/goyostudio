@@ -321,7 +321,7 @@ async function pickStudio(code) {
   if (storeGet(studioKey('goyo_last_member', code))) return enterStudio(code, 'qr');
   if (!await enterStudio(code, 'about')) return;
   const a = state.about;
-  const hasIntro = a.intro_tagline || a.intro_studio || a.intro_instructor || a.photos.profile || a.photos.studio.length || a.classes.length;
+  const hasIntro = a.intro_tagline || a.intro_studio || a.intro_instructor || a.studio_guide || a.link_instagram || a.link_kakao || a.link_map || a.photos.profile || a.photos.studio.length || a.classes.length;
   if (!hasIntro && state.studioCode === code && state.mode === 'about') setMode('qr');
 }
 
