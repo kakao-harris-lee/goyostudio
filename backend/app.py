@@ -54,6 +54,7 @@ OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
+CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
@@ -389,6 +390,10 @@ def get_classes_on_date(conn, studio_id, target_date):
     return result
 
 
+def valid_start_time(value):
+    return re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value) is not None
+
+
 def trial_expires_at(t, start_time):
     if t["status"] != "REQUESTED" or t["payment_status"] != "UNPAID" or t["price"] <= 0:
         return None
@@ -409,7 +414,10 @@ def expire_unpaid_trials(conn, studio_id):
     ).fetchall()
     ids = [t["id"] for t in rows if trial_expires_at(t, t["start_time"]) <= now]
     for trial_id in ids:
-        conn.execute("UPDATE trial_bookings SET status='EXPIRED', updated_at=? WHERE id=?", (now.isoformat(timespec="seconds"), trial_id))
+        conn.execute(
+            "UPDATE trial_bookings SET status='EXPIRED', updated_at=? WHERE id=? AND status='REQUESTED' AND payment_status='UNPAID'",
+            (now.isoformat(timespec="seconds"), trial_id),
+        )
     if ids and not caller_owns_transaction:
         conn.commit()
 
@@ -1043,9 +1051,9 @@ def classes_endpoint():
             return jsonify({"error": "오늘 이후 날짜를 골라 주세요."}), 400
         one_off_date, weekdays = one_off.isoformat(), str(one_off.isoweekday())
     start_time = str(data.get("start_time", "10:00")).strip()
-    if not title or not weekdays or not re.match(r"^\d{2}:\d{2}$", start_time):
+    if not title or not weekdays or not valid_start_time(start_time):
         conn.close()
-        return jsonify({"error": "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."}), 400
+        return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
     try:
         duration_min = int(data.get("duration_min", 50))
         capacity = int(data.get("capacity", 4))
@@ -1091,6 +1099,10 @@ def class_detail(class_id):
     weekdays = ",".join(sorted({x.strip() for x in weekdays.split(",") if x.strip() in set("1234567")})) or c["weekdays"]
     closed_raw = str(data.get("closed_dates", c["closed_dates"]))
     closed_dates = ",".join(sorted({x.strip() for x in closed_raw.split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}))
+    start_time = str(data.get("start_time", c["start_time"])).strip() or c["start_time"]
+    if not valid_start_time(start_time):
+        conn.close()
+        return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
     conn.execute(
         """
         UPDATE classes
@@ -1100,7 +1112,7 @@ def class_detail(class_id):
         (
             str(data.get("title", c["title"])).strip() or c["title"],
             weekdays,
-            str(data.get("start_time", c["start_time"])).strip() or c["start_time"],
+            start_time,
             int(data.get("duration_min", c["duration_min"])),
             int(data.get("capacity", c["capacity"])),
             1 if data.get("allow_trial", bool(c["allow_trial"])) else 0,
