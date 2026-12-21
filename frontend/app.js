@@ -987,6 +987,20 @@ const PASS_MODAL_TEXT = {
   EXTEND: { title: name => `${name}님 수강권 연장`, note: '기존 만료일 뒤로 이어서 연장돼요.', submit: '연장' },
 };
 
+function extendNotice(member, product) {
+  const pass = member.pass;
+  if (!pass || pass.pass_type !== 'BOTH') return '';
+  const remain = Math.max(0, (pass.total_count || 0) - (pass.used_count || 0));
+  if (product.pass_type !== 'BOTH') {
+    return remain ? `<div class="tax-box">수강권 종류가 바뀌어 남은 ${remain}회는 사라져요.</div>` : '';
+  }
+  const daysPast = Math.floor((Date.parse(state.dashboard.today) - Date.parse(member.status.end_date)) / 86400000);
+  if (daysPast <= state.dashboard.studio.grace_days) {
+    return remain ? `<div class="notice-box">남은 ${remain}회에 ${product.total_count}회를 더해요.</div>` : '';
+  }
+  return remain ? `<div class="tax-box">유예 기간이 지나 남은 ${remain}회는 이어지지 않아요.</div>` : '';
+}
+
 function openPassModal(kind, memberId, trial = null) {
   const products = state.dashboard.products.filter(p => p.is_active);
   if (!products.length) {
@@ -1003,8 +1017,10 @@ const openConvertModal = trial => openPassModal('TRIAL', null, trial);
 
 async function submitPassModal() {
   const m = state.modal;
+  if (m.busy) return;
   const opt = state.dashboard.products.find(p => p.id === m.productId);
   const url = m.kind === 'TRIAL' ? `/api/trials/${m.trial.id}/convert` : `/api/members/${m.member.id}/${m.kind === 'REGISTER' ? 'activate' : 'extend'}`;
+  m.busy = true;
   try {
     const res = await api(url, { method: 'POST', body: JSON.stringify({ product_id: opt.id, payment_method: m.pay }) });
     state.modal = null;
@@ -1020,11 +1036,17 @@ async function submitPassModal() {
     render();
     renderModal();
   } catch (e) {
+    m.busy = false;
     toast(e.message);
   }
 }
 
+const pendingActions = new Set();
+
 async function approveRenewal(renewalId, memberName, phone) {
+  const key = `approve:${renewalId}`;
+  if (pendingActions.has(key)) return;
+  pendingActions.add(key);
   try {
     const res = await api(`/api/renewals/${renewalId}/approve`, { method: 'POST' });
     const m = res.member;
@@ -1038,6 +1060,8 @@ async function approveRenewal(renewalId, memberName, phone) {
     render();
   } catch (e) {
     toast(e.message);
+  } finally {
+    pendingActions.delete(key);
   }
 }
 
@@ -1053,13 +1077,18 @@ function isActiveTrial(t) {
 }
 
 async function issueCashReceipt(paymentId) {
-  if (!confirm('현금영수증을 발급하셨나요?')) return;
+  const key = `receipt:${paymentId}`;
+  if (pendingActions.has(key) || !confirm('현금영수증을 발급하셨나요?')) return;
+  pendingActions.add(key);
   try {
     await api(`/api/payments/${paymentId}/cash-receipt-issued`, { method: 'POST' });
+    toast('현금영수증 발급을 기록했어요.');
     await loadDashboard();
     render();
   } catch (e) {
     toast(e.message);
+  } finally {
+    pendingActions.delete(key);
   }
 }
 
@@ -2417,7 +2446,7 @@ function renderModal() {
             ${[['TRANSFER', '계좌이체'], ['CARD', '카드'], ['CASH', '현금']].map(([v, l]) => `<option value="${v}" ${v === m.pay ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
           <div class="tax-box">계좌이체·현금으로 10만 원 이상 수령하면 할 일 탭에 현금영수증 발급 카드가 남아요.</div>
-          <div class="tiny" style="margin-top:10px;">${esc(`${picked.title} · ${picked.days}일 · ${won(picked.price)}`)}</div>
+          ${m.kind === 'EXTEND' ? extendNotice(m.member, picked) : ''}
           <button class="btn primary block" style="margin-top:12px;" onclick="submitPassModal()">${text.submit}</button>
         </div>
       </div>`;

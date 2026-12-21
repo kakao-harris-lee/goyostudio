@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from datetime import date, datetime, timedelta
 
 import database
@@ -188,6 +189,7 @@ def scenario(label, c, code, demo):
     fr = forged["renewal"]
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
           bad == [400] * 8 and rows_after_bad == 0 and not off_listed
+          and [call(c, "POST", "/api/renewals", code, body)[0] for body in ([1], "x")] == [400, 400]
           and {call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20)} == {404}
           and {call(c, "POST", f"/api/trials/{t3['booking']['id']}/convert", code, {"product_id": x})[0] for x in (other_pid, off_pid, [1], 10**20)} == {404} and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
     base = {"title": "새수강권", "pass_type": "BOTH", "total_count": 10, "days": 30, "price": 100000}
@@ -220,11 +222,15 @@ def scenario(label, c, code, demo):
     _, xm = call(c, "POST", "/api/members", code, {"name": f"{label} 연장", "phone": "010-7777-5555", "pass_type": "BOTH", "total_count": 10})
     before = next(m for m in call(c, "GET", "/api/dashboard", code)[1]["members"] if m["id"] == xm["id"])
     ext_bad = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"]})[0]
+    real_record_payment = goyo.record_payment
+    goyo.record_payment = lambda *a, **k: 1 / 0
+    ext_boom = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER"})[0]
+    goyo.record_payment = real_record_payment
     _, ext = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER", "add_count": 999, "add_days": 1})
     ext_end = date.fromisoformat(before["status"]["end_date"]) + timedelta(days=60)
     ext_lines = [(x["kind"], x["amount"], x["product_title"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]]
     check(f"[{label}] 연장: 상품 값대로 반영(횟수 합산·기존 만료일 뒤 60일), 본문의 add_count 무시, EXTEND 한 줄, 결제 수단 없으면 400",
-          ext_bad == 400 and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
+          ext_bad == 400 and ext_boom == 500 and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
           and ext_lines == [("EXTEND", 400000, "20회권", "NEEDED")], (ext_bad, ext, ext_lines))
     call(c, "DELETE", f"/api/members/{dm2['id']}", code)
     kept = [x for x in payments() if x["member_name"] == f"{label} 삭제상품"]
@@ -259,6 +265,31 @@ def snapshot(c, code):
     data = call(c, "GET", "/api/backup", code)[1]
     data.pop("exported_at")
     return data
+
+
+def concurrent_approval_check():
+    setup = new_client()
+    pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
+    outcomes = []
+    for i in range(8):
+        _, member = call(setup, "POST", "/api/members", DEMO, {"name": f"동시승인{i}", "phone": f"010-4242-{1000 + i}", "pass_type": "BOTH", "total_count": 10})
+        _, ren = call(setup, "POST", "/api/renewals", DEMO, {"member_id": member["id"], "phone_last4": str(1000 + i), "product_id": pid})
+        rid = ren["renewal"]["id"]
+        barrier = threading.Barrier(2)
+        codes = []
+
+        def approve():
+            client = new_client()
+            barrier.wait()
+            codes.append(call(client, "POST", f"/api/renewals/{rid}/approve", DEMO)[0])
+
+        threads = [threading.Thread(target=approve) for _ in range(2)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        lines = [x for x in call(setup, "GET", "/api/backup", DEMO)[1]["payments"] if x["renewal_request_id"] == rid]
+        total = next(m for m in call(setup, "GET", "/api/dashboard", DEMO)[1]["members"] if m["id"] == member["id"])["pass"]["total_count"]
+        outcomes.append((tuple(sorted(codes)), len(lines), total))
+    check("같은 재등록 요청을 동시에 두 번 승인해도 한 번만 처리됨(결제 한 줄, 횟수 한 번만 증가)", set(outcomes) == {((200, 404), 1, 20)}, outcomes)
 
 
 def schema_mismatch_check():
@@ -474,6 +505,7 @@ def main():
     made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
+    concurrent_approval_check()
     schema_mismatch_check()
 
     failed = RESULTS.count(False)

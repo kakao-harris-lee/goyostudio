@@ -219,3 +219,6 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_payments_studio ON payments(studio_id, paid_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_renewal ON payments(renewal_request_id) WHERE renewal_request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_trial_received ON payments(trial_booking_id) WHERE kind = 'TRIAL' AND amount > 0;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_trial_refund ON payments(trial_booking_id) WHERE kind = 'TRIAL' AND amount < 0;

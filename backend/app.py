@@ -8,10 +8,10 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
-from flask import Flask, Response, g, jsonify, request, send_from_directory, session
+from flask import Flask, Response, g, has_app_context, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_conn, init_db, seed_default_products
+from database import get_conn as open_conn, init_db, seed_default_products
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +77,25 @@ OWNED_ROW_SQL = {
     "pass_products": "SELECT * FROM pass_products WHERE id=? AND studio_id=?",
     "payments": "SELECT * FROM payments WHERE id=? AND studio_id=?",
 }
+
+
+def get_conn():
+    conn = open_conn()
+    if has_app_context():
+        g.setdefault("conns", []).append(conn)
+    return conn
+
+
+@app.teardown_appcontext
+def close_request_connections(_):
+    # 핸들러가 예외로 끝나면 conn.close()가 건너뛰어져 쓰기 잠금을 쥔 연결이 남는다.
+    for conn in g.pop("conns", []):
+        conn.close()
+
+
+def lock_for_write(conn):
+    # 상태를 읽고 판단한 뒤 쓰는 사이에 같은 요청이 끼어들면 결제 줄이 두 번 생기므로, 읽기 전에 쓰기 잠금을 잡는다.
+    conn.execute("BEGIN IMMEDIATE")
 
 
 def parse_date(s):
@@ -1380,6 +1399,7 @@ def trial_status(trial_id):
 @studio_api(instructor=True)
 def mark_trial_refunded(trial_id):
     conn = get_conn()
+    lock_for_write(conn)
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
         conn.close()
@@ -1391,7 +1411,7 @@ def mark_trial_refunded(trial_id):
         "UPDATE trial_bookings SET payment_status='REFUNDED', updated_at=? WHERE id=?",
         (datetime.now().isoformat(timespec="seconds"), trial_id),
     )
-    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ?", (trial_id,)).fetchone():
+    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL'", (trial_id,)).fetchone():
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", -t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
@@ -1412,6 +1432,7 @@ def decide_trial(trial_id):
     note = str(data.get("note", "")).strip()
 
     conn = get_conn()
+    lock_for_write(conn)
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
         conn.close()
@@ -1446,6 +1467,7 @@ def decide_trial(trial_id):
 def convert_trial_to_member(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
+    lock_for_write(conn)
     studio = g.studio
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
@@ -1603,6 +1625,7 @@ def members_endpoint():
 def activate_member(member_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
+    lock_for_write(conn)
     studio = g.studio
     if not get_owned(conn, "members", member_id, studio["id"]):
         conn.close()
@@ -1620,6 +1643,9 @@ def activate_member(member_id):
     today_d = date.today()
     end_s = (today_d + timedelta(days=days)).isoformat()
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if p and p["status"] != "PENDING":
+        conn.close()
+        return jsonify({"error": "이미 승인된 회원이에요."}), 409
     if p:
         conn.execute(
             "UPDATE passes SET title=?, pass_type=?, total_count=?, used_count=0, weekly_limit=?, start_date=?, end_date=?, status='ACTIVE' WHERE id=?",
@@ -1678,6 +1704,7 @@ def member_detail(member_id):
 def extend_pass(member_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
+    lock_for_write(conn)
     studio = g.studio
     member = get_owned(conn, "members", member_id, studio["id"])
     if not member:
@@ -1712,7 +1739,7 @@ def is_int_in(value, low, high):
 
 def validate_product(conn, studio_id, data, own_id=None):
     title = data.get("title")
-    title = title.strip() if isinstance(title, str) else ""
+    title = unicodedata.normalize("NFC", title).strip() if isinstance(title, str) else ""
     if not 1 <= len(title) <= 20 or any(unicodedata.category(ch).startswith("C") for ch in title):
         return None, "수강권 이름을 1~20자로 입력해 주세요."
     if title == "상담 후 결정":
@@ -1808,7 +1835,9 @@ def product_detail(product_id):
 @app.route("/api/renewals", methods=["POST"])
 @studio_api()
 def create_renewal_request():
-    data = request.get_json(force=True)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error_response("요청 형식이 올바르지 않아요.", 400)
     member_id = data.get("member_id")
     if not member_id:
         return jsonify({"error": "회원 정보가 필요해요."}), 400
@@ -1895,6 +1924,7 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
 @studio_api(instructor=True)
 def approve_renewal(renewal_id):
     conn = get_conn()
+    lock_for_write(conn)
     studio = g.studio
     r = get_owned(conn, "renewal_requests", renewal_id, studio["id"])
     if not r or r["status"] != "REQUESTED":
