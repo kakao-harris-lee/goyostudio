@@ -1570,10 +1570,10 @@ function renderCareTab() {
           </div>` : `
           <div class="btn-row">
             ${t.status === 'REQUESTED' ? `
-              <button class="btn primary sm" onclick="decideTrial(${t.id}, 'CONFIRMED', '입금 확인')">수락 · 확정</button>
+              <button class="btn ${closedDay ? '' : 'primary'} sm" onclick="decideTrial(${t.id}, 'CONFIRMED', '입금 확인')">수락 · 확정</button>
               <button class="btn danger sm" onclick="state.rejectTrialId=${t.id};render()">거절</button>` : ''}
             ${t.status === 'CONFIRMED' ? `
-              <button class="btn primary sm" onclick="decideTrial(${t.id}, 'ATTENDED', '')">출석 완료</button>
+              <button class="btn ${closedDay ? '' : 'primary'} sm" onclick="decideTrial(${t.id}, 'ATTENDED', '')">출석 완료</button>
               <button class="btn sm" onclick="decideTrial(${t.id}, 'NO_SHOW', '노쇼')">노쇼</button>
               <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(noshowMsg)})'>노쇼 문자</button>` : ''}
             ${t.status === 'ATTENDED' ? `
