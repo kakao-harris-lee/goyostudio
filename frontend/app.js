@@ -1170,7 +1170,7 @@ function renderCareTab() {
       </div>`;
   }).join('');
 
-  const pausedCards = (paused_visits || []).map(m => `
+  const pausedCards = paused_visits.map(m => `
       <div class="card">
         <div class="row">
           <div><strong>${esc(m.name)}</strong> <span class="tiny">(${esc(m.phone_last4)})</span></div>

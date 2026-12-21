@@ -45,6 +45,7 @@ seed_demo_data(force=False)
 OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
+HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
 
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_SEC = 300
@@ -732,11 +733,11 @@ def dashboard():
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
     ).fetchone()["cnt"]
-    visited_today = {r["member_id"] for r in conn.execute(
-        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
-        (studio["id"], today_iso),
+    held_today = {r["member_id"] for r in conn.execute(
+        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ? AND check_status = 'OVERDUE_VISIT' AND note LIKE ?",
+        (studio["id"], today_iso, f"%{HOLD_VISIT_NOTE}%"),
     ).fetchall()}
-    paused_visits = [m for m in members if m["status"]["state"] == "PAUSED" and m["id"] in visited_today]
+    paused_visits = [m for m in members if m["status"]["state"] == "PAUSED" and m["id"] in held_today]
     trial_pending_cnt = sum(1 for t in trial_rows if t["status"] == "REQUESTED")
 
     conn.close()
@@ -1028,7 +1029,7 @@ def checkin():
     deducted = 0
 
     if ev_before["state"] == "PAUSED":
-        note = class_prefix + "홀딩 중 방문 (확인 필요)"
+        note = class_prefix + HOLD_VISIT_NOTE
         result_state = "OVERDUE_VISIT"
         message = f"지금은 홀딩 중이에요. 다시 다니시려면 {studio['instructor_name']}께 홀딩 해제를 요청해 주세요. (차감 없음)"
     elif ev_before["state"] == "OVERDUE":

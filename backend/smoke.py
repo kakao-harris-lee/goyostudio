@@ -104,7 +104,7 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 보강 인정", st == 200)
     call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "PAUSED"})
     held = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=dd, class_id_explicit=True)
-    check(f"[{label}] 홀딩 중 출석은 홀딩 안내·차감 없음", "홀딩" in held["message"] and held["count_deducted"] == 0, held)
+    check(f"[{label}] 홀딩 중 출석은 홀딩 안내·차감 없음", "홀딩" in held["message"] and held["count_deducted"] == 0 and held["check_status"] == "OVERDUE_VISIT", held)
     call(c, "PUT", f"/api/members/{w['id']}", code, {"pass_status": "ACTIVE"})
 
     _, reg = call(c, "POST", "/api/register", code, {"name": f"{label} 신규", "phone": "010-6666-7777", "privacy_agreed": True, "liability_agreed": True})
