@@ -1061,7 +1061,7 @@ function renderTrialView() {
       <div class="tiny">이미 신청하셨나요?</div>
       <div class="row" style="gap:8px; margin-top:6px;">
         <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" inputmode="tel" onkeydown="if(event.key==='Enter')lookupTrial()" />
-        <button class="btn sm" onclick="lookupTrial()">신청 내역 찾기</button>
+        <button class="btn sm" style="flex-shrink:0; white-space:nowrap;" onclick="lookupTrial()">신청 내역 찾기</button>
       </div>
     </div>
     <div class="card">
