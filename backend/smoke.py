@@ -152,7 +152,7 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
     _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "payment_method": "TRANSFER"})
     check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
-          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and conv["cash_receipt_notice"]
+          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and [x["cash_receipt_status"] for x in payments() if x["trial_booking_id"] == t1id and x["kind"] == "REGISTER"] == ["NEEDED"]
           and (conv["member"]["pass"]["pass_type"], conv["member"]["pass"]["weekly_limit"]) == ("WEEKLY", 2), (bad_paid, paid, conv))
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
@@ -176,7 +176,7 @@ def scenario(label, c, code, demo):
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
-    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", [x["cash_receipt_status"] for x in payments() if x["renewal_request_id"] == ren["renewal"]["id"]] == ["NEEDED"] and appr["member"]["pass"]["total_count"] == 20, appr)
     ren_line = [x for x in payments() if x["renewal_request_id"] == ren["renewal"]["id"]]
     receipt_ids = [x["id"] for x in call(c, "GET", "/api/dashboard", code)[1]["cash_receipts"]]
     issued = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]
@@ -191,13 +191,15 @@ def scenario(label, c, code, demo):
     off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
     conn.commit(); conn.close()
     off_listed = off_pid in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
+    _, pend = call(c, "POST", "/api/register", code, {"name": f"{label} 대기재등록", "phone": "010-6666-1212", "privacy_agreed": True, "liability_agreed": True})
+    pend_ren = call(c, "POST", "/api/renewals", code, {"member_id": pend["member"]["id"], "phone_last4": "1212", "product_id": pid["10회권"]})[0]
     bad_method = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "payment_method": "bitcoin"})[0]
     bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20, True)]
     conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
     fr = forged["renewal"]
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
-          bad == [400] * 8 and bad_method == 400 and rows_after_bad == 0 and not off_listed
+          bad == [400] * 8 and bad_method == 400 and pend_ren == 400 and rows_after_bad == 0 and not off_listed
           and [call(c, "POST", "/api/renewals", code, body)[0] for body in ([1], "x")] == [400, 400]
           and {call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20)} == {404}
           and {call(c, "POST", f"/api/trials/{t3['booking']['id']}/convert", code, {"product_id": x})[0] for x in (other_pid, off_pid, [1], 10**20)} == {404} and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))

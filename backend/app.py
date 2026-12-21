@@ -1557,8 +1557,7 @@ def convert_trial_to_member(trial_id):
     conn.commit()
     m = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio)
     conn.close()
-    cash_notice = pay_method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
-    return jsonify({"ok": True, "member": m, "cash_receipt_notice": cash_notice})
+    return jsonify({"ok": True, "member": m})
 
 
 # ---------- 등록 카드 / 회원 관리 ----------
@@ -1876,12 +1875,17 @@ def create_renewal_request():
         return jsonify({"error": "회원 정보가 필요해요."}), 400
 
     conn = get_conn()
-    lock_for_write(conn)
     studio = g.studio
     m = guest_member(conn, studio, data)
     if not m:
         conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
+
+    lock_for_write(conn)
+    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if not current or current["status"] == "PENDING":
+        conn.close()
+        return jsonify({"error": "등록 승인 후에 재등록을 요청할 수 있어요."}), 400
 
     existing = conn.execute(
         "SELECT id FROM renewal_requests WHERE member_id=? AND status='REQUESTED'", (member_id,)
@@ -1979,11 +1983,9 @@ def approve_renewal(renewal_id):
     member_info = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone(), studio)
     conn.close()
 
-    cash_notice = r["payment_method"] in ("TRANSFER", "CASH") and int(r["amount"] or 0) >= CASH_RECEIPT_THRESHOLD
     return jsonify({
         "ok": True,
         "member": member_info,
-        "cash_receipt_notice": cash_notice,
     })
 
 
