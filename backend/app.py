@@ -45,6 +45,8 @@ seed_demo_data(force=False)
 OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
+DORMANT_AFTER_DAYS = 30
+TRIAL_KEEP_DAYS = 14
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
 
 LOGIN_MAX_FAILS = 5
@@ -285,6 +287,7 @@ def evaluate_member(conn, member_row, pass_row, studio_row):
 
     end_d = parse_date(pass_row["end_date"])
     days_left = (end_d - today).days
+    dormant = {"dormant": True} if -days_left > DORMANT_AFTER_DAYS else {}
 
     if ptype == "WEEKLY":
         wlim = pass_row["weekly_limit"] or 2
@@ -294,7 +297,7 @@ def evaluate_member(conn, member_row, pass_row, studio_row):
         if pass_row["status"] == "PAUSED":
             return {"state": "PAUSED", "label": "홀딩 중", "remain": remain_week, "remain_text": remain_text, "week_used": week_used, "weekly_limit": wlim, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
         if today > end_d:
-            return {"state": "OVERDUE", "label": "기간 만료", "remain": remain_week, "remain_text": remain_text, "week_used": week_used, "weekly_limit": wlim, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
+            return {"state": "OVERDUE", "label": "기간 만료", "remain": remain_week, "remain_text": remain_text, "week_used": week_used, "weekly_limit": wlim, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype, **dormant}
         if days_left <= studio_row["remind_days"]:
             return {"state": "EXPIRING", "label": f"만료 임박 (D-{max(0, days_left)})", "remain": remain_week, "remain_text": remain_text, "week_used": week_used, "weekly_limit": wlim, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
         if week_used >= wlim:
@@ -306,7 +309,7 @@ def evaluate_member(conn, member_row, pass_row, studio_row):
         if pass_row["status"] == "PAUSED":
             return {"state": "PAUSED", "label": "홀딩 중", "remain": None, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
         if today > end_d:
-            return {"state": "OVERDUE", "label": "기간 만료", "remain": None, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
+            return {"state": "OVERDUE", "label": "기간 만료", "remain": None, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype, **dormant}
         if days_left <= studio_row["remind_days"]:
             return {"state": "EXPIRING", "label": f"만료 임박 (D-{max(0, days_left)})", "remain": None, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
         return {"state": "NORMAL", "label": "정상 (자유)", "remain": None, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
@@ -319,7 +322,7 @@ def evaluate_member(conn, member_row, pass_row, studio_row):
         return {"state": "PAUSED", "label": "홀딩 중", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
     if (today > end_d) or (remain is not None and remain <= 0):
         expired = today > end_d
-        result = {"state": "OVERDUE", "label": f"기간 만료 (잔여 {remain}회)" if expired and remain else "횟수 소진", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
+        result = {"state": "OVERDUE", "label": f"기간 만료 (잔여 {remain}회)" if expired and remain else "횟수 소진", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype, **dormant}
         carry_end = end_d + timedelta(days=studio_row["grace_days"])
         if expired and remain and today <= carry_end:
             result["carry_until"] = carry_end.isoformat()
@@ -699,7 +702,8 @@ def dashboard():
     rows = conn.execute("SELECT * FROM members WHERE studio_id = ? ORDER BY id DESC", (studio["id"],)).fetchall()
     members = [row_to_member_dict(conn, r, studio) for r in rows]
     pending = [m for m in members if m["status"]["state"] == "PENDING"]
-    overdue = [m for m in members if m["status"]["state"] == "OVERDUE"]
+    overdue = [m for m in members if m["status"]["state"] == "OVERDUE" and not m["status"].get("dormant")]
+    dormant_cnt = sum(1 for m in members if m["status"].get("dormant"))
     expiring = [m for m in members if m["status"]["state"] == "EXPIRING"]
 
     renewal_rows = conn.execute(
@@ -719,11 +723,12 @@ def dashboard():
         FROM trial_bookings t
         JOIN classes c ON c.id = t.class_id
         WHERE t.studio_id = ? AND t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED')
+          AND NOT (t.status IN ('ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < ? AND t.payment_status != 'REFUND_NEEDED')
         ORDER BY
           CASE t.status WHEN 'REQUESTED' THEN 0 WHEN 'CONFIRMED' THEN 1 WHEN 'ATTENDED' THEN 2 ELSE 3 END,
           t.target_date ASC, c.start_time ASC, t.id DESC
         """,
-        (studio["id"],),
+        (studio["id"], (date.today() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
     ).fetchall()
 
     classes_rows = conn.execute(
@@ -756,6 +761,7 @@ def dashboard():
             "total": len(members),
             "pending": len(pending),
             "overdue": len(overdue),
+            "dormant": dormant_cnt,
             "expiring": len(expiring),
             "renewals": len(renewal_rows),
             "trials_pending": trial_pending_cnt,

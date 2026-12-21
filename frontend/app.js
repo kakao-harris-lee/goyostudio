@@ -1205,6 +1205,7 @@ function renderCareTab() {
     ${trialCards ? `<div class="sec-title">1회 체험 신청 · 진행</div>${trialCards}` : ''}
     <div class="sec-title">만료 임박 · 만료 후 케어</div>
     ${careCards || '<div class="card muted" style="text-align:center;">오늘 챙길 만료 회원이 없어요 :)</div>'}
+    ${counts.dormant ? `<div class="tiny" style="margin-top:8px;">휴면 회원 ${counts.dormant}명은 회원 탭에서 볼 수 있어요</div>` : ''}
   `;
 }
 
@@ -1361,7 +1362,7 @@ function renderMembersTab() {
 
   const cards = list.map(m => {
     const isPending = m.status.state === 'PENDING';
-    const bCls = isPending ? 'b-warn' : m.status.state === 'NORMAL' ? 'b-ok' : m.status.state === 'EXPIRING' ? 'b-warn' : m.status.state === 'OVERDUE' ? 'b-over' : 'b-muted';
+    const bCls = isPending ? 'b-warn' : m.status.state === 'NORMAL' ? 'b-ok' : m.status.state === 'EXPIRING' ? 'b-warn' : m.status.state === 'OVERDUE' && !m.status.dormant ? 'b-over' : 'b-muted';
     return `
       <div class="card ${isPending ? 'accent' : ''}">
         <div class="row">
@@ -1373,7 +1374,7 @@ function renderMembersTab() {
             ${m.last_renewal ? `<div class="tiny" style="color:var(--ok-tx);">최근 재등록: ${esc(m.last_renewal.confirmed_at?.slice(0,10))} (${esc(m.last_renewal.pass_title)})</div>` : ''}
             ${m.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(m.memo)}</div>` : ''}
           </div>
-          <span class="badge ${bCls}">${esc(m.status.label)}</span>
+          <span class="badge ${bCls}">${m.status.dormant ? '휴면' : esc(m.status.label)}</span>
         </div>
         <div class="btn-row">
           ${isPending ? `

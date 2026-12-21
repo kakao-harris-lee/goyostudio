@@ -146,6 +146,12 @@ def scenario(label, c, code, demo):
         _, lr = call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 50000})
         _, la = call(c, "POST", f"/api/renewals/{lr['renewal']['id']}/approve", code)
         check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
+    _, dm = call(c, "POST", "/api/members", code, {"name": f"{label} 휴면", "phone": "010-7777-2468", "pass_type": "BOTH", "total_count": 10})
+    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
+    _, dash = call(c, "GET", "/api/dashboard", code)
+    dormant_m = next((m for m in dash["members"] if m["id"] == dm["id"]), None)
+    check(f"[{label}] 만료 31일 뒤 휴면 → 할 일에서 빠지고 회원 목록에는 휴면 표시",
+          dormant_m is not None and dormant_m["status"].get("dormant") is True and all(m["id"] != dm["id"] for m in dash["care_list"]), dash["care_list"])
     _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "pass_type": "WEEKLY", "weekly_limit": 2, "add_days": 30, "amount": 50000})
 
     _, tpls = call(c, "GET", "/api/templates", code)
