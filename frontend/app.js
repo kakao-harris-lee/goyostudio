@@ -922,7 +922,9 @@ async function reportTrialPaid(trialId) {
     });
     state.trialResult.booking = { ...state.trialResult.booking, ...res.booking };
     storeSet(studioKey('goyo_trial'), state.trialResult);
-    toast('입금 완료 알림을 보냈어요! 강사님 확인 후 확정됩니다.');
+    toast(res.booking.payment_status === 'REFUND_NEEDED'
+      ? '이미 취소된 신청이라 환불 대상으로 접수했어요.'
+      : '입금 완료 알림을 보냈어요! 강사님 확인 후 확정됩니다.');
     render();
   } catch (e) {
     toast(e.message);
