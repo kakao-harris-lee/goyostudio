@@ -1533,6 +1533,10 @@ function renderCareTab() {
     const tplCode = ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status) ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
     const previewMsg = renderTpl(tplCode, tone, trialTplVars(t));
     const noshowMsg = renderTpl('TRIAL_NOSHOW', tone, trialTplVars(t));
+    const cls = (state.dashboard.classes || []).find(c => c.id === t.class_id);
+    const closedDay = ['REQUESTED', 'CONFIRMED'].includes(t.status)
+      && [...(cls?.closed_dates || '').split(','), ...state.dashboard.studio.closed_dates.split(',')].includes(t.target_date);
+    const closedMsg = closedDay ? renderTpl('CLASS_CLOSED', tone, { target_date: t.target_date, class_title: t.class_title }) : '';
 
     return `
       <div class="card ${t.payment_status === 'REFUND_NEEDED' ? 'warn-card' : ''}">
@@ -1545,6 +1549,7 @@ function renderCareTab() {
           </div>
           <div style="text-align:right; display:flex; flex-direction:column; gap:3px; align-items:flex-end;">
             <span class="badge b-info">${stLabel}</span>
+            ${closedDay ? '<span class="badge b-over">휴강일</span>' : ''}
             ${payBadge}
           </div>
         </div>
@@ -1570,6 +1575,7 @@ function renderCareTab() {
             ${t.status === 'ATTENDED' ? `
               <button class="btn primary sm" onclick='openConvertModal(${jsArg(t)})'>본 등록 전환</button>
               <button class="btn sm" onclick="closeTrial(${t.id})">목록에서 내리기</button>` : ''}
+            ${closedDay ? `<button class="btn primary sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(closedMsg)})'>휴강 안내 문자</button>` : ''}
             ${t.payment_status === 'REFUND_NEEDED' ? `<button class="btn primary sm" onclick="markTrialRefunded(${t.id})">환불 완료</button>` : ''}
             <button class="btn sm" onclick='sendText("SMS",${jsArg(t.phone)},${jsArg(previewMsg)})'>${['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status) ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}</button>
             <button class="btn sm" onclick='copyText(${jsArg(previewMsg)})'>복사</button>
@@ -1688,7 +1694,8 @@ async function addClosedDate(classId, currentClosed) {
   const merged = Array.from(new Set([...(currentClosed ? currentClosed.split(',') : []), dt].filter(Boolean))).sort().join(',');
   await api(`/api/classes/${classId}`, { method: 'PUT', body: JSON.stringify({ closed_dates: merged }) });
   input.value = '';
-  toast(`${dt} 휴강일이 추가됐어요.`);
+  const trials = (state.dashboard.trial_bookings || []).filter(t => t.class_id === classId && t.target_date === dt && ['REQUESTED', 'CONFIRMED'].includes(t.status)).length;
+  toast(trials ? `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.` : `${dt} 휴강일이 추가됐어요.`);
   await loadDashboard();
   await loadSchedule();
   render();
@@ -1770,6 +1777,7 @@ function renderScheduleTab() {
           <button class="btn xs" onclick="toggleClassFlag(${c.id}, 'allow_trial', ${!c.allow_trial})">체험 ${c.allow_trial ? 'ON' : 'OFF'}</button>
           <button class="btn xs" onclick="toggleClassFlag(${c.id}, 'is_active', ${!c.is_active})">${c.is_active ? '휴지' : '재개'}</button>
           <button class="btn xs" onclick='copyText(${jsArg(closedMsg)},"휴강 공지 문구를 복사했어요.")'>휴강 문구</button>
+          <button class="btn xs" onclick="openFlow('class', ${c.id})">수정</button>
           <button class="btn xs danger" onclick="deleteClass(${c.id})">삭제</button>
         </div>
         ${c.one_off_date ? '' : `<div style="margin-top:8px;">
@@ -2593,6 +2601,23 @@ function buildFlow(kind, arg) {
     };
   }
   if (kind === 'class') {
+    const editing = arg ? state.dashboard.classes.find(c => c.id === Number(arg)) : null;
+    if (editing) {
+      return {
+        key: `class:${editing.id}`, draft: { ...editing, repeat: !editing.one_off_date }, submitLabel: '저장', startAt: '_summary',
+        steps: CLASS_STEPS.filter(st => !['repeat', 'one_off_date'].includes(st.key) && !(editing.one_off_date && st.key === 'weekdays')),
+        submit: async d => {
+          await api(`/api/classes/${editing.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ title: d.title, ...(editing.one_off_date ? {} : { weekdays: d.weekdays }), start_time: d.start_time, duration_min: d.duration_min, capacity: d.capacity, trial_price: d.trial_price, allow_trial: !!d.allow_trial }),
+          });
+          toast('수업을 저장했어요.');
+          await loadDashboard();
+          await loadSchedule();
+          render();
+        },
+      };
+    }
     return {
       key: 'class', draft: { weekdays: '1,3,5' }, steps: CLASS_STEPS, submitLabel: '수업 추가',
       submit: async d => {
@@ -2653,7 +2678,7 @@ function openFlow(kind, arg = '') {
 }
 
 function closeFlow() {
-  if (state.flow?.key === 'create' || state.flow?.key.startsWith('product:')) state.flow = null;
+  if (state.flow?.key === 'create' || state.flow?.key.startsWith('product:') || state.flow?.key.startsWith('class:')) state.flow = null;
   state.modal = null;
   renderModal();
 }

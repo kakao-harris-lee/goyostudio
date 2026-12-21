@@ -628,6 +628,28 @@ def trial_cleanup_check(ca):
           and "decision_note" not in status(plain, "010-7171-0007")[1]["booking"], (long_note,))
 
 
+def class_edit_check(ca):
+    anon = new_client()
+    target = (date.today() + timedelta(days=3)).isoformat()
+    cid = call(ca, "POST", "/api/classes", "studio-a", {"title": "수정반", "weekdays": "1,3,5", "start_time": "10:00", "duration_min": 60, "capacity": 6, "trial_price": 20000})[1]["id"]
+    get = lambda: next(x for x in call(ca, "GET", "/api/classes", "studio-a")[1] if x["id"] == cid)
+    put = lambda body: call(ca, "PUT", f"/api/classes/{cid}", "studio-a", body)
+    original = get()
+    bad = [put(body)[0] for body in ({"duration_min": "abc"}, {"capacity": 0}, {"trial_price": -1}, {"duration_min": 5}, {"capacity": 10**30})]
+    check("수업 수정: 숫자가 아니거나 범위를 벗어난 값은 400이고 저장되지 않는다", bad == [400] * 5 and get() == original, (bad, get()))
+
+    closed = put({"closed_dates": "2030-01-01"})
+    check("수업 수정: 휴강일만 보내도 다른 값은 그대로다", closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and get()["closed_dates"] == "2030-01-01", (closed, get()))
+
+    put({"weekdays": ",".join(str(d) for d in range(1, 8))})
+    call(anon, "POST", "/api/trials", "studio-a", {"name": "수정 체험", "phone": "010-7272-0001", "class_id": cid, "target_date": target, "privacy_agreed": True, "liability_agreed": True})
+    blocked = [put({"start_time": "11:00"}), put({"weekdays": "1,2"})]
+    renamed, same_time = put({"title": "수정반 이름"}), put({"start_time": "10:00"})
+    check("수업 수정: 진행 중인 체험 신청이 있으면 요일·시간 변경은 409이고 이름이나 같은 값은 저장된다",
+          [b[0] for b in blocked] == [409, 409] and "요일·시간" in blocked[0][1]["error"] and renamed[0] == 200 and same_time[0] == 200
+          and (get()["title"], get()["start_time"]) == ("수정반 이름", "10:00"), (blocked, renamed, same_time))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -928,6 +950,7 @@ def main():
     hold_check(ca)
     trial_lookup_check(ca)
     trial_cleanup_check(ca)
+    class_edit_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

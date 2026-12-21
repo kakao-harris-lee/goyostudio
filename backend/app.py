@@ -60,6 +60,7 @@ DEPOSITOR_MAX = 30
 HOLD_GUIDE_MAX = 300
 DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
+CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
@@ -1088,6 +1089,15 @@ def dashboard():
 
 
 # ---------- 수업 시간표 관리 ----------
+def class_numbers(data, duration, capacity, price):
+    try:
+        numbers = (int(data.get("duration_min", duration)), int(data.get("capacity", capacity)), int(data.get("trial_price", price)))
+    except (TypeError, ValueError):
+        return None
+    limits = ((10, 600), (1, 1000), (0, 10_000_000))
+    return numbers if all(low <= n <= high for n, (low, high) in zip(numbers, limits)) else None
+
+
 @app.route("/api/classes", methods=["GET", "POST"])
 @studio_api(instructor=True)
 def classes_endpoint():
@@ -1121,13 +1131,11 @@ def classes_endpoint():
     if not title or not weekdays or not valid_start_time(start_time):
         conn.close()
         return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
-    try:
-        duration_min = int(data.get("duration_min", 50))
-        capacity = int(data.get("capacity", 4))
-        trial_price = int(data.get("trial_price", 25000))
-    except (TypeError, ValueError):
+    numbers = class_numbers(data, 50, 4, 25000)
+    if not numbers:
         conn.close()
-        return jsonify({"error": "수업 시간/정원/체험비는 숫자로 입력해 주세요."}), 400
+        return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
+    duration_min, capacity, trial_price = numbers
 
     allow_trial = 1 if data.get("allow_trial", True) else 0
     closed_dates = ",".join(sorted({x.strip() for x in str(data.get("closed_dates", "")).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}))
@@ -1137,7 +1145,7 @@ def classes_endpoint():
         INSERT INTO classes (studio_id, title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, one_off_date, is_active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """,
-        (studio["id"], title, weekdays, start_time, max(10, duration_min), max(1, capacity), allow_trial, max(0, trial_price), closed_dates, one_off_date),
+        (studio["id"], title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, one_off_date),
     )
     cid = cur.lastrowid
     conn.commit()
@@ -1171,6 +1179,15 @@ def class_detail(class_id):
         return jsonify({"ok": True})
 
     data = request.get_json(force=True)
+    numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
+    if not numbers:
+        conn.close()
+        return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
+    lock_for_write(conn)
+    c = get_owned(conn, "classes", class_id, g.studio["id"])
+    if not c:
+        conn.close()
+        return jsonify({"error": "수업을 찾을 수 없어요."}), 404
     weekdays = str(data.get("weekdays", c["weekdays"]))
     weekdays = ",".join(sorted({x.strip() for x in weekdays.split(",") if x.strip() in set("1234567")})) or c["weekdays"]
     closed_raw = str(data.get("closed_dates", c["closed_dates"]))
@@ -1179,6 +1196,15 @@ def class_detail(class_id):
     if not valid_start_time(start_time):
         conn.close()
         return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
+    if start_time != c["start_time"] or set(weekdays.split(",")) != set(c["weekdays"].split(",")):
+        expire_unpaid_trials(conn, g.studio["id"])
+        upcoming = conn.execute(
+            "SELECT 1 FROM trial_bookings WHERE class_id=? AND status IN ('REQUESTED', 'CONFIRMED') AND target_date>=?",
+            (class_id, date.today().isoformat()),
+        ).fetchone()
+        if upcoming:
+            conn.close()
+            return jsonify({"error": "진행 중인 체험 신청이 있어 요일·시간은 바꿀 수 없어요. 신청을 먼저 정리해 주세요."}), 409
     conn.execute(
         """
         UPDATE classes
@@ -1189,10 +1215,10 @@ def class_detail(class_id):
             str(data.get("title", c["title"])).strip() or c["title"],
             weekdays,
             start_time,
-            int(data.get("duration_min", c["duration_min"])),
-            int(data.get("capacity", c["capacity"])),
+            numbers[0],
+            numbers[1],
             1 if data.get("allow_trial", bool(c["allow_trial"])) else 0,
-            int(data.get("trial_price", c["trial_price"])),
+            numbers[2],
             closed_dates,
             1 if data.get("is_active", bool(c["is_active"])) else 0,
             class_id,
