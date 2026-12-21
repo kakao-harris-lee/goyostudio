@@ -37,10 +37,51 @@ def migrate_1_legacy_columns(conn):
         conn.execute("ALTER TABLE studios DROP COLUMN overdue_mode")
 
 
+DEFAULT_PASS_PRODUCTS = [
+    ("10회권", "BOTH", 10, None, 30, 220000),
+    ("20회권", "BOTH", 20, None, 60, 400000),
+    ("주 2회 정기권", "WEEKLY", None, 2, 30, 140000),
+    ("주 3회 정기권", "WEEKLY", None, 3, 30, 180000),
+    ("매일 자유 1개월", "PERIOD", None, None, 30, 200000),
+]
+
+
+def seed_default_products(conn, studio_id):
+    conn.executemany(
+        "INSERT INTO pass_products (studio_id, title, pass_type, total_count, weekly_limit, days, price, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [(studio_id, *product, order) for order, product in enumerate(DEFAULT_PASS_PRODUCTS, 1)],
+    )
+
+
+def migrate_2_pass_products(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pass_products (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            studio_id   INTEGER NOT NULL,
+            title       TEXT NOT NULL,
+            pass_type   TEXT NOT NULL,
+            total_count INTEGER,
+            weekly_limit INTEGER,
+            days        INTEGER NOT NULL,
+            price       INTEGER NOT NULL DEFAULT 0,
+            is_active   INTEGER NOT NULL DEFAULT 1,
+            sort_order  INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pass_products_studio ON pass_products(studio_id, is_active, sort_order)")
+    rows = conn.execute("SELECT id FROM studios WHERE id NOT IN (SELECT studio_id FROM pass_products)").fetchall()
+    for row in rows:
+        seed_default_products(conn, row["id"])
+
+
 # schema_sqlite.sql은 새 DB를 만들 때만 실행하는 최신 모양이다. 기존 DB는 마이그레이션만 실행하므로
 # 새 테이블·인덱스·컬럼은 스키마 파일과 마이그레이션 함수 양쪽에 적는다.
 # add_column은 1번이 다루는 버전 0 DB의 상태를 알 수 없어서 있다.
-MIGRATIONS = [migrate_1_legacy_columns]
+MIGRATIONS = [migrate_1_legacy_columns, migrate_2_pass_products]
 
 
 def backup_before_migration(conn, version):

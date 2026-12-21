@@ -13,7 +13,7 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (10개 테이블)
+│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (11개 테이블)
 │   └── baseline_v1.sql        # 버전 0 DB를 1번 마이그레이션 직전 모양으로 맞추는 고정 파일(고치지 않음)
 ├── backend/
 │   ├── requirements.txt       # Flask
@@ -56,6 +56,7 @@ python app.py
 - 현재 버전 확인: `sqlite3 backend/goyo.db "PRAGMA user_version"`
 - 스키마 파일 `db/schema_sqlite.sql`은 새 DB를 만들 때만 실행하며 버전을 최신 번호로 바로 맞춥니다. 기존 DB는 스키마 파일 없이 마이그레이션만 실행하고, 대기 중인 마이그레이션이 하나라도 있으면 실행 전에 같은 폴더에 `goyo.db.bak-v<현재 버전>-<YYYYMMDD>` 백업을 한 번 만듭니다(이미 있으면 건너뜀). 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요.
 - 1번 마이그레이션은 v4 이후 추가된 컬럼을 옛 DB에 채웁니다: `studios.password_hash`·`is_demo`, 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`), `studios.closed_dates`(스튜디오 전체 휴무일 CSV), `classes.one_off_date`(하루만 여는 수업의 날짜). 쓰이지 않던 `studios.overdue_mode`는 `DROP COLUMN`으로 지웁니다(없으면 건너뜀). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
+- 2번 마이그레이션은 `pass_products`(스튜디오별 수강권 상품) 테이블과 인덱스를 만들고, 상품이 하나도 없는 모든 스튜디오에 기본 상품 5종(10회권·20회권·주 2회·주 3회·매일 자유 1개월)을 넣습니다.
 - 구조 도입 이전(버전 0) 기존 DB는 어느 시점 코드로 만들어졌는지 몰라 테이블이 빠져 있을 수 있어, 1번 전에 `db/baseline_v1.sql`을 실행해 빠진 테이블을 채웁니다. 이 파일은 고치지 않습니다.
 - DB 버전이 코드가 아는 최신 번호보다 높으면(더 새 코드로 만든 DB) 시작하지 않고 오류를 냅니다.
 - 새 테이블·컬럼·인덱스 추가: `db/schema_sqlite.sql`(새 DB용)을 최신 모양으로 고치고, `backend/database.py`의 `MIGRATIONS` 목록 끝에 기존 DB를 같은 모양으로 올리는 함수를 더합니다. 양쪽에 모두 적어야 하며 스모크가 두 결과의 모양(테이블·컬럼·인덱스)을 비교합니다. 모양 비교는 컬럼·PK·FK·인덱스 정의를 보며 CHECK 제약은 잡지 못합니다. 인덱스가 걸린 컬럼을 지울 때는 인덱스를 먼저 지우세요.
@@ -95,7 +96,8 @@ cd backend && python smoke.py
 | 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장 |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개와 사진(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
-| 재등록 | `POST /api/renewals`, `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
+| 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
+| 재등록 | `POST /api/renewals`(`product_id`만 받음), `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지) |
 | 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 9종 + 커스텀 템플릿·원복·발송 기록 |
 
 - 모든 `/api/*` 요청은 `X-Studio-Code: <코드>` 헤더로 스튜디오를 지정합니다(개설·검색·로그인·로그아웃 제외). 강사 전용 엔드포인트는 해당 스튜디오 로그인 세션이 없으면 401 `{"error", "code": "AUTH_REQUIRED"}`이며 데모 스튜디오는 로그인 없이 허용됩니다. 다른 스튜디오의 id로 접근하면 404입니다.

@@ -1,11 +1,4 @@
 const WD_LABELS = { 1: '월', 2: '화', 3: '수', 4: '목', 5: '금', 6: '토', 7: '일' };
-const RENEWAL_OPTIONS = [
-  { key: 'BOTH:10:30:220000', label: '10회권 (30일 · 22만)', title: '10회권', pass_type: 'BOTH', add_count: 10, weekly_limit: null, add_days: 30, amount: 220000 },
-  { key: 'BOTH:20:60:400000', label: '20회권 (60일 · 40만)', title: '20회권', pass_type: 'BOTH', add_count: 20, weekly_limit: null, add_days: 60, amount: 400000 },
-  { key: 'WEEKLY:2:30:140000', label: '주 2회 (30일 · 14만)', title: '주 2회 정기권', pass_type: 'WEEKLY', add_count: null, weekly_limit: 2, add_days: 30, amount: 140000 },
-  { key: 'WEEKLY:3:30:180000', label: '주 3회 (30일 · 18만)', title: '주 3회 정기권', pass_type: 'WEEKLY', add_count: null, weekly_limit: 3, add_days: 30, amount: 180000 },
-  { key: 'PERIOD:0:30:200000', label: '매일 자유 (30일 · 20만)', title: '매일 자유 1개월', pass_type: 'PERIOD', add_count: null, weekly_limit: null, add_days: 30, amount: 200000 },
-];
 const TPL_VARS = [
   ['{name}', '회원명'], ['{studio}', '스튜디오'], ['{end_date}', '만료일'],
   ['{remain}', '잔여'], ['{status_label}', '상태'], ['{bank_info}', '계좌'],
@@ -67,7 +60,8 @@ const state = {
   lastCheckin: null,
   showChangeClass: false,
   showRenewalGuide: false,
-  renewalKey: RENEWAL_OPTIONS[0].key,
+  products: [],
+  renewalProductId: null,
   renewalPayMethod: 'TRANSFER',
   lastApprovalBanner: null,
   // trial mode
@@ -77,7 +71,7 @@ const state = {
   trialSymptoms: new Set(),
   trialResult: null,
   // register mode
-  regPass: '10회권',
+  regPass: '상담 후 결정',
   regSymptoms: new Set(),
   regSubmitted: null,
   // care
@@ -292,8 +286,10 @@ function showHome(forgetLast = true) {
 async function enterStudio(code, mode, studio = null) {
   code = String(code).trim().toLowerCase();
   state.studioCode = code;
+  let products;
   try {
     state.studio = studio || await api('/api/public/studio');
+    products = await api('/api/public/products');
   } catch (e) {
     if (state.studioCode !== code) return false;
     toast(e.message);
@@ -305,6 +301,7 @@ async function enterStudio(code, mode, studio = null) {
   state.trialSymptoms.clear();
   state.regSymptoms.clear();
   Object.assign(state, {
+    products, renewalProductId: null, regPass: '상담 후 결정',
     view: null, isInstructor: instructor, dashboard: null, about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
     trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
@@ -421,8 +418,12 @@ async function changeCheckinClass(logId, newClassId) {
   }
 }
 
+function selectedRenewalProduct() {
+  return state.products.find(p => p.id === state.renewalProductId) || state.products[0];
+}
+
 async function submitRenewalRequest(memberId) {
-  const opt = RENEWAL_OPTIONS.find(o => o.key === state.renewalKey) || RENEWAL_OPTIONS[0];
+  const opt = selectedRenewalProduct();
   const depositor_name = document.getElementById('renDepositor')?.value.trim() || '';
   try {
     const res = await api('/api/renewals', {
@@ -430,12 +431,7 @@ async function submitRenewalRequest(memberId) {
       body: JSON.stringify({
         member_id: memberId,
         phone_last4: state.lastCheckin?.member?.phone_last4,
-        pass_title: opt.title,
-        pass_type: opt.pass_type,
-        add_count: opt.add_count,
-        weekly_limit: opt.weekly_limit,
-        add_days: opt.add_days,
-        amount: opt.amount,
+        product_id: opt.id,
         payment_method: state.renewalPayMethod,
         depositor_name,
       }),
@@ -531,17 +527,18 @@ function renderQrView() {
           ${esc(s.instructor_name)} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.
         </div>`;
     } else if (canRenew && state.showRenewalGuide) {
-      const selOpt = RENEWAL_OPTIONS.find(o => o.key === state.renewalKey) || RENEWAL_OPTIONS[0];
+      const selOpt = selectedRenewalProduct();
       const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
-      renewalSection = `
+      renewalSection = !selOpt ? `
+        <div class="msg-box" style="margin-top:10px;">등록된 수강권이 없어요. 강사님께 문의해 주세요.</div>` : `
         <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage);">
           <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
           ${s.renewal_guide ? `<div class="tiny" style="margin-top:4px;">${esc(s.renewal_guide)}</div>` : ''}
           <label>희망 수강권 선택</label>
           <div class="chip-row">
-            ${RENEWAL_OPTIONS.map(o => `<button type="button" class="chip ${state.renewalKey === o.key ? 'active' : ''}" onclick="state.renewalKey='${o.key}';render()">${esc(o.label)}</button>`).join('')}
+            ${state.products.map(o => `<button type="button" class="chip ${selOpt.id === o.id ? 'active' : ''}" onclick="state.renewalProductId=${o.id};render()">${esc(`${o.title} (${o.days}일 · ${won(o.price)})`)}</button>`).join('')}
           </div>
-          ${renderPaymentButtons(selOpt.amount)}
+          ${renderPaymentButtons(selOpt.price)}
           <label>결제 수단</label>
           <div class="chip-row">
             ${methods.map(([v, l]) => `<button type="button" class="chip ${state.renewalPayMethod === v ? 'active' : ''}" onclick="state.renewalPayMethod='${v}';render()">${l}</button>`).join('')}
@@ -927,7 +924,7 @@ function renderRegisterView() {
         <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;render()">새 등록 카드 작성</button>
       </div>`;
   }
-  const passOpts = ['10회권', '주 2회 정기권', '주 3회 정기권', '매일 자유 1개월', '상담 후 결정'];
+  const wishedPasses = [...state.products.map(p => p.title), '상담 후 결정'];
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '최근 수술 이력'];
   return `
     <div class="card">
@@ -937,7 +934,7 @@ function renderRegisterView() {
       <label>이름 *</label><input id="regName" placeholder="예: 홍길동" />
       <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" />
       <label>희망 수강권</label>
-      <div class="chip-row">${passOpts.map(p => `<button type="button" class="chip ${state.regPass === p ? 'active' : ''}" onclick="state.regPass='${p}';render()">${p}</button>`).join('')}</div>
+      <div class="chip-row">${wishedPasses.map(p => `<button type="button" class="chip ${state.regPass === p ? 'active' : ''}" data-pass="${esc(p)}" onclick="state.regPass=this.dataset.pass;render()">${esc(p)}</button>`).join('')}</div>
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
       <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
@@ -991,18 +988,18 @@ function openConvertModal(trial) {
 
 async function submitConvertTrial() {
   const trial = state.modal.trial;
-  const opt = RENEWAL_OPTIONS.find(o => o.key === document.getElementById('convOpt').value) || RENEWAL_OPTIONS[0];
+  const opt = state.dashboard.products.find(p => p.id === Number(document.getElementById('convOpt').value));
+  if (!opt) {
+    toast('등록된 수강권이 없어요.');
+    return;
+  }
   const payment_method = document.getElementById('convPay').value;
   try {
     const res = await api(`/api/trials/${trial.id}/convert`, {
       method: 'POST',
       body: JSON.stringify({
-        pass_type: opt.pass_type,
-        total_count: opt.add_count,
-        weekly_limit: opt.weekly_limit,
-        title: opt.title,
-        days: opt.add_days,
-        amount: opt.amount,
+        product_id: opt.id,
+        amount: opt.price,
         payment_method,
       }),
     });
@@ -1012,7 +1009,7 @@ async function submitConvertTrial() {
       phone: res.member.phone,
       msg: renderTpl('RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
       cashNotice: res.cash_receipt_notice,
-      amount: opt.amount,
+      amount: opt.price,
     };
     toast(`${res.member.name}님이 정식 회원으로 전환됐어요!`);
     await loadDashboard();
@@ -1362,10 +1359,10 @@ function renderScheduleTab() {
 }
 
 // ---------- 강사: 회원 탭 ----------
-async function activateMember(memberId, pass_type, total_count, weekly_limit, days = 30) {
+async function activateMember(memberId, product_id) {
   await api(`/api/members/${memberId}/activate`, {
     method: 'POST',
-    body: JSON.stringify({ pass_type, total_count, weekly_limit, days }),
+    body: JSON.stringify({ product_id }),
   });
   toast('수강권이 부여되어 바로 출석할 수 있어요!');
   await loadDashboard();
@@ -1404,6 +1401,7 @@ function renderMembersTab() {
   const regMsg = renderTpl('REGISTER_LINK', 'soft');
   const q = state.memberQuery.trim().toLowerCase();
   const members = state.dashboard.members;
+  const activeProducts = state.dashboard.products.filter(p => p.is_active);
   const groupCount = g => (g === 'ALL' ? members.length : members.filter(m => memberGroup(m) === g).length);
   const chips = MEMBER_FILTERS.filter(([g]) => g === 'ALL' || g === state.memberFilter || groupCount(g))
     .map(([g, label]) => `<button class="chip ${state.memberFilter === g ? 'active' : ''}" onclick="state.memberFilter='${g}';render()">${label} ${groupCount(g)}</button>`).join('');
@@ -1428,10 +1426,7 @@ function renderMembersTab() {
         </div>
         <div class="btn-row">
           ${isPending ? `
-            <button class="btn primary xs" onclick="activateMember(${m.id},'BOTH',10,null,30)">10회권</button>
-            <button class="btn xs" onclick="activateMember(${m.id},'WEEKLY',null,2,30)">주 2회</button>
-            <button class="btn xs" onclick="activateMember(${m.id},'WEEKLY',null,3,30)">주 3회</button>
-            <button class="btn xs" onclick="activateMember(${m.id},'PERIOD',null,null,30)">매일 자유</button>` : `
+            ${activeProducts.map((p, i) => `<button class="btn ${i === 0 ? 'primary ' : ''}xs" onclick="activateMember(${m.id},${p.id})">${esc(p.title)}</button>`).join('')}` : `
             <button class="btn xs" onclick="extendMember(${m.id})">+연장</button>
             <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
           <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
@@ -2311,7 +2306,7 @@ function renderModal() {
           <div class="row"><strong>${esc(t.name)}님 본 등록 전환</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
           <div class="tiny" style="margin-top:4px;">체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.</div>
           <label>부여할 수강권</label>
-          <select id="convOpt">${RENEWAL_OPTIONS.map(o => `<option value="${o.key}">${esc(o.label)}</option>`).join('')}</select>
+          <select id="convOpt">${state.dashboard.products.filter(p => p.is_active).map(p => `<option value="${p.id}">${esc(`${p.title} (${p.days}일 · ${won(p.price)})`)}</option>`).join('')}</select>
           <label>결제 수단</label>
           <select id="convPay">
             <option value="TRANSFER">계좌이체</option>

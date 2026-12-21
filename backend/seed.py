@@ -1,5 +1,5 @@
 from datetime import date, datetime, timedelta
-from database import get_conn
+from database import get_conn, seed_default_products
 
 DEFAULT_TEMPLATES = [
     ("CARE_OVERDUE", "만료 임박 · 만료 후 방문", "soft",
@@ -129,6 +129,7 @@ def seed_demo_data(force=False):
         ),
     )
     seed_templates(conn, studio_id)
+    seed_default_products(conn, studio_id)
 
     # 반복 수업 시간표 (새벽/오전 연강/오후/저녁/주말)
     classes_data = [

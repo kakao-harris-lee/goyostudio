@@ -141,13 +141,27 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
 
-    _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 220000, "payment_method": "TRANSFER"})
+    _, products = call(c, "GET", "/api/public/products", code)
+    pid = {p["title"]: p["id"] for p in products}
+    _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
     check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", appr["cash_receipt_notice"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    _, fm = call(c, "POST", "/api/members", code, {"name": f"{label} 상품검증", "phone": "010-7777-9999", "pass_type": "BOTH", "total_count": 10})
+    other_pid = call(c, "GET", "/api/public/products", "studio-b" if code != "studio-b" else "studio-a")[1][0]["id"]
+    conn = database.get_conn()
+    conn.execute("INSERT INTO pass_products (studio_id, title, pass_type, total_count, days, price, is_active) SELECT studio_id, '비활성', 'BOTH', 5, 30, 1, 0 FROM pass_products WHERE id=?", (pid["10회권"],))
+    off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
+    conn.commit(); conn.close()
+    bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None)]
+    conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
+    _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
+    fr = forged["renewal"]
+    check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
+          bad == [400] * 4 and rows_after_bad == 0 and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
         conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
-        _, lr = call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "pass_type": "BOTH", "add_count": 10, "add_days": 30, "amount": 50000})
+        _, lr = call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "product_id": pid["10회권"]})
         _, la = call(c, "POST", f"/api/renewals/{lr['renewal']['id']}/approve", code)
         check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
     _, dm = call(c, "POST", "/api/members", code, {"name": f"{label} 휴면", "phone": "010-7777-2468", "pass_type": "BOTH", "total_count": 10})
@@ -159,7 +173,7 @@ def scenario(label, c, code, demo):
     checkin(c, code, member_id=dm["id"], phone_last4="2468", class_id=a, class_id_explicit=True)
     _, dash = call(c, "GET", "/api/dashboard", code)
     check(f"[{label}] 휴면 회원이 오늘 출석하면 할 일에 다시 나옴", any(m["id"] == dm["id"] for m in dash["care_list"]) and dash["counts"]["dormant"] == 0, dash["counts"])
-    _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "pass_type": "WEEKLY", "weekly_limit": 2, "add_days": 30, "amount": 50000})
+    _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "product_id": pid["주 2회 정기권"]})
 
     _, tpls = call(c, "GET", "/api/templates", code)
     tpl = next(t for t in tpls if t["code"] == "TRIAL_ACCEPT" and t["tone"] == "soft")
@@ -200,6 +214,7 @@ def migration_checks():
         conn.execute("ALTER TABLE studios DROP COLUMN closed_dates")
         conn.execute("ALTER TABLE classes DROP COLUMN one_off_date")
         conn.execute("DROP TABLE studio_photos")
+        conn.execute("DROP TABLE pass_products")
         conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
         conn.execute("PRAGMA user_version = 0")
         conn.commit()
@@ -213,6 +228,7 @@ def migration_checks():
               fresh_version == len(database.MIGRATIONS) == conn.execute("PRAGMA user_version").fetchone()[0]
               and db_shape(conn) == fresh_shape
               and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오"
+              and [r["title"] for r in conn.execute("SELECT title FROM pass_products WHERE studio_id = (SELECT id FROM studios WHERE code = 'old-one') ORDER BY sort_order")] == [p[0] for p in database.DEFAULT_PASS_PRODUCTS]
               and len(backups) == 1, (fresh_version, backups))
         conn.close()
 
@@ -241,6 +257,11 @@ def main():
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
     cb, st_b, _ = create_studio("studio-b", "스튜디오 비")
 
+    _, prods_a = call(ca, "GET", "/api/public/products", "studio-a")
+    _, dash_a = call(ca, "GET", "/api/dashboard", "studio-a")
+    check("새 스튜디오에 기본 상품 5종, 다른 스튜디오 상품은 목록에 없음",
+          [p["title"] for p in prods_a] == [p[0] for p in database.DEFAULT_PASS_PRODUCTS]
+          and len(dash_a["products"]) == 5 and not ({p["id"] for p in prods_a} & {p["id"] for p in call(cb, "GET", "/api/public/products", "studio-b")[1]}), prods_a)
     check("개설 201 + 공개 스튜디오 응답에 password_hash 없음", st_a == 201 and data_a["ok"] and "password_hash" not in data_a["studio"], data_a)
     dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok"})
     bad = [call(new_client(), "POST", "/api/studios", body={"name": "x", "code": cd, "password": pw})[0]

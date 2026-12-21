@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (10 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (11 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,3 +181,20 @@ CREATE TABLE IF NOT EXISTS studio_photos (
     created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS pass_products (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id   INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    pass_type   TEXT NOT NULL,                      -- 'BOTH' 횟수권 | 'WEEKLY' 주 N회 | 'PERIOD' 기간권
+    total_count INTEGER,                            -- BOTH만
+    weekly_limit INTEGER,                           -- WEEKLY만
+    days        INTEGER NOT NULL,
+    price       INTEGER NOT NULL DEFAULT 0,
+    is_active   INTEGER NOT NULL DEFAULT 1,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_pass_products_studio ON pass_products(studio_id, is_active, sort_order);

@@ -10,7 +10,7 @@ from functools import wraps
 from flask import Flask, Response, g, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_conn, init_db
+from database import get_conn, init_db, seed_default_products
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,6 +73,7 @@ OWNED_ROW_SQL = {
     "renewal_requests": "SELECT * FROM renewal_requests WHERE id=? AND studio_id=?",
     "attendance_logs": "SELECT * FROM attendance_logs WHERE id=? AND studio_id=?",
     "message_templates": "SELECT * FROM message_templates WHERE id=? AND studio_id=?",
+    "pass_products": "SELECT * FROM pass_products WHERE id=? AND studio_id=?",
 }
 
 
@@ -391,6 +392,18 @@ def pass_defaults_from_choice(pass_type, total_count=None, weekly_limit=None, ti
     return "BOTH", tc, None, (title or f"{tc}회권")
 
 
+@app.route("/api/public/products")
+@studio_api()
+def public_products():
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT id, title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = ? AND is_active = 1 ORDER BY sort_order, id",
+        (g.studio["id"],),
+    ).fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows])
+
+
 @app.route("/")
 def serve_index():
     return send_from_directory(FRONTEND_DIR, "index.html")
@@ -459,6 +472,7 @@ def create_studio():
         conn.close()
         return error_response("이미 사용 중인 스튜디오 코드예요.", 409)
     seed_templates(conn, cur.lastrowid)
+    seed_default_products(conn, cur.lastrowid)
     conn.commit()
     studio = conn.execute("SELECT * FROM studios WHERE id=?", (cur.lastrowid,)).fetchone()
     conn.close()
@@ -766,6 +780,11 @@ def dashboard():
         (studio["id"],),
     ).fetchall()
 
+    product_rows = conn.execute(
+        "SELECT * FROM pass_products WHERE studio_id = ? ORDER BY sort_order, id",
+        (studio["id"],),
+    ).fetchall()
+
     today_checkins = conn.execute(
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
@@ -798,6 +817,7 @@ def dashboard():
         "trial_bookings": [dict(t) for t in trial_rows],
         "classes": [dict(c) for c in classes_rows],
         "templates": [dict(tp) for tp in tpl_rows],
+        "products": [dict(p) for p in product_rows],
         "members": members,
     })
 
@@ -1395,6 +1415,12 @@ def convert_trial_to_member(trial_id):
     if t["converted_member_id"]:
         conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
+    product = None
+    if data.get("product_id") is not None:
+        product = get_owned(conn, "pass_products", data.get("product_id"), studio["id"])
+        if not product:
+            conn.close()
+            return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
 
     digits = re.sub(r"\D", "", t["phone"])
     last4 = digits[-4:]
@@ -1407,13 +1433,17 @@ def convert_trial_to_member(trial_id):
     )
     mid = cur.lastrowid
 
-    ptype, total_cnt, wlim, title = pass_defaults_from_choice(
-        data.get("pass_type", "BOTH"),
-        data.get("total_count", 10),
-        data.get("weekly_limit"),
-        data.get("title", ""),
-    )
-    days = int(data.get("days", 30))
+    if product:
+        ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
+        days = product["days"]
+    else:
+        ptype, total_cnt, wlim, title = pass_defaults_from_choice(
+            data.get("pass_type", "BOTH"),
+            data.get("total_count", 10),
+            data.get("weekly_limit"),
+            data.get("title", ""),
+        )
+        days = int(data.get("days", 30))
     amount = int(data.get("amount", 0))
     pay_method = str(data.get("payment_method", "TRANSFER")).upper()
     today_d = date.today()
@@ -1539,21 +1569,28 @@ def members_endpoint():
 @studio_api(instructor=True)
 def activate_member(member_id):
     data = request.get_json(silent=True) or {}
-    ptype, total_cnt, wlim, title = pass_defaults_from_choice(
-        data.get("pass_type", "BOTH"),
-        data.get("total_count", 10),
-        data.get("weekly_limit"),
-        data.get("title", ""),
-    )
-    days = int(data.get("days", 30))
-    today_d = date.today()
-    end_s = (today_d + timedelta(days=days)).isoformat()
-
     conn = get_conn()
     studio = g.studio
     if not get_owned(conn, "members", member_id, studio["id"]):
         conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
+    if data.get("product_id") is not None:
+        product = get_owned(conn, "pass_products", data.get("product_id"), studio["id"])
+        if not product:
+            conn.close()
+            return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
+        ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
+        days = product["days"]
+    else:
+        ptype, total_cnt, wlim, title = pass_defaults_from_choice(
+            data.get("pass_type", "BOTH"),
+            data.get("total_count", 10),
+            data.get("weekly_limit"),
+            data.get("title", ""),
+        )
+        days = int(data.get("days", 30))
+    today_d = date.today()
+    end_s = (today_d + timedelta(days=days)).isoformat()
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if p:
         conn.execute(
@@ -1658,22 +1695,18 @@ def create_renewal_request():
         conn.close()
         return jsonify({"error": "이미 재등록 확인 대기 중인 요청이 있어요."}), 409
 
-    try:
-        ptype, add_count, wlim, pass_title = pass_defaults_from_choice(
-            data.get("pass_type", "BOTH"),
-            data.get("add_count", 10),
-            data.get("weekly_limit"),
-            data.get("pass_title", ""),
-        )
-    except (TypeError, ValueError):
+    product_id = data.get("product_id")
+    product = None
+    if isinstance(product_id, int) and not isinstance(product_id, bool):
+        product = conn.execute(
+            "SELECT * FROM pass_products WHERE id = ? AND studio_id = ? AND is_active = 1", (product_id, studio["id"])
+        ).fetchone()
+    if not product:
         conn.close()
-        return jsonify({"error": "횟수는 숫자로 입력해 주세요."}), 400
-    try:
-        add_days = int(data.get("add_days", 30))
-        amount = int(data.get("amount", 0))
-    except (TypeError, ValueError):
-        conn.close()
-        return jsonify({"error": "기간과 금액은 숫자로 입력해 주세요."}), 400
+        return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
+    ptype, add_count, wlim, pass_title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
+    add_days = product["days"]
+    amount = product["price"]
     payment_method = str(data.get("payment_method") or "TRANSFER").upper()
     depositor_name = str(data.get("depositor_name") or m["name"]).strip()
     now_iso = datetime.now().isoformat(timespec="seconds")
@@ -1959,6 +1992,7 @@ def backup_json():
         "renewal_requests": [dict(r) for r in conn.execute("SELECT * FROM renewal_requests WHERE studio_id=?", (sid,)).fetchall()],
         "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=?", (sid,)).fetchall()],
         "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=?", (sid,)).fetchall()],
+        "pass_products": [dict(r) for r in conn.execute("SELECT * FROM pass_products WHERE studio_id=?", (sid,)).fetchall()],
         "photo_count": conn.execute("SELECT COUNT(*) FROM studio_photos WHERE studio_id=?", (sid,)).fetchone()[0],
     }
     conn.close()
