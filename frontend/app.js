@@ -1063,10 +1063,15 @@ async function reportRegisterPaid() {
   try {
     const res = await api(`/api/register/${r.member_id}/paid`, { method: 'POST', body: JSON.stringify({ phone: r.phone, depositor_name }) });
     state.regSubmitted = { ...r, paid_reported: true, depositor_name: res.depositor_name };
-    storeSet(studioKey('goyo_register'), state.regSubmitted);
+    storeSet(studioKey('goyo_register'), null);
     toast('입금 완료 알림을 보냈어요. 강사님 확인 후 등록됩니다.');
     render();
   } catch (e) {
+    if (e.status === 409 && e.message.includes('등록이 끝난')) {
+      state.regSubmitted = null;
+      storeSet(studioKey('goyo_register'), null);
+      render();
+    }
     toast(e.message);
   }
 }
@@ -1086,7 +1091,7 @@ async function submitRegisterCard() {
       body: JSON.stringify({ name, phone, emergency_contact, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
     });
     state.regSubmitted = { member_id: res.member.id, name, phone, product: res.product, payment_guide: res.payment_guide, paid_reported: false, depositor_name: '' };
-    storeSet(studioKey('goyo_register'), state.regSubmitted);
+    if (res.payment_guide) storeSet(studioKey('goyo_register'), state.regSubmitted);
     state.regSymptoms.clear();
     render();
   } catch (e) {

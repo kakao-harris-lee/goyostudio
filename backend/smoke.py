@@ -499,9 +499,17 @@ def register_payment_check(ca, cb):
     st, made = card("010-4040-5053", product_id=product["id"], preferred_pass="조작", price=1)
     mid = made["member"]["id"]
     paid = lambda phone, **extra: call(anon, "POST", f"/api/register/{mid}/paid", "studio-a", {"phone": phone, **extra})
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+    fails_before = fails()
     wrong = paid("010-0000-0000")[0]
-    ok = paid("01040405053", depositor_name="제3자")
+    counted = fails() - fails_before
+    too_long = paid("010-4040-5053", depositor_name="가" * 31)
+    no_product = call(anon, "POST", f"/api/register/{free['member']['id']}/paid", "studio-a", {"phone": "010-4040-5052"})
+    ok = paid("01040405053", depositor_name="   ")
     again = paid("010-4040-5053")[0]
+    _, done = card("010-4040-5054", product_id=product["id"])
+    call(ca, "POST", f"/api/members/{done['member']['id']}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})
+    approved_first = call(anon, "POST", f"/api/register/{done['member']['id']}/paid", "studio-a", {"phone": "010-4040-5054"})
     row = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == mid)
     _, looked = call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "5053", "member_id": mid})
     approve = call(ca, "POST", f"/api/members/{mid}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})[0]
@@ -510,10 +518,11 @@ def register_payment_check(ca, cb):
           rejected == [400] * 4 and no_member and free["payment_guide"] is None and free["product"] is None
           and st == 201 and made["payment_guide"]["price"] == 130000 and made["product"] == {"title": "등록결제용", "price": 130000}
           and row["preferred_product_id"] == product["id"] and row["preferred_pass"] == "등록결제용"
-          and wrong == 404 and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "제3자"} and again == 409
-          and row["register_depositor"] == "제3자" and row["register_paid_at"]
-          and not {"register_depositor", "register_paid_at", "preferred_product_id"} & set(looked["member"]) and "제3자" not in json.dumps(looked)
-          and approve == 200 and after_approve == 409, (rejected, free, made, wrong, ok, again, row, approve, after_approve))
+          and wrong == 404 and counted == 1 and too_long[0] == 400 and no_product[0] == 409 and approved_first[0] == 409 and "등록이 끝난" in approved_first[1]["error"]
+          and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "등록입금"} and again == 409
+          and row["register_depositor"] == "등록입금" and row["register_paid_at"]
+          and not {"register_depositor", "register_paid_at", "preferred_product_id"} & set(looked["member"])
+          and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
 
 
 def concurrent_approval_check():

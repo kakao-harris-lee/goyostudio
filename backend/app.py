@@ -55,6 +55,8 @@ WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
 TRIAL_SLOT_DAYS = 14
+DEPOSITOR_MAX = 30
+DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
@@ -337,6 +339,13 @@ def write_limited(kind):
             return response
         return wrapper
     return decorator
+
+
+def depositor_name_from(data, fallback):
+    provided = str(data.get("depositor_name") or "").strip()
+    if len(provided) > DEPOSITOR_MAX:
+        return None
+    return provided or fallback
 
 
 def build_payment_guide(studio, price):
@@ -1586,7 +1595,10 @@ def report_trial_paid(trial_id):
     if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"):
         conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
-    depositor = str(data.get("depositor_name") or t["name"]).strip()
+    depositor = depositor_name_from(data, t["name"])
+    if depositor is None:
+        conn.close()
+        return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     pay_status = "REFUND_NEEDED" if t["status"] in ("REJECTED", "CANCELLED", "EXPIRED") else "PAID_REPORTED"
     conn.execute(
         "UPDATE trial_bookings SET payment_status=?, depositor_name=?, updated_at=? WHERE id=? AND payment_status='UNPAID'",
@@ -1832,7 +1844,13 @@ def report_register_paid(member_id):
     if m["register_paid_at"]:
         conn.close()
         return jsonify({"error": "이미 입금 확인을 요청했어요."}), 409
-    depositor = str(data.get("depositor_name") or m["name"]).strip()
+    if not m["preferred_product_id"]:
+        conn.close()
+        return jsonify({"error": "수강권이 정해진 뒤에 입금 확인을 요청할 수 있어요."}), 409
+    depositor = depositor_name_from(data, m["name"])
+    if depositor is None:
+        conn.close()
+        return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     conn.execute(
         "UPDATE members SET register_paid_at=?, register_depositor=? WHERE id=?",
         (datetime.now().isoformat(timespec="seconds"), depositor, member_id),
@@ -2144,7 +2162,10 @@ def create_renewal_request():
     if payment_method not in PAYMENT_METHODS:
         conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
-    depositor_name = str(data.get("depositor_name") or m["name"]).strip()
+    depositor_name = depositor_name_from(data, m["name"])
+    if depositor_name is None:
+        conn.close()
+        return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     now_iso = datetime.now().isoformat(timespec="seconds")
 
     cur = conn.execute(
