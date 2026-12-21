@@ -432,7 +432,9 @@ def main():
     check("소개 저장 → 공개 about에 반영, 연락처·해시·정원 미노출, 체험 미운영 수업은 allow_trial 거짓",
           about["intro_tagline"] == "한 줄" and about["link_instagram"] == "https://instagram.com/a" and about["studio_guide"] == before["studio_guide"]
           and "010-7777-0000" not in about_text and "password_hash" not in about_text and "capacity" not in about_text and "closed_dates" not in about_text
-          and no_trial and no_trial[0]["allow_trial"] is False, about)
+          and no_trial and no_trial[0]["allow_trial"] is False
+          and about["products"] == [{k: v for k, v in p.items() if k != "id"} for p in call(new_client(), "GET", "/api/public/products", "studio-a")[1]]
+          and about["products"] and "비활성" not in about_text, about)
 
     today_iso = date.today().isoformat()
     call(ca, "PUT", f"/api/classes/{no_trial_class['id']}", "studio-a", {"closed_dates": today_iso})

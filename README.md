@@ -90,7 +90,7 @@ cd backend && python smoke.py
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개 |
 | 회원/등록 | `POST /api/register`, `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 등록 카드·승인·홀딩·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`(신청 연락처 필요), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기)·환불 완료·본 등록 전환 |
-| 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개와 사진(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
+| 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
 | 결제·현금영수증 | `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |

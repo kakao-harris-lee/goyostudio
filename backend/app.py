@@ -615,6 +615,10 @@ def public_about():
         (s["id"],),
     ).fetchall()
     photos = photo_ids(conn, s["id"])
+    products = conn.execute(
+        "SELECT title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = ? AND is_active = 1 ORDER BY sort_order, id",
+        (s["id"],),
+    ).fetchall()
     conn.close()
     today_iso = date.today().isoformat()
     week_start, week_end = week_bounds(date.today())
@@ -633,6 +637,7 @@ def public_about():
         "studio_guide": s["studio_guide"],
         "photos": photos,
         "classes": items,
+        "products": [dict(p) for p in products],
     })
 
 

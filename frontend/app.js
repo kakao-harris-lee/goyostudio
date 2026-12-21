@@ -624,6 +624,14 @@ const ABOUT_LINK = '<button class="btn xs" style="margin-bottom:10px;" onclick="
 const photoUrl = id => `/api/public/photos/${id}?studio=${encodeURIComponent(state.studioCode)}`;
 const aboutText = v => esc(v).replace(/\n/g, '<br/>');
 
+const ABOUT_PASS_TYPE_NOTES = {
+  BOTH: '횟수권 — 정해진 횟수를 기간 안에 써요',
+  WEEKLY: '주 N회권 — 매주 정해진 횟수까지 나와요',
+  PERIOD: '기간권 — 기간 안에 자유롭게 나와요',
+};
+
+const aboutProductCondition = p => (p.pass_type === 'BOTH' ? `${p.total_count}회 · ${p.days}일` : p.pass_type === 'WEEKLY' ? `주 ${p.weekly_limit}회 · ${p.days}일` : `${p.days}일 자유`);
+
 function renderAboutView() {
   const s = state.studio;
   const a = state.about;
@@ -656,6 +664,16 @@ function renderAboutView() {
               ${closedToday ? '<span class="badge b-over">이번 주 휴강</span>' : c.allow_trial ? `<span class="badge b-ok">체험 가능 · ${won(c.trial_price)}</span>` : ''}
             </div>`;
           }).join('')}
+        </div>`).join('')}
+    </div>` : ''}
+    ${a.products.length ? `
+    <div class="card">
+      <strong>수강권 · 요금</strong>
+      ${[...new Set(a.products.map(p => p.pass_type))].map(type => `<div class="tiny" style="margin-top:4px;">${ABOUT_PASS_TYPE_NOTES[type]}</div>`).join('')}
+      ${a.products.map(p => `
+        <div class="row" style="padding:6px 0;">
+          <span>${esc(p.title)}<div class="tiny">${esc(aboutProductCondition(p))}</div></span>
+          <span style="white-space:nowrap;">${won(p.price)}</span>
         </div>`).join('')}
     </div>` : ''}
     ${section('위치 · 주차 · 복장 안내', a.studio_guide)}
