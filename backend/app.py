@@ -8,7 +8,7 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
-from flask import Flask, Response, g, has_app_context, jsonify, request, send_from_directory, session
+from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_conn as open_conn, init_db, seed_default_products
@@ -103,6 +103,13 @@ def close_request_connections(_):
 def lock_for_write(conn):
     # 상태를 읽고 판단한 뒤 쓰는 사이에 같은 요청이 끼어들면 결제 줄이 두 번 생기므로, 읽기 전에 쓰기 잠금을 잡는다.
     conn.execute("BEGIN IMMEDIATE")
+
+
+def json_body():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(make_response(error_response("요청 형식이 올바르지 않아요.", 400)))
+    return data
 
 
 def parse_date(s):
@@ -1428,7 +1435,7 @@ def mark_trial_refunded(trial_id):
 @app.route("/api/trials/<int:trial_id>/decision", methods=["POST"])
 @studio_api(instructor=True)
 def decide_trial(trial_id):
-    data = request.get_json(force=True)
+    data = json_body()
     decision = str(data.get("decision", "")).upper()
     if decision not in ("CONFIRMED", "REJECTED", "ATTENDED", "NO_SHOW", "CANCELLED"):
         return jsonify({"error": "지원하지 않는 상태입니다."}), 400
@@ -1468,7 +1475,7 @@ def decide_trial(trial_id):
 @app.route("/api/trials/<int:trial_id>/convert", methods=["POST"])
 @studio_api(instructor=True)
 def convert_trial_to_member(trial_id):
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     conn = get_conn()
     lock_for_write(conn)
     studio = g.studio
@@ -1626,7 +1633,7 @@ def members_endpoint():
 @app.route("/api/members/<int:member_id>/activate", methods=["POST"])
 @studio_api(instructor=True)
 def activate_member(member_id):
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     conn = get_conn()
     lock_for_write(conn)
     studio = g.studio
@@ -1705,7 +1712,7 @@ def member_detail(member_id):
 @app.route("/api/members/<int:member_id>/extend", methods=["POST"])
 @studio_api(instructor=True)
 def extend_pass(member_id):
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     conn = get_conn()
     lock_for_write(conn)
     studio = g.studio
@@ -1769,9 +1776,7 @@ def validate_product(conn, studio_id, data, own_id=None):
 @app.route("/api/products", methods=["POST"])
 @studio_api(instructor=True)
 def create_product():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return error_response("요청 형식이 올바르지 않아요.", 400)
+    data = json_body()
     studio_id = g.studio["id"]
     conn = get_conn()
     values, error = validate_product(conn, studio_id, data)
@@ -1810,10 +1815,7 @@ def product_detail(product_id):
         conn.commit()
         conn.close()
         return jsonify({"ok": True})
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        conn.close()
-        return error_response("요청 형식이 올바르지 않아요.", 400)
+    data = json_body()
     is_active = data.get("is_active", bool(product["is_active"]))
     values, error = validate_product(conn, g.studio["id"], data, product_id)
     if not error and not isinstance(is_active, bool):
@@ -1839,9 +1841,7 @@ def product_detail(product_id):
 @app.route("/api/renewals", methods=["POST"])
 @studio_api()
 def create_renewal_request():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return error_response("요청 형식이 올바르지 않아요.", 400)
+    data = json_body()
     member_id = data.get("member_id")
     if not member_id:
         return jsonify({"error": "회원 정보가 필요해요."}), 400
@@ -1899,6 +1899,7 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
     today = date.today()
 
     if p:
+        status = "PAUSED" if p["status"] == "PAUSED" else "ACTIVE"
         end_d = parse_date(p["end_date"])
         base_d = end_d if end_d >= today else today
         new_end = (base_d + timedelta(days=add_days)).isoformat()
@@ -1907,18 +1908,18 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
             new_used = p["used_count"] if carry else 0
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
-                (title, new_total, new_used, new_end, p["id"]),
+                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                (title, new_total, new_used, new_end, status, p["id"]),
             )
         elif ptype == "WEEKLY":
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='WEEKLY', total_count=NULL, weekly_limit=?, end_date=?, status='ACTIVE' WHERE id=?",
-                (title, weekly_limit or 2, new_end, p["id"]),
+                "UPDATE passes SET title=?, pass_type='WEEKLY', total_count=NULL, weekly_limit=?, end_date=?, status=? WHERE id=?",
+                (title, weekly_limit or 2, new_end, status, p["id"]),
             )
         else:
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
-                (title, new_end, p["id"]),
+                "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                (title, new_end, status, p["id"]),
             )
     else:
         new_end = (today + timedelta(days=add_days)).isoformat()
@@ -1961,6 +1962,7 @@ def approve_renewal(renewal_id):
 @studio_api(instructor=True)
 def mark_cash_receipt_issued(payment_id):
     conn = get_conn()
+    lock_for_write(conn)
     payment = get_owned(conn, "payments", payment_id, g.studio["id"])
     if not payment:
         conn.close()

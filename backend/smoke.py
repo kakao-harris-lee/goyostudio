@@ -128,7 +128,7 @@ def scenario(label, c, code, demo):
     activated = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
     reg_lines = [(x["kind"], x["amount"], x["payment_method"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == reg["member"]["id"]]
     check(f"[{label}] 등록 승인: 결제 수단이 없거나 틀리면 400이고 수강권·결제 줄이 생기지 않음, 카드 승인은 REGISTER 한 줄(영수증 NONE)",
-          bad_pay == [400, 400] and no_pass["status"] == "PENDING" and act_again == 409 and reg_lines == [("REGISTER", 200000, "CARD", "NONE")], (bad_pay, no_pass, reg_lines))
+          bad_pay == [400, 400] and call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, [1])[0] == 400 and no_pass["status"] == "PENDING" and act_again == 409 and reg_lines == [("REGISTER", 200000, "CARD", "NONE")], (bad_pay, no_pass, reg_lines))
     check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED"
           and (act["member"]["pass"]["title"], act["member"]["pass"]["pass_type"]) == ("매일 자유 1개월", "PERIOD") and act_cross == 404, (pending, activated, act, act_cross))
 
@@ -233,8 +233,16 @@ def scenario(label, c, code, demo):
     ext_bad = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"]})[0]
     real_record_payment = goyo.record_payment
     goyo.record_payment = lambda *a, **k: 1 / 0
-    ext_boom = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER"})[0]
-    goyo.record_payment = real_record_payment
+    try:
+        ext_boom = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER"})[0]
+    finally:
+        goyo.record_payment = real_record_payment
+    ext_bodies = [call(c, "POST", f"/api/members/{xm['id']}/extend", code, body)[0] for body in ([1], "x", 5)]
+    _, pm = call(c, "POST", "/api/members", code, {"name": f"{label} 홀딩연장", "phone": "010-7777-6666", "pass_type": "BOTH", "total_count": 10})
+    call(c, "PUT", f"/api/members/{pm['id']}", code, {"pass_status": "PAUSED"})
+    pm_before = next(m for m in call(c, "GET", "/api/dashboard", code)[1]["members"] if m["id"] == pm["id"])
+    _, pm_ext = call(c, "POST", f"/api/members/{pm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "CARD"})
+    pm_end = (date.fromisoformat(pm_before["status"]["end_date"]) + timedelta(days=60)).isoformat()
     _, ext = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER", "add_count": 999, "add_days": 1})
     ext_end = date.fromisoformat(before["status"]["end_date"]) + timedelta(days=60)
     ext_lines = [(x["kind"], x["amount"], x["product_title"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]]
@@ -247,7 +255,9 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "CARD"})
     edge_lines = [(x["product_title"], x["payment_method"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]][1:]
     check(f"[{label}] 연장: 상품 값대로 반영(횟수 합산·기존 만료일 뒤 60일), 본문의 add_count 무시, EXTEND 한 줄, 결제 수단 없으면 400",
-          ext_bad == 400 and ext_boom == 500 and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
+          ext_bad == 400 and ext_boom == 500 and ext_bodies == [400] * 3
+          and (pm_ext["member"]["pass"]["status"], pm_ext["member"]["pass"]["total_count"], pm_ext["member"]["status"]["end_date"]) == ("PAUSED", pm_before["pass"]["total_count"] + 20, pm_end)
+          and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
           and ext_lines == [("EXTEND", 400000, "20회권", "NEEDED")]
           and edge_lines == [("경계 10만", "TRANSFER", "NEEDED"), ("경계 9만9999", "TRANSFER", "NONE"), ("20회권", "CARD", "NONE")]
           and pending_ext == 400 and reg2_after["status"]["state"] == "PENDING" and not [x for x in payments() if x["member_id"] == reg2["member"]["id"]],
