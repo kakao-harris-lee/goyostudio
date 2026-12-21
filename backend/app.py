@@ -1657,7 +1657,7 @@ def decide_trial(trial_id):
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
 
-    if t["status"] == "EXPIRED" and decision == "CONFIRMED":
+    if t["status"] == "EXPIRED":
         conn.close()
         return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     pay_status = t["payment_status"]

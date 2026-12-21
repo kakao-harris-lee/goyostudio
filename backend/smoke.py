@@ -423,7 +423,7 @@ def trial_expiry_check(ca):
           and remaining(paid_cls) == 2 and after[a1["booking"]["id"]]["status"] == "EXPIRED" and after[a1["booking"]["id"]]["expires_at"] is None
           and (late_paid["status"], late_paid["payment_status"]) == ("EXPIRED", "REFUND_NEEDED")
           and after[reported["booking"]["id"]]["status"] == "REQUESTED" and (after[c3["booking"]["id"]]["status"], after[c3["booking"]["id"]]["payment_status"]) == ("REQUESTED", "PAID_REPORTED")
-          and call(ca, "POST", f"/api/trials/{a1['booking']['id']}/decision", "studio-a", {"decision": "CONFIRMED"})[0] == 409 and status(a1["booking"]["id"])["status"] == "EXPIRED"
+          and [call(ca, "POST", f"/api/trials/{a1['booking']['id']}/decision", "studio-a", {"decision": x})[0] for x in ("CONFIRMED", "ATTENDED", "NO_SHOW", "REJECTED", "CANCELLED")] == [409] * 5 and status(a1["booking"]["id"])["status"] == "EXPIRED"
           and call(ca, "POST", f"/api/trials/{a1['booking']['id']}/convert", "studio-a", {})[0] == 409
           and a1["booking"]["id"] not in dash_ids and a2["booking"]["id"] in dash_ids and reported["booking"]["id"] in dash_ids,
           (a1, late_paid, after, full))
@@ -584,10 +584,11 @@ def main():
     bad_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "잘못", "one_off_date": "2026-02-30", "start_time": "15:00"})[0]
     _, sched = call(ca, "GET", f"/api/schedule?month={one_off_day:%Y-%m}", "studio-a")
     off_dates = {x["date"] for x in sched["sessions"] if x["class_id"] == one_off["id"]}
+    bad_create = call(ca, "POST", "/api/classes", "studio-a", {"title": "시간 오류", "weekdays": "1", "start_time": "25:00"})[0]
     bad_time = [call(ca, "PUT", f"/api/classes/{one_off['id']}", "studio-a", {"start_time": x})[0] for x in ("9:00", "25:00", "09:60")]
     time_kept = next(x["start_time"] for x in call(ca, "GET", "/api/classes", "studio-a")[1] if x["id"] == one_off["id"])
     check("일회성 수업은 월간 일정에서 그 날짜에만 나오고 없는 날짜는 400, 형식이 틀린 시작 시간 수정은 400이고 저장되지 않는다",
-          st_off == 201 and off_dates == {one_off_day.isoformat()} and bad_off == 400 and bad_time == [400] * 3 and time_kept == "15:00", (st_off, off_dates, bad_off, bad_time, time_kept))
+          st_off == 201 and off_dates == {one_off_day.isoformat()} and bad_off == 400 and bad_create == 400 and bad_time == [400] * 3 and time_kept == "15:00", (st_off, off_dates, bad_off, bad_time, time_kept))
     call(ca, "DELETE", f"/api/classes/{one_off['id']}", "studio-a")
 
     instructor_calls = [
