@@ -1298,7 +1298,7 @@ async function attendMember(memberId) {
   pendingActions.add(key);
   try {
     const res = await api('/api/attendance/manual', { method: 'POST', body: JSON.stringify({ member_id: memberId, date: state.roster.date, class_id: classId }) });
-    toast(res.check_status === 'NORMAL' ? '출석 처리했어요.' : res.message);
+    toast(res.check_status === 'OVERDUE_VISIT' ? '차감 없이 기록만 남겼어요. 수강권 상태를 확인해 주세요.' : '출석 처리했어요.');
     state.modal = null;
     renderModal();
     await loadDashboard();
@@ -1316,29 +1316,30 @@ function renderRosterCard() {
   const isToday = state.rosterBack === 0;
   const dayLabel = isToday ? '오늘' : `${Number(r.date.slice(5, 7))}/${Number(r.date.slice(8, 10))} (${'일월화수목금토'[d.getDay()]})`;
   const attendeeRows = list => list.map(x => `
-    <div class="row" style="padding:5px 0;">
-      <span>${esc(x.name)} <span class="tiny">(${esc(x.phone_last4)}) · ${esc(x.checked_at.slice(11, 16))}</span></span>
+    <div class="row" style="padding:4px 0; font-size:14px;">
+      <span>${esc(x.name)} <span class="tiny">(${esc(x.phone_last4)}) · ${x.checked_at.slice(0, 10) === r.date ? esc(x.checked_at.slice(11, 16)) : '나중에 추가'}</span></span>
       <span class="row-wrap">
         ${x.check_status === 'NORMAL' ? '' : `<span class="badge ${x.check_status === 'EXPIRING' ? 'b-warn' : x.check_status === 'MAKEUP_APPROVED' ? 'b-muted' : 'b-over'}">${esc(CHECK_LABELS[x.check_status] || x.check_status)}</span>`}
         <button class="btn xs" onclick='cancelAttendance(${x.log_id}, ${jsArg(x.name)})'>취소</button>
       </span>
     </div>`).join('');
+  const groupHead = (key, title, counts, action) => `
+    <div class="row flow-sum" ${state.rosterOpen.has(key) ? 'style="border-bottom:0; padding-bottom:4px;"' : ''} onclick="toggleRosterGroup(${jsArg(key)})">
+      <span style="font-size:14px;"><strong style="font-variant-numeric:tabular-nums;">${esc(title)}</strong> <span class="muted">· ${counts}</span></span>
+      ${action}
+    </div>`;
+  const groupBody = rows => `<div style="padding-bottom:8px; border-bottom:1px solid var(--line);">${rows}</div>`;
   const classRows = r.classes.map(k => `
-    <div class="row flow-sum" onclick="toggleRosterGroup(${k.id})">
-      <span><strong>${esc(k.start_time)} ${esc(k.title)}</strong> · 출석 ${k.attendees.length}명${k.trials.length ? ` · 체험 ${k.trials.length}명` : ''}</span>
-      <button class="btn xs" onclick="event.stopPropagation();openAttendModal(${k.id})">＋ 출석 추가</button>
-    </div>
-    ${state.rosterOpen.has(k.id) ? `
+    ${groupHead(k.id, `${k.start_time} ${k.title}`, `출석 ${k.attendees.length}명${k.trials.length ? ` · 체험 ${k.trials.length}명` : ''}`, `<button class="btn xs" onclick="event.stopPropagation();openAttendModal(${k.id})">＋ 출석 추가</button>`)}
+    ${state.rosterOpen.has(k.id) ? groupBody(`
       ${attendeeRows(k.attendees)}
-      ${k.trials.map(n => `<div class="row" style="padding:5px 0;"><span>${esc(n)}</span><span class="badge b-info">체험</span></div>`).join('')}
-      ${k.attendees.length || k.trials.length ? '' : '<div class="tiny" style="padding:5px 0;">아직 출석한 사람이 없어요.</div>'}` : ''}`).join('');
+      ${k.trials.map(n => `<div class="row" style="padding:4px 0; font-size:14px;"><span>${esc(n)}</span><span class="badge b-info">체험</span></div>`).join('')}
+      ${k.attendees.length || k.trials.length ? '' : '<div class="tiny" style="padding:4px 0;">아직 출석한 사람이 없어요</div>'}`) : ''}`).join('');
   const others = r.others.length ? `
-    <div class="row flow-sum" onclick="toggleRosterGroup('others')">
-      <span><strong>자율/기타</strong> · 출석 ${r.others.length}명</span>
-    </div>
-    ${state.rosterOpen.has('others') ? attendeeRows(r.others) : ''}` : '';
+    ${groupHead('others', '자율/기타', `출석 ${r.others.length}명`, '')}
+    ${state.rosterOpen.has('others') ? groupBody(attendeeRows(r.others)) : ''}` : '';
   return `
-    <div class="card">
+    <div class="card wide">
       <div class="row">
         <strong>${isToday ? '오늘 수업' : '지난 수업'}</strong>
         <span class="row-wrap">
