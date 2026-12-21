@@ -161,10 +161,17 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "CONFIRMED"})
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t4id}/refunded", code)
+    st5, t5 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "미확정환불"})
+    t5id = t5["booking"]["id"]
+    call(c, "POST", f"/api/trials/{t5id}/paid", code, {"phone": "010-9999-1020"})
+    call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})
+    call(c, "POST", f"/api/trials/{t5id}/decision", code, {"decision": "REJECTED"})
+    call(c, "POST", f"/api/trials/{t5id}/refunded", code)
+    unconfirmed_lines = [(x["kind"], x["amount"]) for x in payments() if x["trial_booking_id"] == t5id]
     trial_lines = [(x["kind"], x["amount"], x["payment_method"], x["member_id"], x["member_name"], x["cash_receipt_status"]) for x in payments() if x["trial_booking_id"] == t4id]
     check(f"[{label}] 체험비: 확정 때 TRIAL 한 줄, 환불 완료 때 같은 금액의 음수 한 줄(합계 0)",
           len(trial_lines) == 2 and trial_lines[0][0] == "TRIAL" and trial_lines[0][1] > 0 and trial_lines[1][1] == -trial_lines[0][1]
-          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE", trial_lines)
+          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unconfirmed_lines == [("REGISTER", 220000)], (trial_lines, unconfirmed_lines))
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     _, appr = call(c, "POST", f"/api/renewals/{ren['renewal']['id']}/approve", code)
@@ -183,12 +190,13 @@ def scenario(label, c, code, demo):
     off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
     conn.commit(); conn.close()
     off_listed = off_pid in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
+    bad_method = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "payment_method": "bitcoin"})[0]
     bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20, True)]
     conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
     fr = forged["renewal"]
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
-          bad == [400] * 8 and rows_after_bad == 0 and not off_listed
+          bad == [400] * 8 and bad_method == 400 and rows_after_bad == 0 and not off_listed
           and [call(c, "POST", "/api/renewals", code, body)[0] for body in ([1], "x")] == [400, 400]
           and {call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20)} == {404}
           and {call(c, "POST", f"/api/trials/{t3['booking']['id']}/convert", code, {"product_id": x})[0] for x in (other_pid, off_pid, [1], 10**20)} == {404} and (fr["add_count"], fr["amount"], fr["add_days"], fr["pass_type"], fr["pass_title"]) == (20, 400000, 60, "BOTH", "20회권"), (bad, rows_after_bad, fr))
@@ -229,9 +237,20 @@ def scenario(label, c, code, demo):
     _, ext = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER", "add_count": 999, "add_days": 1})
     ext_end = date.fromisoformat(before["status"]["end_date"]) + timedelta(days=60)
     ext_lines = [(x["kind"], x["amount"], x["product_title"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]]
+    _, reg2 = call(c, "POST", "/api/register", code, {"name": f"{label} 대기연장", "phone": "010-6666-8888", "privacy_agreed": True, "liability_agreed": True})
+    pending_ext = call(c, "POST", f"/api/members/{reg2['member']['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER"})[0]
+    reg2_after = next(m for m in call(c, "GET", "/api/dashboard", code)[1]["members"] if m["id"] == reg2["member"]["id"])
+    for title, price in (("경계 10만", 100000), ("경계 9만9999", 99999)):
+        _, prod = call(c, "POST", "/api/products", code, {**base, "title": title, "price": price})
+        call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": prod["id"], "payment_method": "TRANSFER"})
+    call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "CARD"})
+    edge_lines = [(x["product_title"], x["payment_method"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]][1:]
     check(f"[{label}] 연장: 상품 값대로 반영(횟수 합산·기존 만료일 뒤 60일), 본문의 add_count 무시, EXTEND 한 줄, 결제 수단 없으면 400",
           ext_bad == 400 and ext_boom == 500 and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
-          and ext_lines == [("EXTEND", 400000, "20회권", "NEEDED")], (ext_bad, ext, ext_lines))
+          and ext_lines == [("EXTEND", 400000, "20회권", "NEEDED")]
+          and edge_lines == [("경계 10만", "TRANSFER", "NEEDED"), ("경계 9만9999", "TRANSFER", "NONE"), ("20회권", "CARD", "NONE")]
+          and pending_ext == 400 and reg2_after["status"]["state"] == "PENDING" and not [x for x in payments() if x["member_id"] == reg2["member"]["id"]],
+          (ext_bad, ext, ext_lines, edge_lines, pending_ext))
     call(c, "DELETE", f"/api/members/{dm2['id']}", code)
     kept = [x for x in payments() if x["member_name"] == f"{label} 삭제상품"]
     check(f"[{label}] 회원을 삭제해도 결제 줄은 남고 member_id만 NULL", len(kept) == 1 and kept[0]["member_id"] is None, kept)

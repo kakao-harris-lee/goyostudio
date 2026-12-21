@@ -1411,7 +1411,7 @@ def mark_trial_refunded(trial_id):
         "UPDATE trial_bookings SET payment_status='REFUNDED', updated_at=? WHERE id=?",
         (datetime.now().isoformat(timespec="seconds"), trial_id),
     )
-    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL'", (trial_id,)).fetchone():
+    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL' AND amount > 0", (trial_id,)).fetchone():
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", -t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
@@ -1710,9 +1710,10 @@ def extend_pass(member_id):
     if not member:
         conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
-    if not conn.execute("SELECT 1 FROM passes WHERE member_id=?", (member_id,)).fetchone():
+    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if not current or current["status"] == "PENDING":
         conn.close()
-        return jsonify({"error": "no_pass"}), 404
+        return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 400
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
         conn.close()
@@ -1863,7 +1864,10 @@ def create_renewal_request():
     ptype, add_count, wlim, pass_title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     add_days = product["days"]
     amount = product["price"]
-    payment_method = str(data.get("payment_method") or "TRANSFER").upper()
+    payment_method = data.get("payment_method") or "TRANSFER"
+    if payment_method not in PAYMENT_METHODS:
+        conn.close()
+        return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     depositor_name = str(data.get("depositor_name") or m["name"]).strip()
     now_iso = datetime.now().isoformat(timespec="seconds")
 
