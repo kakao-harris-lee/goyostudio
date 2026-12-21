@@ -1546,7 +1546,7 @@ function renderCareTab() {
         </div>
         ${state.rejectTrialId === t.id ? `
           <div class="msg-box" style="margin-top:8px;">
-            <div class="tiny">거절 사유 선택</div>
+            <div class="tiny">거절 사유 선택 · 수강생 화면에 보여요</div>
             <div class="chip-row">
               ${['정원 마감', '일정 불가', '다른 시간 제안'].map(r => `<button class="chip ${state.rejectReason === r ? 'active' : ''}" onclick="state.rejectReason='${r}';render()">${r}</button>`).join('')}
             </div>

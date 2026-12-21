@@ -583,16 +583,24 @@ def trial_cleanup_check(ca):
     busy, idle = mk("삭제 막기"), mk("삭제 허용")
     pending = book(busy, "삭제 대기", "010-7171-0001")
     blocked = call(ca, "DELETE", f"/api/classes/{busy}", "studio-a")
+    reported_cls = mk("입금 보고만 된 수업")
+    reported = book(reported_cls, "보고 출석", "010-7171-0008")
+    call(anon, "POST", f"/api/trials/{reported}/paid", "studio-a", {"phone": "010-7171-0008"})
+    call(ca, "POST", f"/api/trials/{reported}/decision", "studio-a", {"decision": "ATTENDED"})
+    blocked_reported = call(ca, "DELETE", f"/api/classes/{reported_cls}", "studio-a")[0]
     allowed = call(ca, "DELETE", f"/api/classes/{idle}", "studio-a")[0]
     check("수업 삭제: 진행 중인 체험 신청이 있으면 409이고 신청은 남고, 없으면 삭제된다",
-          blocked[0] == 409 and "중지" in blocked[1]["error"] and status(pending, "010-7171-0001")[0] == 200 and allowed == 200, (blocked, allowed))
+          blocked[0] == 409 and "중지" in blocked[1]["error"] and blocked_reported == 409 and status(pending, "010-7171-0001")[0] == 200 and allowed == 200, (blocked, allowed))
 
     done, waiting = book(busy, "내리기 완료", "010-7171-0002"), book(busy, "내리기 대기", "010-7171-0003")
-    call(ca, "POST", f"/api/trials/{done}/decision", "studio-a", {"decision": "ATTENDED"})
+    call(anon, "POST", f"/api/trials/{done}/paid", "studio-a", {"phone": "010-7171-0002"})
+    for decision in ("CONFIRMED", "ATTENDED"):
+        call(ca, "POST", f"/api/trials/{done}/decision", "studio-a", {"decision": decision})
+    call(ca, "POST", f"/api/trials/{waiting}/decision", "studio-a", {"decision": "ATTENDED"})
     closed = call(ca, "POST", f"/api/trials/{done}/close", "studio-a")[0]
     not_attended = call(ca, "POST", f"/api/trials/{waiting}/close", "studio-a")[0]
     conn = database.get_conn(); kept = conn.execute("SELECT status FROM trial_bookings WHERE id=?", (done,)).fetchone()[0]; conn.close()
-    check("체험 내리기: 출석한 건만 내려져 대시보드에서 빠지고 상태는 그대로다",
+    check("체험 내리기: 입금이 확인된 출석 건만 내려져 대시보드에서 빠지고 상태는 그대로다",
           closed == 200 and not_attended == 409 and done not in dash() and waiting in dash() and kept == "ATTENDED", (closed, not_attended, kept))
 
     paid, late = book(busy, "취소 입금", "010-7171-0004"), book(busy, "취소 지각", "010-7171-0005")
