@@ -27,7 +27,7 @@
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) — 빌드 도구 없이 정적 서빙
-- **DB:** 로컬 `db/schema_sqlite.sql`, 배포용 `db/schema_postgres.sql` 동기화 유지 (10개 테이블)
+- **DB:** `db/schema_sqlite.sql` (10개 테이블)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. 프론트엔드 동적 문자열은 `esc()`로 이스케이프.
 - **환경 분리:** 스키마 변경 시 `README.md`에 기존 `goyo.db` 재생성/마이그레이션 방법을 명시한다.
 

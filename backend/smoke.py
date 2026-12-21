@@ -176,6 +176,59 @@ def snapshot(c, code):
     return data
 
 
+def table_shape(conn, table):
+    return {(r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def migration_checks():
+    scenario_db = database.DB_PATH
+    old_migrations = list(database.MIGRATIONS)
+    try:
+        fresh = os.path.join(TMP_DIR, "fresh.db")
+        database.DB_PATH = fresh
+        database.init_db()
+        conn = database.get_conn()
+        fresh_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        fresh_studios, fresh_classes = table_shape(conn, "studios"), table_shape(conn, "classes")
+        conn.execute("ALTER TABLE studios ADD COLUMN overdue_mode TEXT NOT NULL DEFAULT 'x'")
+        conn.execute("ALTER TABLE studios DROP COLUMN closed_dates")
+        conn.execute("ALTER TABLE classes DROP COLUMN one_off_date")
+        conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
+        conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+        conn.close()
+
+        database.init_db()
+        database.init_db()
+        conn = database.get_conn()
+        backups = [f for f in os.listdir(TMP_DIR) if f.startswith("fresh.db.bak-v0-")]
+        check("옛 DB 올리기: 최신 버전, 새 DB와 같은 모양, 기존 행 유지, 백업 생성",
+              fresh_version == len(database.MIGRATIONS) == conn.execute("PRAGMA user_version").fetchone()[0]
+              and table_shape(conn, "studios") == fresh_studios and table_shape(conn, "classes") == fresh_classes
+              and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오"
+              and len(backups) == 1, (fresh_version, backups))
+        conn.close()
+
+        def failing(c):
+            c.execute("ALTER TABLE studios ADD COLUMN doomed TEXT")
+            raise ValueError("boom")
+
+        database.MIGRATIONS.append(failing)
+        raised = False
+        try:
+            database.init_db()
+        except ValueError:
+            raised = True
+        conn = database.get_conn()
+        check("마이그레이션 실패 시 예외 전파, 버전 유지, 변경 롤백",
+              raised and conn.execute("PRAGMA user_version").fetchone()[0] == len(old_migrations)
+              and "doomed" not in {c[0] for c in table_shape(conn, "studios")}, raised)
+        conn.close()
+    finally:
+        database.MIGRATIONS[:] = old_migrations
+        database.DB_PATH = scenario_db
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
@@ -356,6 +409,8 @@ def main():
     goyo.SIGNUP_LOG.clear()
     made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
+
+    migration_checks()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")

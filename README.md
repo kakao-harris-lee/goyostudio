@@ -13,8 +13,7 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   ├── schema_sqlite.sql      # 로컬 실행용 SQLite 스키마 (10개 테이블)
-│   └── schema_postgres.sql    # Supabase / PostgreSQL 배포용 스키마 (10개 테이블)
+│   └── schema_sqlite.sql      # SQLite 스키마, 항상 최신 모양 (10개 테이블)
 ├── backend/
 │   ├── requirements.txt       # Flask
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
@@ -50,17 +49,14 @@ python app.py
 - 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 코드+비밀번호 로그인)
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
-### 기존 `goyo.db` 보정 (v4 → v4.1)
-서버를 띄우면 `init_db()`가 `studios`에 `password_hash`, `is_demo` 컬럼을 자동으로 추가하고 `goyo-jeju`를 데모(`is_demo=1`)로 표시합니다. 여러 번 실행해도 결과는 같고 기존 회원·출석 행은 유지됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 기존 `goyo-jeju`에 쌓은 데이터를 보존해야 하면 실행 전에 `backend/goyo.db`를 복사해 두세요. 데모가 아닌 스튜디오는 건드리지 않습니다. v4 DB를 처음 보정할 때는 같은 폴더에 `goyo.db.bak-v4-<YYYYMMDD>` 백업을 자동으로 만듭니다(이미 있으면 덮어쓰지 않음). 이 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
+### 스키마 변경과 마이그레이션
+서버를 띄우면 `init_db()`가 `backend/goyo.db`를 자동으로 최신 모양으로 맞춥니다. 적용한 마이그레이션 번호는 DB의 `PRAGMA user_version`에 저장되고, 현재 번호보다 큰 것만 순서대로 한 번씩 실행합니다. 번호 하나는 한 트랜잭션이라 중간에 실패하면 그 번호는 되돌려지고 서버 시작이 오류로 멈춥니다. SQLite 3.35 이상이 필요합니다.
 
-### 기존 `goyo.db` 보정 (v4.2 → v4.3)
-서버를 띄우면 `init_db()`가 `studios`에 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`)를 자동으로 추가하고 `studio_photos` 테이블(소개 사진)을 만듭니다. 여러 번 실행해도 결과는 같고 기존 행은 바뀌지 않습니다.
-
-### 기존 `goyo.db` 보정 (overdue_mode 삭제)
-서버를 띄우면 `init_db()`가 쓰이지 않던 `studios.overdue_mode` 컬럼을 `ALTER TABLE ... DROP COLUMN`으로 지웁니다(SQLite 3.35 이상 필요). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수로 쓰이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
-
-### 기존 `goyo.db` 보정 (일회성 수업·스튜디오 휴무일)
-서버를 띄우면 `init_db()`가 `classes.one_off_date`(하루만 여는 수업의 날짜, 비어 있으면 요일 반복)와 `studios.closed_dates`(스튜디오 전체 휴무일, `YYYY-MM-DD` CSV) 컬럼을 자동으로 추가합니다. 여러 번 실행해도 결과는 같고 기존 행은 바뀌지 않습니다.
+- 현재 버전 확인: `sqlite3 backend/goyo.db "PRAGMA user_version"`
+- 새 DB는 `db/schema_sqlite.sql`로 만들고 버전을 최신 번호로 바로 맞춥니다. 기존 DB는 대기 중인 마이그레이션이 하나라도 있으면 실행 전에 같은 폴더에 `goyo.db.bak-v<현재 버전>-<YYYYMMDD>` 백업을 한 번 만듭니다(이미 있으면 건너뜀). 백업에는 회원 개인정보가 들어 있으니 보정이 잘 됐는지 확인한 뒤 지우세요.
+- 1번 마이그레이션은 v4 이후 추가된 컬럼을 옛 DB에 채웁니다: `studios.password_hash`·`is_demo`, 소개 컬럼 6개(`intro_tagline`, `intro_studio`, `intro_instructor`, `link_instagram`, `link_kakao`, `link_map`), `studios.closed_dates`(스튜디오 전체 휴무일 CSV), `classes.one_off_date`(하루만 여는 수업의 날짜). 쓰이지 않던 `studios.overdue_mode`는 `DROP COLUMN`으로 지웁니다(없으면 건너뜀). 이제 `grace_days`가 만료 후 남은 횟수를 이어 주는 유예 일수이며, 넘기면 재등록 승인 때 남은 횟수가 소멸합니다.
+- 새 마이그레이션 추가: `db/schema_sqlite.sql`을 최신 모양으로 고치고, `backend/database.py`의 `MIGRATIONS` 목록 끝에 기존 DB를 같은 모양으로 올리는 함수를 더합니다. 컬럼 추가는 `add_column()`으로 쓰세요(스키마 파일이 같은 시작에서 테이블을 이미 최신으로 만들었을 수 있어 있으면 건너뜁니다).
+- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
 
 ### 비밀번호 재설정 (운영자)
 ```bash
