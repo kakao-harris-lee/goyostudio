@@ -1307,7 +1307,7 @@ def checkin():
 
     today = date.today()
     today_iso = today.isoformat()
-    if studio["is_demo"] and re.match(r"^\d{2}:\d{2}$", debug_time):
+    if studio["is_demo"] and valid_start_time(debug_time):
         check_hhmm = debug_time
         now_iso = f"{today_iso}T{debug_time}:00"
         now_dt = datetime.fromisoformat(now_iso)
