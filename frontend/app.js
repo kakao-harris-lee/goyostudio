@@ -307,7 +307,7 @@ async function enterStudio(code, mode, studio = null) {
   Object.assign(state, {
     view: null, isInstructor: instructor, dashboard: null, about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
-    trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
+    trialDate: null, selectedTrialSlot: null, regSubmitted: null, msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
   storeSet(LAST_STUDIO_KEY, code);
   storeSet(RECENT_STUDIOS_KEY, [{ code, name: state.studio.name }, ...recentStudios().filter(r => r.code !== code)].slice(0, 5));
