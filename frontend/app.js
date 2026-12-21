@@ -34,7 +34,7 @@ function recentStudios() {
 
 function loadStoredTrial() {
   const saved = storeGet(studioKey('goyo_trial'));
-  if (saved?.booking?.id && saved.payment_guide) return saved;
+  if (saved?.booking?.id && saved.payment_guide && saved.phone) return saved;
   storeSet(studioKey('goyo_trial'), null);
   return null;
 }
@@ -928,8 +928,8 @@ async function submitTrialBooking() {
         name, phone, memo, privacy_agreed, liability_agreed,
       }),
     });
-    state.trialResult = res;
-    storeSet(studioKey('goyo_trial'), res);
+    state.trialResult = { ...res, phone, memo };
+    storeSet(studioKey('goyo_trial'), state.trialResult);
     state.trialSymptoms.clear();
     await loadTrialSlots();
     render();
@@ -943,9 +943,10 @@ async function reportTrialPaid(trialId) {
   try {
     const res = await api(`/api/trials/${trialId}/paid`, {
       method: 'POST',
-      body: JSON.stringify({ phone: state.trialResult.booking.phone, depositor_name }),
+      body: JSON.stringify({ phone: state.trialResult.phone, depositor_name }),
     });
     state.trialResult.booking = { ...state.trialResult.booking, ...res.booking };
+    state.trialResult.depositor_name = depositor_name || state.trialResult.booking.name;
     storeSet(studioKey('goyo_trial'), state.trialResult);
     toast(res.booking.payment_status === 'REFUND_NEEDED'
       ? '이미 취소된 신청이라 환불 대상으로 접수했어요.'
@@ -962,7 +963,7 @@ async function refreshTrialStatus() {
   try {
     const res = await api(`/api/trials/${stored.id}/status`, {
       method: 'POST',
-      body: JSON.stringify({ phone: stored.phone }),
+      body: JSON.stringify({ phone: state.trialResult.phone }),
     });
     state.trialResult.booking = { ...stored, ...res.booking };
     storeSet(studioKey('goyo_trial'), state.trialResult);
@@ -970,6 +971,18 @@ async function refreshTrialStatus() {
     if (e.status !== 404) { toast(e.message); return; }
     state.trialResult = null;
     storeSet(studioKey('goyo_trial'), null);
+  }
+}
+
+async function lookupTrial() {
+  const phone = document.getElementById('trLookupPhone').value.trim();
+  try {
+    const res = await api('/api/trials/lookup', { method: 'POST', body: JSON.stringify({ phone }) });
+    state.trialResult = { ...res, phone, memo: '' };
+    storeSet(studioKey('goyo_trial'), state.trialResult);
+    render();
+  } catch (e) {
+    toast(e.message);
   }
 }
 
@@ -1003,7 +1016,7 @@ function renderTrialView() {
           ${renderPaymentButtons(pg.price, pg.bank_info)}
           ${reported ? `
             <div class="notice-box" style="margin-top:8px;">
-              입금자명 <strong>${esc(b.depositor_name)}</strong>으로 확인 요청되었습니다.<br/>
+              ${state.trialResult.depositor_name ? `입금자명 <strong>${esc(state.trialResult.depositor_name)}</strong>으로 ` : ''}확인 요청되었습니다.<br/>
               ${esc(s.instructor_name)} 확인 후 문자로 확정 안내를 드려요!
             </div>` : `
             ${expiresText ? `<div class="tiny" style="margin-top:8px;">${esc(expiresText)}까지 입금 확인 요청이 없으면 신청이 자동으로 취소돼요</div>` : ''}
@@ -1011,6 +1024,7 @@ function renderTrialView() {
             <input id="trDepositor" value="${esc(b.name)}" />
             <button class="btn primary block" style="margin-top:10px;" onclick="reportTrialPaid(${b.id})">입금 완료했어요</button>`}`}
         </div>
+        ${b.status === 'ATTENDED' ? `<button class="btn primary block" style="margin-top:10px;" onclick="setMode('register')">이어서 등록 카드 작성</button>` : ''}
         <button class="btn block" style="margin-top:10px;" onclick="state.trialResult=null;state.selectedTrialSlot=null;storeSet(studioKey('goyo_trial'),null);render()">${expired ? '다시 신청하기' : '다른 체험 신청하기'}</button>
       </div>`;
   }
@@ -1042,6 +1056,13 @@ function renderTrialView() {
 
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '운동 처음'];
   return `
+    <div class="card">
+      <div class="tiny">이미 신청하셨나요?</div>
+      <div class="row" style="gap:8px; margin-top:6px;">
+        <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" inputmode="tel" onkeydown="if(event.key==='Enter')lookupTrial()" />
+        <button class="btn sm" onclick="lookupTrial()">신청 내역 찾기</button>
+      </div>
+    </div>
     <div class="card">
       <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(s.name)} · 1회 체험 신청</div>
       <h2 style="margin:5px 0 3px; font-size:19px;">수업을 먼저 경험해 보세요</h2>
@@ -1147,13 +1168,15 @@ function renderRegisterView() {
       </div>`;
   }
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '최근 수술 이력'];
+  const trial = state.trialResult;
   return `
     <div class="card">
       <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(s.name)} · 신규 회원 등록 카드</div>
       <h2 style="margin:5px 0 3px; font-size:19px;">반가워요 :)</h2>
       <div class="tiny">안전한 수업을 위해 아래 정보를 1분만 입력해 주세요.</div>
-      <label>이름 *</label><input id="regName" placeholder="예: 홍길동" />
-      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" />
+      ${trial ? '<div class="notice-box" style="margin-top:8px;">체험 때 남기신 정보로 채웠어요</div>' : ''}
+      <label>이름 *</label><input id="regName" placeholder="예: 홍길동" value="${esc(trial?.booking.name ?? '')}" />
+      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" value="${esc(trial?.phone ?? '')}" />
       <label>희망 수강권</label>
       <div class="chip-row">
         ${state.products.map(p => `<button type="button" class="chip ${state.regProductId === p.id ? 'active' : ''}" onclick="state.regProductId=${p.id};render()">${esc(p.title)}</button>`).join('')}
@@ -1161,7 +1184,7 @@ function renderRegisterView() {
       </div>
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
-      <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
+      <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요.">${esc(trial?.memo ?? '')}</textarea>
       <label>비상 연락처 (선택)</label><input id="regEmergency" placeholder="예: 가족 010-0000-0000" />
       <label class="chk"><input id="regPrivacy" type="checkbox" />[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="regLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>

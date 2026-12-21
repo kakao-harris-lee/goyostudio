@@ -169,9 +169,9 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "CONFIRMED"})
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t4id}/refunded", code)
-    st5, t5 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "미확정환불"})
+    st5, t5 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "미확정환불", "phone": "010-9999-1021"})
     t5id = t5["booking"]["id"]
-    call(c, "POST", f"/api/trials/{t5id}/paid", code, {"phone": "010-9999-1020"})
+    call(c, "POST", f"/api/trials/{t5id}/paid", code, {"phone": "010-9999-1021"})
     call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})
     call(c, "POST", f"/api/trials/{t5id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t5id}/refunded", code)
@@ -412,13 +412,14 @@ def trial_expiry_check(ca):
     call(anon, "POST", f"/api/trials/{c3['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})
     ids = [a1["booking"]["id"], a2["booking"]["id"], reported["booking"]["id"], c3["booking"]["id"]]
     conn = database.get_conn()
+    a1_requested = conn.execute("SELECT requested_at FROM trial_bookings WHERE id=?", (a1["booking"]["id"],)).fetchone()[0]
     conn.execute(f"UPDATE trial_bookings SET requested_at=? WHERE id IN ({','.join('?' * len(ids))})", ((datetime.now() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
     conn.commit(); conn.close()
     late_paid = call(anon, "POST", f"/api/trials/{a2['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})[1]["booking"]
     after = {i: status(i) for i in ids}
     dash_ids = {t["id"] for t in call(ca, "GET", "/api/dashboard", "studio-a")[1]["trial_bookings"]}
     check("미입금 체험 신청은 만료 뒤 자리를 차지하지 않는다",
-          full == 409 and a1["booking"]["expires_at"] == (datetime.fromisoformat(a1["booking"]["requested_at"]) + timedelta(hours=24)).isoformat(timespec="seconds")
+          full == 409 and a1["booking"]["expires_at"] == (datetime.fromisoformat(a1_requested) + timedelta(hours=24)).isoformat(timespec="seconds")
           and soon_booking["booking"]["expires_at"] == soon.strftime("%Y-%m-%dT%H:%M:00") and reported["booking"]["expires_at"] is None
           and remaining(paid_cls) == 2 and after[a1["booking"]["id"]]["status"] == "EXPIRED" and after[a1["booking"]["id"]]["expires_at"] is None
           and (late_paid["status"], late_paid["payment_status"]) == ("EXPIRED", "REFUND_NEEDED")
@@ -521,6 +522,42 @@ def register_payment_check(ca, cb):
           and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "등록입금"} and again == 409
           and row["register_depositor"] == "등록입금" and row["register_paid_at"]
           and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
+
+
+def trial_lookup_check(ca):
+    anon = new_client()
+    target = (date.today() + timedelta(days=3)).isoformat()
+    cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "조회 체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
+    book = lambda name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "memo": "비밀 메모", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+    lookup = lambda phone: call(new_client(), "POST", "/api/trials/lookup", "studio-a", {"phone": phone})
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+    old, recent = book("조회 옛날", "010-6161-7171"), book("조회 최근", "010-6161-7272")
+    book("조회 옛날 재신청", "010-6161-7171")
+    found = lookup("01061617272")
+    before = fails()
+    wrong, blank = lookup("010-0000-0000")[0], lookup("")[0]
+    counted = fails() - before
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((date.today() - timedelta(days=15)).isoformat(), "010-6161-7171")); conn.commit(); conn.close()
+    stale = lookup("010-6161-7171")[0]
+    check("체험 조회: 연락처가 맞으면 그 신청이 오고 개인 정보 키는 없으며, 틀리면 404와 실패 횟수, 15일 지난 신청은 404",
+          found[0] == 200 and found[1]["booking"]["id"] == recent and found[1]["payment_guide"]["price"] == 20000
+          and not {"phone", "memo", "studio_id", "depositor_name", "converted_member_id", "privacy_agreed"} & set(found[1]["booking"])
+          and wrong == 404 and blank == 404 and counted == 2 and stale == 404, (found, wrong, blank, counted, stale, old))
+
+    product = next(x["id"] for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
+    dup = book("중복 체험", "010-6161-7373")
+    call(ca, "POST", "/api/members", "studio-a", {"name": "기존 회원", "phone": "01061617373", "pass_type": "BOTH", "total_count": 5})
+    members = lambda: len(call(ca, "GET", "/api/members", "studio-a")[1])
+    count_before = members()
+    converted = call(ca, "POST", f"/api/trials/{dup}/convert", "studio-a", {"product_id": product, "payment_method": "CARD"})
+    check("체험 전환: 같은 연락처의 회원이 있으면 409이고 회원 수는 그대로",
+          converted[0] == 409 and "기존 회원" in converted[1]["error"] and members() == count_before, (converted, count_before))
+
+    attended = book("출석 체험", "010-6161-7474")
+    call(ca, "POST", f"/api/trials/{attended}/decision", "studio-a", {"decision": "ATTENDED"})
+    _, card = call(anon, "POST", "/api/register", "studio-a", {"name": "출석 체험", "phone": "010-6161-7474", "privacy_agreed": True, "liability_agreed": True})
+    conn = database.get_conn(); row = conn.execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (attended,)).fetchone(); conn.close()
+    check("등록 카드: 같은 연락처의 출석 체험은 전환 처리되고 새 회원에 이어진다", (row["status"], row["converted_member_id"]) == ("CONVERTED", card["member"]["id"]), (dict(row), card))
 
 
 def hold_check(ca):
@@ -821,6 +858,7 @@ def main():
     trial_date_check(ca)
     register_payment_check(ca, cb)
     hold_check(ca)
+    trial_lookup_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

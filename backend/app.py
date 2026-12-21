@@ -55,6 +55,7 @@ WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
 TRIAL_SLOT_DAYS = 14
+TRIAL_LOOKUP_DAYS = 14
 DEPOSITOR_MAX = 30
 HOLD_GUIDE_MAX = 300
 DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
@@ -226,6 +227,13 @@ def public_member(member):
         "status": {k: member["status"][k] for k in PUBLIC_STATUS_KEYS if k in member["status"]},
         "pending_renewal": public_renewal(member["pending_renewal"]),
     }
+
+
+PUBLIC_TRIAL_KEYS = ("id", "class_title", "target_date", "start_time", "name", "status", "payment_status", "expires_at")
+
+
+def public_trial(booking):
+    return {k: booking[k] for k in PUBLIC_TRIAL_KEYS}
 
 
 def guest_member(conn, studio, data):
@@ -1597,7 +1605,7 @@ def create_trial():
     conn.close()
     return jsonify({
         "ok": True,
-        "booking": booking,
+        "booking": public_trial(booking),
         "payment_guide": build_payment_guide(studio, price),
     }), 201
 
@@ -1633,7 +1641,7 @@ def report_trial_paid(trial_id):
         (trial_id,),
     ).fetchone()))
     conn.close()
-    return jsonify({"ok": True, "booking": updated})
+    return jsonify({"ok": True, "booking": public_trial(updated)})
 
 
 @app.route("/api/trials/<int:trial_id>/status", methods=["POST"])
@@ -1653,7 +1661,33 @@ def trial_status(trial_id):
         (trial_id,),
     ).fetchone()))
     conn.close()
-    return jsonify({"ok": True, "booking": booking})
+    return jsonify({"ok": True, "booking": public_trial(booking)})
+
+
+@app.route("/api/trials/lookup", methods=["POST"])
+@studio_api()
+@verify_guarded
+def lookup_trial():
+    data = request.get_json(silent=True) or {}
+    digits = only_digits(data.get("phone"))
+    studio = g.studio
+    conn = get_conn()
+    expire_unpaid_trials(conn, studio["id"])
+    oldest = (date.today() - timedelta(days=TRIAL_LOOKUP_DAYS)).isoformat()
+    rows = conn.execute(
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.studio_id=? AND t.target_date>=? ORDER BY t.id DESC",
+        (studio["id"], oldest),
+    ).fetchall()
+    found = next((r for r in rows if digits and only_digits(r["phone"]) == digits), None)
+    conn.close()
+    if not found:
+        note_verify_failure()
+        return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    return jsonify({
+        "ok": True,
+        "booking": public_trial(with_expiry(dict(found))),
+        "payment_guide": build_payment_guide(studio, found["price"]),
+    })
 
 
 @app.route("/api/trials/<int:trial_id>/refunded", methods=["POST"])
@@ -1755,7 +1789,11 @@ def convert_trial_to_member(trial_id):
         conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
 
-    digits = re.sub(r"\D", "", t["phone"])
+    digits = only_digits(t["phone"])
+    same_phone = next((m for m in conn.execute("SELECT id, name, phone FROM members WHERE studio_id=? AND phone_last4=?", (studio["id"], digits[-4:])) if only_digits(m["phone"]) == digits), None)
+    if same_phone:
+        conn.close()
+        return jsonify({"error": f"같은 연락처의 회원이 이미 있어요. 회원 탭에서 {same_phone['name']}님을 확인해 주세요."}), 409
     last4 = digits[-4:]
     cur = conn.execute(
         """
@@ -1814,6 +1852,7 @@ def self_register():
             conn.close()
             return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
     preferred = product["title"] if product else "상담 후 결정"
+    lock_for_write(conn)
     cur = conn.execute(
         """
         INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
@@ -1835,6 +1874,9 @@ def self_register():
         "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (?, ?, 'BOTH', 0, 0, ?, ?, 'PENDING')",
         (mid, preferred, today_s, today_s),
     )
+    for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
+        if only_digits(trial["phone"]) == digits:
+            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (mid, datetime.now().isoformat(timespec="seconds"), trial["id"]))
     conn.commit()
     res = public_member(row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio))
     conn.close()
