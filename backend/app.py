@@ -662,12 +662,10 @@ def studio_endpoint():
 
     studio_closed = {x.strip() for x in str(data.get("closed_dates", s["closed_dates"])).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}
     try:
-        for d in studio_closed:
-            parse_date(d)
+        closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in studio_closed}))
     except ValueError:
         conn.close()
         return jsonify({"error": "날짜를 확인해 주세요."}), 400
-    closed_dates = ",".join(sorted(studio_closed))
 
     sid = s["id"]
     conn.execute(
@@ -819,10 +817,16 @@ def classes_endpoint():
     one_off_date = str(data.get("one_off_date") or "").strip() or None
     if one_off_date:
         try:
-            weekdays = str(parse_date(one_off_date).isoweekday())
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", one_off_date):
+                raise ValueError
+            one_off = parse_date(one_off_date)
         except ValueError:
             conn.close()
             return jsonify({"error": "날짜를 확인해 주세요."}), 400
+        if one_off < date.today():
+            conn.close()
+            return jsonify({"error": "오늘 이후 날짜를 골라 주세요."}), 400
+        one_off_date, weekdays = one_off.isoformat(), str(one_off.isoweekday())
     start_time = str(data.get("start_time", "10:00")).strip()
     if not title or not weekdays or not re.match(r"^\d{2}:\d{2}$", start_time):
         conn.close()
