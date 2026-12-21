@@ -670,11 +670,13 @@ function renderAboutView() {
     <div class="card">
       <strong>수강권 · 요금</strong>
       ${[...new Set(a.products.map(p => p.pass_type))].map(type => `<div class="tiny" style="margin-top:4px;">${ABOUT_PASS_TYPE_NOTES[type]}</div>`).join('')}
+      <div style="margin-top:8px;">
       ${a.products.map(p => `
-        <div class="row" style="padding:6px 0;">
-          <span>${esc(p.title)}<div class="tiny">${esc(aboutProductCondition(p))}</div></span>
-          <span style="white-space:nowrap;">${won(p.price)}</span>
+        <div class="row" style="padding:8px 0;">
+          <div>${esc(p.title)}<div class="tiny">${esc(aboutProductCondition(p))}</div></div>
+          <span style="white-space:nowrap; font-variant-numeric:tabular-nums;">${won(p.price)}</span>
         </div>`).join('')}
+      </div>
     </div>` : ''}
     ${section('위치 · 주차 · 복장 안내', a.studio_guide)}
     ${links.length ? `<div class="btn-row" style="margin:0 0 12px;">${links.map(([label, url]) => `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</div>` : ''}
