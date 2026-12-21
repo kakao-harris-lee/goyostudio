@@ -54,6 +54,7 @@ OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
 CASH_RECEIPT_THRESHOLD = 100000
 TRIAL_PAYMENT_HOURS = 24
+TRIAL_SLOT_DAYS = 14
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
@@ -1447,6 +1448,14 @@ def update_attendance_class(log_id):
 
 
 # ---------- 1회 체험 신청 · 송금 연결 · 수락/거절 · 전환 ----------
+def trial_classes_on(conn, studio_id, day):
+    now = datetime.now()
+    return [
+        c for c in get_classes_on_date(conn, studio_id, day)
+        if c["allow_trial"] and (day > now.date() or c["start_time"] > now.strftime("%H:%M"))
+    ]
+
+
 @app.route("/api/trials/slots")
 @studio_api()
 def trial_slots():
@@ -1455,12 +1464,10 @@ def trial_slots():
     expire_unpaid_trials(conn, studio["id"])
     today = date.today()
     slots = []
-    for i in range(0, 14):
+    for i in range(0, TRIAL_SLOT_DAYS):
         dt = today + timedelta(days=i)
         dt_iso = dt.isoformat()
-        for c in get_classes_on_date(conn, studio["id"], dt):
-            if not c["allow_trial"]:
-                continue
+        for c in trial_classes_on(conn, studio["id"], dt):
             booked = count_occupied_trials(conn, studio["id"], c["id"], dt_iso)
             slots.append({
                 "class_id": c["id"],
@@ -1491,19 +1498,28 @@ def create_trial():
 
     if not name or len(digits) < 9:
         return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
-    if not class_id or not re.match(r"^\d{4}-\d{2}-\d{2}$", target_date):
+    if not class_id or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", target_date):
         return jsonify({"error": "참여할 수업과 날짜를 선택해 주세요."}), 400
     if not data.get("privacy_agreed") or not data.get("liability_agreed"):
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
+    try:
+        day = date.fromisoformat(target_date)
+    except ValueError:
+        return jsonify({"error": "신청할 수 있는 날짜를 골라 주세요."}), 400
+    if not date.today() <= day < date.today() + timedelta(days=TRIAL_SLOT_DAYS):
+        return jsonify({"error": "신청할 수 있는 날짜를 골라 주세요."}), 400
 
     conn = get_conn()
     studio = g.studio
-    lock_for_write(conn)
-    expire_unpaid_trials(conn, studio["id"])
     c = conn.execute("SELECT * FROM classes WHERE id=? AND studio_id=? AND is_active=1 AND allow_trial=1", (class_id, studio["id"])).fetchone()
     if not c:
         conn.close()
         return jsonify({"error": "체험 신청 가능한 수업을 찾을 수 없어요."}), 404
+    if c["id"] not in {x["id"] for x in trial_classes_on(conn, studio["id"], day)}:
+        conn.close()
+        return jsonify({"error": "그 날짜에는 신청할 수 없는 수업이에요. 다른 날짜나 시간을 골라 주세요."}), 400
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, studio["id"])
 
     booked = count_occupied_trials(conn, studio["id"], c["id"], target_date)
     if booked >= c["capacity"]:

@@ -465,6 +465,24 @@ def request_limit_check(ca, cb):
           and len([t for t in saved if t["name"] == "한도"]) == 10, (invalid, trials, registers, searches))
 
 
+def trial_date_check(ca):
+    anon = new_client()
+    today = date.today()
+    mk = lambda title, weekdays, start: call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": weekdays, "start_time": start, "capacity": 5, "trial_price": 0})[1]["id"]
+    started, weekly = mk("날짜 시작함", "1,2,3,4,5,6,7", "00:00"), mk("날짜 요일반", str((today + timedelta(days=2)).isoweekday()), "12:00")
+    book = lambda cls, day: call(anon, "POST", "/api/trials", "studio-a", {"name": "날짜", "phone": "010-6363-6464", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
+    count = lambda: len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"])
+    before = count()
+    rejected = [book(started, "2030-02-31"), book(started, "2030-13-45"), book(started, "0000-00-00"), book(started, (today - timedelta(days=1)).isoformat()),
+                book(started, (today + timedelta(days=14)).isoformat()), book(weekly, (today + timedelta(days=3)).isoformat()), book(started, today.isoformat())]
+    after = count()
+    listed = [x for x in call(anon, "GET", "/api/trials/slots", "studio-a")[1]["slots"] if x["class_id"] == started and x["target_date"] == today.isoformat()]
+    ok = book(started, (today + timedelta(days=1)).isoformat())
+    check("체험 신청은 운영일이고 시작 전인 수업만 받는다",
+          rejected == [400] * 7 and before == after and not listed and ok == 201
+          and call(ca, "GET", "/api/dashboard", "studio-a")[0] == 200 and call(anon, "GET", "/api/trials/slots", "studio-a")[0] == 200, (rejected, before, after, listed, ok))
+
+
 def concurrent_approval_check():
     setup = new_client()
     pid = next(p["id"] for p in call(setup, "GET", "/api/public/products", DEMO)[1] if p["title"] == "10회권")
@@ -711,6 +729,7 @@ def main():
     pass_lookup_check(ca, cb)
     attendance_manage_check(ca, cb)
     trial_expiry_check(ca)
+    trial_date_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()
     schema_mismatch_check()
