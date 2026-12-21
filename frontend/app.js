@@ -969,8 +969,8 @@ function renderTrialView() {
         <h2 style="margin:10px 0 4px; font-size:18px;">${esc(b.class_title)}</h2>
         <div class="muted">${esc(b.target_date)} ${esc(b.start_time)} · ${esc(b.name)}님 · 체험비 <strong>${won(pg.price)}</strong></div>
         <div class="msg-box" style="margin-top:12px; white-space:normal;">
-          ${expired ? `<div class="notice-box">입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요</div>`
-            : rejected ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
+          ${expired && !['REFUND_NEEDED', 'REFUNDED'].includes(b.payment_status) ? `<div class="notice-box">입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요</div>`
+            : rejected || expired ? `<div class="notice-box">신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요.</div>`
             : confirmed ? `<div class="notice-box">예약이 확정되었어요. 수업 시간에 맞춰 와 주세요.</div>`
             : done ? `<div class="notice-box">체험이 처리 완료됐어요.</div>` : `
           ${renderPaymentButtons(pg.price, pg.bank_info)}

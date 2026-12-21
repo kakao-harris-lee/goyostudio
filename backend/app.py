@@ -287,7 +287,7 @@ def client_ip():
 def recent_times(log, key, window):
     now = time.time()
     if len(log) > 1000:
-        for k in [k for k, v in log.items() if not v or now - v[-1] >= window]:
+        for k in [k for k, v in list(log.items()) if not v or now - v[-1] >= window]:
             del log[k]
     times = [t for t in log.get(key, []) if now - t < window]
     if times:
@@ -314,7 +314,7 @@ def note_verify_failure():
     now = time.time()
     key = (client_ip(), studio["id"])
     if len(VERIFY_FAILS) > 1000:
-        for k in [k for k, v in VERIFY_FAILS.items() if v["locked_until"] <= now and not any(now - t < VERIFY_FAIL_WINDOW_SEC for t in v["times"])]:
+        for k in [k for k, v in list(VERIFY_FAILS.items()) if v["locked_until"] <= now and not any(now - t < VERIFY_FAIL_WINDOW_SEC for t in v["times"])]:
             del VERIFY_FAILS[k]
     entry = VERIFY_FAILS.setdefault(key, {"times": [], "locked_until": 0})
     entry["times"] = [t for t in entry["times"] if now - t < VERIFY_FAIL_WINDOW_SEC] + [now]
@@ -1498,16 +1498,16 @@ def create_trial():
 
     if not name or len(digits) < 9:
         return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
-    if not class_id or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", target_date):
+    if not class_id or not is_sql_int(class_id) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", target_date):
         return jsonify({"error": "참여할 수업과 날짜를 선택해 주세요."}), 400
     if not data.get("privacy_agreed") or not data.get("liability_agreed"):
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
     try:
         day = date.fromisoformat(target_date)
     except ValueError:
-        return jsonify({"error": "신청할 수 있는 날짜를 골라 주세요."}), 400
+        return jsonify({"error": "신청할 수 있는 날짜를 선택해 주세요."}), 400
     if not date.today() <= day < date.today() + timedelta(days=TRIAL_SLOT_DAYS):
-        return jsonify({"error": "신청할 수 있는 날짜를 골라 주세요."}), 400
+        return jsonify({"error": "신청할 수 있는 날짜를 선택해 주세요."}), 400
 
     conn = get_conn()
     studio = g.studio
@@ -1517,7 +1517,7 @@ def create_trial():
         return jsonify({"error": "체험 신청 가능한 수업을 찾을 수 없어요."}), 404
     if c["id"] not in {x["id"] for x in trial_classes_on(conn, studio["id"], day)}:
         conn.close()
-        return jsonify({"error": "그 날짜에는 신청할 수 없는 수업이에요. 다른 날짜나 시간을 골라 주세요."}), 400
+        return jsonify({"error": "그 날짜에는 신청할 수 없는 수업이에요. 다른 날짜나 시간을 선택해 주세요."}), 400
     lock_for_write(conn)
     expire_unpaid_trials(conn, studio["id"])
 
@@ -1569,12 +1569,13 @@ def create_trial():
 def report_trial_paid(trial_id):
     data = request.get_json(silent=True) or {}
     conn = get_conn()
-    expire_unpaid_trials(conn, g.studio["id"])
-    t = guest_trial(conn, trial_id, g.studio, data)
-    if not t:
+    if not guest_trial(conn, trial_id, g.studio, data):
         conn.close()
         note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
+    t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"):
         conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409

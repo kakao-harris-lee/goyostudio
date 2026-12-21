@@ -473,13 +473,13 @@ def trial_date_check(ca):
     book = lambda cls, day: call(anon, "POST", "/api/trials", "studio-a", {"name": "날짜", "phone": "010-6363-6464", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
     count = lambda: len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"])
     before = count()
-    rejected = [book(started, "2030-02-31"), book(started, "2030-13-45"), book(started, "0000-00-00"), book(started, (today - timedelta(days=1)).isoformat()),
+    rejected = [book(started, "2030-02-31"), book(started, "2030-13-45"), book(started, "0000-00-00"), book(2**70, today.isoformat()), book(started, (today - timedelta(days=1)).isoformat()),
                 book(started, (today + timedelta(days=14)).isoformat()), book(weekly, (today + timedelta(days=3)).isoformat()), book(started, today.isoformat())]
     after = count()
     listed = [x for x in call(anon, "GET", "/api/trials/slots", "studio-a")[1]["slots"] if x["class_id"] == started and x["target_date"] == today.isoformat()]
     ok = book(started, (today + timedelta(days=1)).isoformat())
     check("체험 신청은 운영일이고 시작 전인 수업만 받는다",
-          rejected == [400] * 7 and before == after and not listed and ok == 201
+          rejected == [400] * 8 and before == after and not listed and ok == 201
           and call(ca, "GET", "/api/dashboard", "studio-a")[0] == 200 and call(anon, "GET", "/api/trials/slots", "studio-a")[0] == 200, (rejected, before, after, listed, ok))
 
 
