@@ -193,14 +193,16 @@ def scenario(label, c, code, demo):
     base = {"title": "새수강권", "pass_type": "BOTH", "total_count": 10, "days": 30, "price": 100000}
     invalid = [{**base, "total_count": 1.5}, {**base, "total_count": True}, {**base, "total_count": -1}, {**base, "total_count": 1000}, {**base, "total_count": None},
                {**base, "days": 0}, {**base, "days": 731}, {**base, "price": 999}, {**base, "price": "100000"}, {**base, "title": "10회권"}, {**base, "title": "상담 후 결정"}, {**base, "title": " "},
-               {**base, "title": "가" * 21}, {**base, "pass_type": "X"}, {**base, "pass_type": "WEEKLY", "weekly_limit": 8}]
+               {**base, "title": "가" * 21}, {**base, "pass_type": "X"}, {**base, "pass_type": "WEEKLY", "weekly_limit": 8},
+               {**base, "title": 123}, {**base, "title": ["a"]}, {**base, "title": True}, {**base, "title": "줄\n바꿈"}, {**base, "title": "\u200b"}, {**base, "title": "10회권\u200b"}, {**base, "title": "a\u202eb"}]
     count_products = lambda: len(call(c, "GET", "/api/dashboard", code)[1]["products"])
     n_before = count_products()
     invalid_codes = [call(c, "POST", "/api/products", code, b)[0] for b in invalid]
+    invalid_codes += [call(c, m, f"/api/products{suffix}", code, b)[0] for b in ([1], "x", 5) for m, suffix in (("POST", ""), ("PUT", f"/{pid['10회권']}"))]
     st_new, weekly = call(c, "POST", "/api/products", code, {**base, "title": " 주 4회 ", "pass_type": "WEEKLY", "total_count": 5, "weekly_limit": 4})
     listed = next((p for p in call(c, "GET", "/api/public/products", code)[1] if p["id"] == weekly.get("id")), None)
     check(f"[{label}] 상품 생성: 잘못된 값은 400이고 행이 늘지 않음, WEEKLY는 total_count NULL로 저장되어 공개 목록에 나옴",
-          invalid_codes == [400] * len(invalid) and st_new == 201 and count_products() == n_before + 1
+          invalid_codes == [400] * (len(invalid) + 6) and st_new == 201 and count_products() == n_before + 1
           and weekly["total_count"] is None and weekly["title"] == "주 4회" and listed and listed["weekly_limit"] == 4, (invalid_codes, weekly))
     _, edited = call(c, "PUT", f"/api/products/{weekly['id']}", code, {**weekly, "is_active": True, "title": "주 4회 정기권", "price": 150000})
     dup_edit = call(c, "PUT", f"/api/products/{weekly['id']}", code, {**weekly, "is_active": True, "title": "10회권"})[0]

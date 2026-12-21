@@ -5,6 +5,7 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
 from flask import Flask, Response, g, jsonify, request, send_from_directory, session
@@ -1702,6 +1703,7 @@ def extend_pass(member_id):
 
 
 MAX_PRODUCTS = 20
+DUPLICATE_PRODUCT_MESSAGE = "같은 이름의 수강권이 이미 있어요."
 
 
 def is_int_in(value, low, high):
@@ -1709,13 +1711,14 @@ def is_int_in(value, low, high):
 
 
 def validate_product(conn, studio_id, data, own_id=None):
-    title = str(data.get("title") or "").strip()
-    if not 1 <= len(title) <= 20:
+    title = data.get("title")
+    title = title.strip() if isinstance(title, str) else ""
+    if not 1 <= len(title) <= 20 or any(unicodedata.category(ch).startswith("C") for ch in title):
         return None, "수강권 이름을 1~20자로 입력해 주세요."
     if title == "상담 후 결정":
         return None, "다른 이름을 써 주세요."
     if conn.execute("SELECT 1 FROM pass_products WHERE studio_id = ? AND title = ? AND id IS NOT ?", (studio_id, title, own_id)).fetchone():
-        return None, "같은 이름의 수강권이 이미 있어요."
+        return None, DUPLICATE_PRODUCT_MESSAGE
     pass_type = data.get("pass_type")
     if pass_type not in ("BOTH", "WEEKLY", "PERIOD"):
         return None, "수강권 유형을 선택해 주세요."
@@ -1735,7 +1738,9 @@ def validate_product(conn, studio_id, data, own_id=None):
 @app.route("/api/products", methods=["POST"])
 @studio_api(instructor=True)
 def create_product():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error_response("요청 형식이 올바르지 않아요.", 400)
     studio_id = g.studio["id"]
     conn = get_conn()
     values, error = validate_product(conn, studio_id, data)
@@ -1744,13 +1749,17 @@ def create_product():
     if error:
         conn.close()
         return error_response(error, 400)
-    cur = conn.execute(
-        """
-        INSERT INTO pass_products (studio_id, title, pass_type, total_count, weekly_limit, days, price, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pass_products WHERE studio_id = ?))
-        """,
-        (studio_id, *values, studio_id),
-    )
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO pass_products (studio_id, title, pass_type, total_count, weekly_limit, days, price, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pass_products WHERE studio_id = ?))
+            """,
+            (studio_id, *values, studio_id),
+        )
+    except sqlite3.IntegrityError:
+        conn.close()
+        return error_response(DUPLICATE_PRODUCT_MESSAGE, 400)
     conn.commit()
     created = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (cur.lastrowid,)).fetchone())
     conn.close()
@@ -1770,7 +1779,10 @@ def product_detail(product_id):
         conn.commit()
         conn.close()
         return jsonify({"ok": True})
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        conn.close()
+        return error_response("요청 형식이 올바르지 않아요.", 400)
     is_active = data.get("is_active", bool(product["is_active"]))
     values, error = validate_product(conn, g.studio["id"], data, product_id)
     if not error and not isinstance(is_active, bool):
@@ -1778,10 +1790,14 @@ def product_detail(product_id):
     if error:
         conn.close()
         return error_response(error, 400)
-    conn.execute(
-        "UPDATE pass_products SET title=?, pass_type=?, total_count=?, weekly_limit=?, days=?, price=?, is_active=? WHERE id=?",
-        (*values, int(is_active), product_id),
-    )
+    try:
+        conn.execute(
+            "UPDATE pass_products SET title=?, pass_type=?, total_count=?, weekly_limit=?, days=?, price=?, is_active=? WHERE id=?",
+            (*values, int(is_active), product_id),
+        )
+    except sqlite3.IntegrityError:
+        conn.close()
+        return error_response(DUPLICATE_PRODUCT_MESSAGE, 400)
     conn.commit()
     updated = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (product_id,)).fetchone())
     conn.close()

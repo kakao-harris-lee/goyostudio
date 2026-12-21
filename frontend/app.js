@@ -1983,15 +1983,23 @@ async function finishProductEdit(message) {
 
 async function toggleProduct(id) {
   const p = state.dashboard.products.find(x => x.id === id);
-  await api(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(productBody(p, !p.is_active)) });
-  await finishProductEdit(p.is_active ? '수강권을 숨겼어요.' : '수강권을 다시 보이게 했어요.');
+  try {
+    await api(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(productBody(p, !p.is_active)) });
+    await finishProductEdit(p.is_active ? '수강권을 숨겼어요.' : '수강권을 다시 보이게 했어요.');
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 async function deleteProduct(id) {
   const p = state.dashboard.products.find(x => x.id === id);
   if (!confirm(`'${p.title}' 수강권을 삭제할까요? 이미 접수된 재등록 요청은 그대로 유지돼요.`)) return;
-  await api(`/api/products/${id}`, { method: 'DELETE' });
-  await finishProductEdit('수강권을 삭제했어요.');
+  try {
+    await api(`/api/products/${id}`, { method: 'DELETE' });
+    await finishProductEdit('수강권을 삭제했어요.');
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 const intInRange = (low, high, msg) => v => (Number.isInteger(v) && v >= low && v <= high ? '' : msg);
@@ -2159,7 +2167,7 @@ function buildFlow(kind, arg) {
   if (kind === 'product') {
     const editing = arg ? state.dashboard.products.find(p => p.id === Number(arg)) : null;
     return {
-      key: 'product', draft: editing ? { ...editing } : {}, steps: PRODUCT_STEPS, submitLabel: editing ? '저장' : '수강권 추가',
+      key: editing ? `product:${editing.id}` : 'product', draft: editing ? { ...editing } : {}, steps: PRODUCT_STEPS, submitLabel: editing ? '저장' : '수강권 추가',
       startAt: editing ? '_summary' : null,
       summaryFooter: editing ? () => `
         <div class="btn-row">
@@ -2202,7 +2210,7 @@ function openFlow(kind, arg = '') {
 }
 
 function closeFlow() {
-  if (state.flow?.key === 'create') state.flow = null;
+  if (state.flow?.key === 'create' || state.flow?.key.startsWith('product:')) state.flow = null;
   state.modal = null;
   renderModal();
 }
