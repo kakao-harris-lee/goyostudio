@@ -178,10 +178,12 @@ def snapshot(c, code):
 
 def db_shape(conn):
     tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
-    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")))
+    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"], r["pk"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
+    foreign_keys = {t: {(r["table"], r["from"], r["to"], r["on_delete"], r["on_update"]) for r in conn.execute(f"PRAGMA foreign_key_list({t})")} for t in tables}
+    index_sql = {r["name"]: " ".join((r["sql"] or "").split()) for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'")}
+    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")), index_sql[r["name"]])
                for t in tables for r in conn.execute(f"PRAGMA index_list({t})")}
-    return columns, indexes
+    return columns, foreign_keys, indexes
 
 
 def migration_checks():
@@ -222,8 +224,8 @@ def migration_checks():
         raised = False
         try:
             database.init_db()
-        except ValueError:
-            raised = True
+        except RuntimeError as e:
+            raised = isinstance(e.__cause__, ValueError)
         conn = database.get_conn()
         check("마이그레이션 실패 시 예외 전파, 버전 유지, 변경 롤백",
               raised and conn.execute("PRAGMA user_version").fetchone()[0] == len(old_migrations)

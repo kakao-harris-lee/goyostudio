@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (9 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (10 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,

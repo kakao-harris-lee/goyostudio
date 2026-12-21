@@ -46,7 +46,7 @@ MIGRATIONS = [migrate_1_legacy_columns]
 def backup_before_migration(conn, version):
     backup_path = f"{DB_PATH}.bak-v{version}-{date.today():%Y%m%d}"
     if os.path.exists(backup_path):
-        return
+        return backup_path
     # 도중에 죽어도 불완전한 파일이 최종 이름으로 남지 않게 임시 이름으로 만든 뒤 바꾼다.
     temp_path = f"{backup_path}.tmp"
     if os.path.exists(temp_path):
@@ -57,6 +57,7 @@ def backup_before_migration(conn, version):
     finally:
         backup.close()
     os.replace(temp_path, backup_path)
+    return backup_path
 
 
 def init_db():
@@ -70,11 +71,16 @@ def init_db():
             raise RuntimeError(f"DB 버전({version})이 이 코드가 아는 최신 번호({len(MIGRATIONS)})보다 높습니다. 더 새 코드로 만든 DB이니 코드를 최신으로 올리세요.")
         if is_new:
             with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-                conn.executescript(f.read())
-            conn.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+                schema = f.read()
+            # 스키마 중간이나 버전 설정 전에 죽으면 다음 시작이 이를 버전 0의 기존 DB로 오해하므로 한 트랜잭션으로 만든다.
+            try:
+                conn.executescript(f"BEGIN;\n{schema}\nPRAGMA user_version = {len(MIGRATIONS)};\nCOMMIT;")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
         else:
-            if version < len(MIGRATIONS):
-                backup_before_migration(conn, version)
+            backup_path = backup_before_migration(conn, version) if version < len(MIGRATIONS) else None
             if version == 0:
                 with open(BASELINE_PATH, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
@@ -88,6 +94,10 @@ def init_db():
                     MIGRATIONS[number - 1](conn)
                     conn.execute(f"PRAGMA user_version = {number}")
                     conn.execute("COMMIT")
+                except Exception as e:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise RuntimeError(f"마이그레이션 {number}번이 실패했습니다. 그 번호의 변경은 되돌려졌고 DB는 버전 {number - 1} 그대로입니다. 백업: {backup_path}") from e
                 except BaseException:
                     if conn.in_transaction:
                         conn.execute("ROLLBACK")
