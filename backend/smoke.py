@@ -117,11 +117,18 @@ def scenario(label, c, code, demo):
     pid = {p["title"]: p["id"] for p in products}
     other_code = "studio-b" if code != "studio-b" else "studio-a"
     other_pid = call(c, "GET", "/api/public/products", other_code)[1][0]["id"]
-    _, act = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["매일 자유 1개월"]})
+    payments = lambda: call(c, "GET", "/api/backup", code)[1]["payments"]
+    bad_pay = [call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["매일 자유 1개월"], **extra})[0] for extra in ({}, {"payment_method": "BITCOIN"})]
+    no_pass = call(c, "GET", "/api/dashboard", code)[1]["members"]
+    no_pass = next(m for m in no_pass if m["id"] == reg["member"]["id"])["pass"]
+    _, act = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": pid["매일 자유 1개월"], "payment_method": "CARD"})
     act_cross = call(c, "POST", f"/api/members/{reg['member']['id']}/activate", code, {"product_id": other_pid})[0]
     activated = checkin(c, code, member_id=reg["member"]["id"], phone_last4="7777", class_id=a, class_id_explicit=True)
+    reg_lines = [(x["kind"], x["amount"], x["payment_method"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == reg["member"]["id"]]
+    check(f"[{label}] 등록 승인: 결제 수단이 없거나 틀리면 400이고 수강권·결제 줄이 생기지 않음, 카드 승인은 REGISTER 한 줄(영수증 NONE)",
+          bad_pay == [400, 400] and no_pass["status"] == "PENDING" and reg_lines == [("REGISTER", 200000, "CARD", "NONE")], (bad_pay, no_pass, reg_lines))
     check(f"[{label}] 등록 카드 → 승인 전 출석 차단 → 승인 후 출석", "error" in pending and activated["status"] == "CHECKED"
-          and (act["pass"]["title"], act["pass"]["pass_type"]) == ("매일 자유 1개월", "PERIOD") and act_cross == 404, (pending, activated, act, act_cross))
+          and (act["member"]["pass"]["title"], act["member"]["pass"]["pass_type"]) == ("매일 자유 1개월", "PERIOD") and act_cross == 404, (pending, activated, act, act_cross))
 
     _, slots = call(c, "GET", "/api/trials/slots", code)
     slot = next(s for s in slots["slots"] if s["class_id"] == a)
@@ -153,7 +160,6 @@ def scenario(label, c, code, demo):
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "CONFIRMED"})
     call(c, "POST", f"/api/trials/{t4id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t4id}/refunded", code)
-    payments = lambda: call(c, "GET", "/api/backup", code)[1]["payments"]
     trial_lines = [(x["kind"], x["amount"], x["payment_method"], x["member_id"], x["member_name"], x["cash_receipt_status"]) for x in payments() if x["trial_booking_id"] == t4id]
     check(f"[{label}] 체험비: 확정 때 TRIAL 한 줄, 환불 완료 때 같은 금액의 음수 한 줄(합계 0)",
           len(trial_lines) == 2 and trial_lines[0][0] == "TRIAL" and trial_lines[0][1] > 0 and trial_lines[1][1] == -trial_lines[0][1]
@@ -209,6 +215,15 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 상품 수정·숨김(공개 목록에서 빠짐)·삭제 뒤에도 접수된 재등록은 원래 값으로 승인",
           edited["price"] == 150000 and dup_edit == 400 and hidden["is_active"] == 0 and not hidden_listed and gone == 200
           and appr_gone["member"]["pass"]["total_count"] == 13 and appr_gone["member"]["pass"]["title"] == "삭제될 3회권", (edited, dup_edit, hidden, appr_gone))
+    _, xm = call(c, "POST", "/api/members", code, {"name": f"{label} 연장", "phone": "010-7777-5555", "pass_type": "BOTH", "total_count": 10})
+    before = next(m for m in call(c, "GET", "/api/dashboard", code)[1]["members"] if m["id"] == xm["id"])
+    ext_bad = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"]})[0]
+    _, ext = call(c, "POST", f"/api/members/{xm['id']}/extend", code, {"product_id": pid["20회권"], "payment_method": "TRANSFER", "add_count": 999, "add_days": 1})
+    ext_end = date.fromisoformat(before["status"]["end_date"]) + timedelta(days=60)
+    ext_lines = [(x["kind"], x["amount"], x["product_title"], x["cash_receipt_status"]) for x in payments() if x["member_id"] == xm["id"]]
+    check(f"[{label}] 연장: 상품 값대로 반영(횟수 합산·기존 만료일 뒤 60일), 본문의 add_count 무시, EXTEND 한 줄, 결제 수단 없으면 400",
+          ext_bad == 400 and ext["member"]["pass"]["total_count"] == before["pass"]["total_count"] + 20 and ext["member"]["status"]["end_date"] == ext_end.isoformat()
+          and ext_lines == [("EXTEND", 400000, "20회권", "NEEDED")], (ext_bad, ext, ext_lines))
     call(c, "DELETE", f"/api/members/{dm2['id']}", code)
     kept = [x for x in payments() if x["member_name"] == f"{label} 삭제상품"]
     check(f"[{label}] 회원을 삭제해도 결제 줄은 남고 member_id만 NULL", len(kept) == 1 and kept[0]["member_id"] is None, kept)

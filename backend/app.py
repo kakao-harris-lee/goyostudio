@@ -100,8 +100,12 @@ def get_owned(conn, table, row_id, studio_id):
 PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
 
 
+def payment_needs_receipt(method, amount):
+    return method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
+
+
 def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
-    needs_receipt = method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
+    needs_receipt = payment_needs_receipt(method, amount)
     conn.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
@@ -1606,6 +1610,10 @@ def activate_member(member_id):
     if not product:
         conn.close()
         return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
+    pay_method = data.get("payment_method")
+    if pay_method not in PAYMENT_METHODS:
+        conn.close()
+        return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
     today_d = date.today()
@@ -1621,10 +1629,12 @@ def activate_member(member_id):
             "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
             (member_id, title, ptype, total_cnt, wlim, today_d.isoformat(), end_s),
         )
+    member = conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone()
+    record_payment(conn, studio["id"], member_id, member["name"], "REGISTER", title, product["price"], pay_method)
     conn.commit()
-    res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone(), studio)
+    res = row_to_member_dict(conn, member, studio)
     conn.close()
-    return jsonify(res)
+    return jsonify({"ok": True, "member": res, "cash_receipt_notice": payment_needs_receipt(pay_method, product["price"]), "amount": product["price"]})
 
 
 @app.route("/api/members/<int:member_id>", methods=["PUT", "DELETE"])
@@ -1666,29 +1676,29 @@ def member_detail(member_id):
 @studio_api(instructor=True)
 def extend_pass(member_id):
     data = request.get_json(silent=True) or {}
-    add_count = int(data.get("add_count", 10))
-    add_days = int(data.get("add_days", 30))
     conn = get_conn()
     studio = g.studio
-    if not get_owned(conn, "members", member_id, studio["id"]):
+    member = get_owned(conn, "members", member_id, studio["id"])
+    if not member:
         conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
-    if not p:
+    if not conn.execute("SELECT 1 FROM passes WHERE member_id=?", (member_id,)).fetchone():
         conn.close()
         return jsonify({"error": "no_pass"}), 404
-
-    base_d = max(date.today(), parse_date(p["end_date"]))
-    new_end = (base_d + timedelta(days=add_days)).isoformat()
-    if (p["pass_type"] or "BOTH") == "BOTH":
-        new_total = (p["total_count"] or 0) + add_count
-        conn.execute("UPDATE passes SET total_count=?, end_date=?, status='ACTIVE' WHERE id=?", (new_total, new_end, p["id"]))
-    else:
-        conn.execute("UPDATE passes SET end_date=?, status='ACTIVE' WHERE id=?", (new_end, p["id"]))
+    product = find_active_product(conn, studio["id"], data.get("product_id"))
+    if not product:
+        conn.close()
+        return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
+    pay_method = data.get("payment_method")
+    if pay_method not in PAYMENT_METHODS:
+        conn.close()
+        return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
+    apply_pass_extension(conn, studio, member_id, product["title"], product["pass_type"], product["total_count"], product["weekly_limit"], product["days"])
+    record_payment(conn, studio["id"], member_id, member["name"], "EXTEND", product["title"], product["price"], pay_method)
     conn.commit()
-    res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone(), studio)
+    res = row_to_member_dict(conn, member, studio)
     conn.close()
-    return jsonify(res)
+    return jsonify({"ok": True, "member": res, "cash_receipt_notice": payment_needs_receipt(pay_method, product["price"]), "amount": product["price"]})
 
 
 MAX_PRODUCTS = 20
@@ -1831,6 +1841,40 @@ def create_renewal_request():
     }), 201
 
 
+def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekly_limit, add_days):
+    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    today = date.today()
+
+    if p:
+        end_d = parse_date(p["end_date"])
+        base_d = end_d if end_d >= today else today
+        new_end = (base_d + timedelta(days=add_days)).isoformat()
+        if ptype == "BOTH":
+            carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
+            new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
+            new_used = p["used_count"] if carry else 0
+            conn.execute(
+                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
+                (title, new_total, new_used, new_end, p["id"]),
+            )
+        elif ptype == "WEEKLY":
+            conn.execute(
+                "UPDATE passes SET title=?, pass_type='WEEKLY', total_count=NULL, weekly_limit=?, end_date=?, status='ACTIVE' WHERE id=?",
+                (title, weekly_limit or 2, new_end, p["id"]),
+            )
+        else:
+            conn.execute(
+                "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
+                (title, new_end, p["id"]),
+            )
+    else:
+        new_end = (today + timedelta(days=add_days)).isoformat()
+        conn.execute(
+            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
+            (member_id, title, ptype, add_count, weekly_limit, today.isoformat(), new_end),
+        )
+
+
 @app.route("/api/renewals/<int:renewal_id>/approve", methods=["POST"])
 @studio_api(instructor=True)
 def approve_renewal(renewal_id):
@@ -1841,38 +1885,7 @@ def approve_renewal(renewal_id):
         conn.close()
         return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
 
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (r["member_id"],)).fetchone()
-    today = date.today()
-    ptype = r["pass_type"] or "BOTH"
-
-    if p:
-        end_d = parse_date(p["end_date"])
-        base_d = end_d if end_d >= today else today
-        new_end = (base_d + timedelta(days=r["add_days"])).isoformat()
-        if ptype == "BOTH":
-            carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
-            new_total = ((p["total_count"] or 0) if carry else 0) + (r["add_count"] or (0 if carry else 10))
-            new_used = p["used_count"] if carry else 0
-            conn.execute(
-                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
-                (r["pass_title"], new_total, new_used, new_end, p["id"]),
-            )
-        elif ptype == "WEEKLY":
-            conn.execute(
-                "UPDATE passes SET title=?, pass_type='WEEKLY', total_count=NULL, weekly_limit=?, end_date=?, status='ACTIVE' WHERE id=?",
-                (r["pass_title"], r["weekly_limit"] or 2, new_end, p["id"]),
-            )
-        else:
-            conn.execute(
-                "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status='ACTIVE' WHERE id=?",
-                (r["pass_title"], new_end, p["id"]),
-            )
-    else:
-        new_end = (today + timedelta(days=r["add_days"])).isoformat()
-        conn.execute(
-            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
-            (r["member_id"], r["pass_title"], ptype, r["add_count"], r["weekly_limit"], today.isoformat(), new_end),
-        )
+    apply_pass_extension(conn, studio, r["member_id"], r["pass_title"], r["pass_type"] or "BOTH", r["add_count"], r["weekly_limit"], r["add_days"])
 
     now_iso = datetime.now().isoformat(timespec="seconds")
     conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=? WHERE id=?", (now_iso, renewal_id))

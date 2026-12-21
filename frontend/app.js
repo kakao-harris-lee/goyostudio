@@ -981,34 +981,41 @@ async function markTrialRefunded(trialId) {
   render();
 }
 
-function openConvertModal(trial) {
-  state.modal = { type: 'convert', trial };
+const PASS_MODAL_TEXT = {
+  TRIAL: { title: name => `${name}님 본 등록 전환`, note: '체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.', submit: '회원 전환 완료' },
+  REGISTER: { title: name => `${name}님 등록 승인`, note: '승인하면 바로 출석할 수 있어요.', submit: '승인' },
+  EXTEND: { title: name => `${name}님 수강권 연장`, note: '기존 만료일 뒤로 이어서 연장돼요.', submit: '연장' },
+};
+
+function openPassModal(kind, memberId, trial = null) {
+  const products = state.dashboard.products.filter(p => p.is_active);
+  if (!products.length) {
+    toast('등록된 수강권이 없어요. 설정에서 수강권을 추가해 주세요.');
+    return;
+  }
+  const member = kind === 'TRIAL' ? null : state.dashboard.members.find(m => m.id === memberId);
+  const preferred = member ? products.find(p => p.title === member.preferred_pass) : null;
+  state.modal = { type: 'convert', kind, trial, member, name: trial ? trial.name : member.name, productId: (preferred || products[0]).id, pay: 'TRANSFER' };
   renderModal();
 }
 
-async function submitConvertTrial() {
-  const trial = state.modal.trial;
-  const opt = state.dashboard.products.find(p => p.id === Number(document.getElementById('convOpt').value));
-  if (!opt) {
-    toast('등록된 수강권이 없어요.');
-    return;
-  }
-  const payment_method = document.getElementById('convPay').value;
+const openConvertModal = trial => openPassModal('TRIAL', null, trial);
+
+async function submitPassModal() {
+  const m = state.modal;
+  const opt = state.dashboard.products.find(p => p.id === m.productId);
+  const url = m.kind === 'TRIAL' ? `/api/trials/${m.trial.id}/convert` : `/api/members/${m.member.id}/${m.kind === 'REGISTER' ? 'activate' : 'extend'}`;
   try {
-    const res = await api(`/api/trials/${trial.id}/convert`, {
-      method: 'POST',
-      body: JSON.stringify({
-        product_id: opt.id,
-        payment_method,
-      }),
-    });
+    const res = await api(url, { method: 'POST', body: JSON.stringify({ product_id: opt.id, payment_method: m.pay }) });
     state.modal = null;
-    state.lastApprovalBanner = {
-      name: res.member.name,
-      phone: res.member.phone,
-      msg: renderTpl('RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
-    };
-    toast(`${res.member.name}님이 정식 회원으로 전환됐어요!`);
+    if (m.kind !== 'REGISTER') {
+      state.lastApprovalBanner = {
+        name: res.member.name,
+        phone: res.member.phone,
+        msg: renderTpl('RENEWAL_DONE', 'soft', { name: res.member.name, remain: res.member.status.remain_text, end_date: res.member.status.end_date }),
+      };
+    }
+    toast(m.kind === 'TRIAL' ? `${res.member.name}님이 정식 회원으로 전환됐어요!` : m.kind === 'REGISTER' ? '수강권이 부여되어 바로 출석할 수 있어요!' : '수강권이 연장됐어요.');
     await loadDashboard();
     render();
     renderModal();
@@ -1201,7 +1208,7 @@ function renderCareTab() {
           <button class="btn primary sm" onclick='sendText("SMS",${jsArg(m.phone)},${jsArg(msg)},${m.id},${jsArg(m.status.state)})'>문자</button>
           <button class="btn sm" onclick='sendText("SHARE",${jsArg(m.phone)},${jsArg(msg)},${m.id},${jsArg(m.status.state)})'>카톡 공유</button>
           <button class="btn sm" onclick='sendText("COPY",${jsArg(m.phone)},${jsArg(msg)},${m.id},${jsArg(m.status.state)})'>복사</button>
-          <button class="btn sm" onclick="extendMember(${m.id})">+연장</button>
+          <button class="btn sm" onclick="openPassModal('EXTEND', ${m.id})">+연장</button>
         </div>
       </div>`;
   }).join('');
@@ -1385,26 +1392,6 @@ function renderScheduleTab() {
 }
 
 // ---------- 강사: 회원 탭 ----------
-async function activateMember(memberId, product_id) {
-  await api(`/api/members/${memberId}/activate`, {
-    method: 'POST',
-    body: JSON.stringify({ product_id }),
-  });
-  toast('수강권이 부여되어 바로 출석할 수 있어요!');
-  await loadDashboard();
-  render();
-}
-
-async function extendMember(memberId) {
-  await api(`/api/members/${memberId}/extend`, {
-    method: 'POST',
-    body: JSON.stringify({ add_count: 10, add_days: 30 }),
-  });
-  toast('수강권이 연장됐어요.');
-  await loadDashboard();
-  render();
-}
-
 async function toggleHold(memberId, curStatus) {
   const next = curStatus === 'PAUSED' ? 'ACTIVE' : 'PAUSED';
   await api(`/api/members/${memberId}`, { method: 'PUT', body: JSON.stringify({ pass_status: next }) });
@@ -1427,8 +1414,6 @@ function renderMembersTab() {
   const regMsg = renderTpl('REGISTER_LINK', 'soft');
   const q = state.memberQuery.trim().toLowerCase();
   const members = state.dashboard.members;
-  const activeProducts = state.dashboard.products.filter(p => p.is_active);
-  const primaryIdx = m => Math.max(0, activeProducts.findIndex(p => p.title === m.preferred_pass));
   const groupCount = g => (g === 'ALL' ? members.length : members.filter(m => memberGroup(m) === g).length);
   const chips = MEMBER_FILTERS.filter(([g]) => g === 'ALL' || g === state.memberFilter || groupCount(g))
     .map(([g, label]) => `<button class="chip ${state.memberFilter === g ? 'active' : ''}" onclick="state.memberFilter='${g}';render()">${label} ${groupCount(g)}</button>`).join('');
@@ -1453,8 +1438,8 @@ function renderMembersTab() {
         </div>
         <div class="btn-row">
           ${isPending ? `
-            ${activeProducts.map((p, i) => `<button class="btn ${i === primaryIdx(m) ? 'primary ' : ''}xs" onclick="activateMember(${m.id},${p.id})">${esc(p.title)}</button>`).join('')}` : `
-            <button class="btn xs" onclick="extendMember(${m.id})">+연장</button>
+            <button class="btn primary xs" onclick="openPassModal('REGISTER', ${m.id})">승인</button>` : `
+            <button class="btn xs" onclick="openPassModal('EXTEND', ${m.id})">+연장</button>
             <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
           <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
           <button class="btn xs danger" onclick='deleteMember(${m.id}, ${jsArg(m.name)})'>삭제</button>
@@ -2409,22 +2394,23 @@ function renderModal() {
   }
 
   if (state.modal.type === 'convert') {
-    const t = state.modal.trial;
+    const m = state.modal;
+    const text = PASS_MODAL_TEXT[m.kind];
+    const picked = state.dashboard.products.find(p => p.id === m.productId);
     root.innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
         <div class="modal-sheet">
-          <div class="row"><strong>${esc(t.name)}님 본 등록 전환</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
-          <div class="tiny" style="margin-top:4px;">체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.</div>
+          <div class="row"><strong>${esc(text.title(m.name))}</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
+          <div class="tiny" style="margin-top:4px;">${text.note}</div>
           <label>부여할 수강권</label>
-          <select id="convOpt">${state.dashboard.products.filter(p => p.is_active).map(p => `<option value="${p.id}">${esc(`${p.title} (${p.days}일 · ${won(p.price)})`)}</option>`).join('')}</select>
+          <select onchange="state.modal.productId=Number(this.value);renderModal()">${state.dashboard.products.filter(p => p.is_active).map(p => `<option value="${p.id}" ${p.id === m.productId ? 'selected' : ''}>${esc(`${p.title} (${p.days}일 · ${won(p.price)})`)}</option>`).join('')}</select>
           <label>결제 수단</label>
-          <select id="convPay">
-            <option value="TRANSFER">계좌이체</option>
-            <option value="CARD">카드</option>
-            <option value="CASH">현금</option>
+          <select onchange="state.modal.pay=this.value">
+            ${[['TRANSFER', '계좌이체'], ['CARD', '카드'], ['CASH', '현금']].map(([v, l]) => `<option value="${v}" ${v === m.pay ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
-          <div class="tax-box">계좌이체·현금으로 10만 원 이상 수령 시 전환 후 현금영수증 발급 안내가 표시돼요.</div>
-          <button class="btn primary block" style="margin-top:12px;" onclick="submitConvertTrial()">회원 전환 완료</button>
+          <div class="tax-box">계좌이체·현금으로 10만 원 이상 수령하면 할 일 탭에 현금영수증 발급 카드가 남아요.</div>
+          <div class="tiny" style="margin-top:10px;">${esc(`${picked.title} · ${picked.days}일 · ${won(picked.price)}`)}</div>
+          <button class="btn primary block" style="margin-top:12px;" onclick="submitPassModal()">${text.submit}</button>
         </div>
       </div>`;
     return;
