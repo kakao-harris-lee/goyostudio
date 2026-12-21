@@ -156,6 +156,9 @@ def scenario(label, c, code, demo):
     dormant_m = next((m for m in dash["members"] if m["id"] == dm["id"]), None)
     check(f"[{label}] 만료 31일 뒤 휴면 → 할 일에서 빠지고 회원 목록에는 휴면 표시",
           dormant_m is not None and dormant_m["status"].get("dormant") is True and all(m["id"] != dm["id"] for m in dash["care_list"]), dash["care_list"])
+    checkin(c, code, member_id=dm["id"], phone_last4="2468", class_id=a, class_id_explicit=True)
+    _, dash = call(c, "GET", "/api/dashboard", code)
+    check(f"[{label}] 휴면 회원이 오늘 출석하면 할 일에 다시 나옴", any(m["id"] == dm["id"] for m in dash["care_list"]) and dash["counts"]["dormant"] == 0, dash["counts"])
     _, ren2 = call(c, "POST", "/api/renewals", code, {"member_id": w["id"], "phone_last4": "2468", "pass_type": "WEEKLY", "weekly_limit": 2, "add_days": 30, "amount": 50000})
 
     _, tpls = call(c, "GET", "/api/templates", code)

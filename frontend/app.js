@@ -319,10 +319,10 @@ async function enterStudio(code, mode, studio = null) {
 async function pickStudio(code) {
   code = String(code).trim().toLowerCase();
   if (storeGet(studioKey('goyo_last_member', code))) return enterStudio(code, 'qr');
-  if (!await enterStudio(code, 'about')) return;
+  if (!await enterStudio(code, 'about') || state.studioCode !== code || state.mode !== 'about') return;
   const a = state.about;
   const hasIntro = a.intro_tagline || a.intro_studio || a.intro_instructor || a.studio_guide || a.link_instagram || a.link_kakao || a.link_map || a.photos.profile || a.photos.studio.length || a.classes.length;
-  if (!hasIntro && state.studioCode === code && state.mode === 'about') setMode('qr');
+  if (!hasIntro) setMode('qr');
 }
 
 async function openAdmin() {

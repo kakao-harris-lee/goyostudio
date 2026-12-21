@@ -721,8 +721,14 @@ def dashboard():
     rows = conn.execute("SELECT * FROM members WHERE studio_id = ? ORDER BY id DESC", (studio["id"],)).fetchall()
     members = [row_to_member_dict(conn, r, studio) for r in rows]
     pending = [m for m in members if m["status"]["state"] == "PENDING"]
-    overdue = [m for m in members if m["status"]["state"] == "OVERDUE" and not m["status"].get("dormant")]
-    dormant_cnt = sum(1 for m in members if m["status"].get("dormant"))
+    today_iso = date.today().isoformat()
+    visited_today = {r["member_id"] for r in conn.execute(
+        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
+        (studio["id"], today_iso),
+    ).fetchall()}
+    dormant_ids = {m["id"] for m in members if m["status"].get("dormant") and m["id"] not in visited_today}
+    overdue = [m for m in members if m["status"]["state"] == "OVERDUE" and m["id"] not in dormant_ids]
+    dormant_cnt = len(dormant_ids)
     expiring = [m for m in members if m["status"]["state"] == "EXPIRING"]
 
     renewal_rows = conn.execute(
@@ -760,7 +766,6 @@ def dashboard():
         (studio["id"],),
     ).fetchall()
 
-    today_iso = date.today().isoformat()
     today_checkins = conn.execute(
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
