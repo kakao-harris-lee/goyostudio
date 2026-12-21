@@ -486,7 +486,7 @@ function renderRenewalSection(member, canRenew) {
     const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
     renewalSection = !selOpt ? `
       <div class="msg-box" style="margin-top:10px;">등록된 수강권이 없어요. 강사님께 문의해 주세요.</div>` : `
-      <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage);">
+      <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage); white-space:normal;">
         <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
         ${s.renewal_guide ? `<div class="tiny" style="margin-top:4px;">${esc(s.renewal_guide)}</div>` : ''}
         <label>희망 수강권 선택</label>
@@ -594,7 +594,8 @@ function renderPassView() {
             <button class="btn sm" onclick="state.passCandidates=null;render()">아니에요</button>
           </div>` : `
           <h3 style="margin:0 0 8px;">이름을 골라 주세요</h3>
-          <div class="btn-row">${list.map(c => `<button class="btn sm" onclick="choosePassMember(${c.id})">${esc(c.name)}</button>`).join('')}</div>`}
+          <div class="btn-row">${list.map(c => `<button class="btn sm" onclick="choosePassMember(${c.id})">${esc(c.name)}</button>`).join('')}</div>
+          <div class="btn-row"><button class="btn xs" onclick="state.passCandidates=null;render()">다시 입력</button></div>`}
       </div>`;
   }
   return `
