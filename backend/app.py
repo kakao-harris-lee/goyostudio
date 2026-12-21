@@ -1817,6 +1817,9 @@ def decide_trial(trial_id):
     if t["status"] == "EXPIRED":
         conn.close()
         return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
+    if t["status"] == "CANCELLED":
+        conn.close()
+        return jsonify({"error": "수강생이 취소한 신청이에요. 화면을 새로 확인해 주세요."}), 409
     pay_status = t["payment_status"]
     if decision == "CONFIRMED" and pay_status in ("REFUND_NEEDED", "REFUNDED"):
         conn.close()

@@ -611,11 +611,12 @@ def trial_cleanup_check(ca):
     counted = fails() - before
     cancelled = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})
     again = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})[0]
+    revived = call(ca, "POST", f"/api/trials/{paid}/decision", "studio-a", {"decision": "CONFIRMED"})[0]
     conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE id=?", ((date.today() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
     started = call(anon, "POST", f"/api/trials/{late}/cancel", "studio-a", {"phone": "010-7171-0005"})
     check("수강생 취소: 입금한 건은 CANCELLED+REFUND_NEEDED로 환불 할 일에 남고, 틀린 연락처는 404, 두 번째와 시작 뒤는 409",
           wrong == 404 and counted == 1 and cancelled[0] == 200 and (cancelled[1]["booking"]["status"], cancelled[1]["booking"]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED")
-          and (dash()[paid]["status"], dash()[paid]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED") and again == 409
+          and (dash()[paid]["status"], dash()[paid]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED") and again == 409 and revived == 409
           and started[0] == 409 and "시작된 뒤" in started[1]["error"], (wrong, counted, cancelled, again, started))
 
     rejected, plain = book(busy, "거절 사유", "010-7171-0006"), book(busy, "취소 사유", "010-7171-0007")
