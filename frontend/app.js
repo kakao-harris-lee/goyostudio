@@ -1941,22 +1941,14 @@ const productSummary = p => [
 
 function renderProductSettings() {
   const rows = state.dashboard.products.map(p => `
-    <div class="flow-sum" style="cursor:default; display:block;">
-      <div class="row">
-        <strong>${esc(p.title)}</strong>
-        ${p.is_active ? '' : '<span class="badge b-muted">숨김</span>'}
-      </div>
-      <div class="tiny">${esc(productSummary(p))}</div>
-      <div class="btn-row" style="margin-top:6px;">
-        <button class="btn xs" onclick="openFlow('product', ${p.id})">수정</button>
-        <button class="btn xs" onclick="toggleProduct(${p.id})">${p.is_active ? '숨기기' : '다시 보이기'}</button>
-        <button class="btn xs danger" onclick="deleteProduct(${p.id})">삭제</button>
-      </div>
+    <div class="row flow-sum" onclick="openFlow('product', ${p.id})">
+      <span class="muted">${esc(p.title)}${p.is_active ? '' : ' <span class="badge b-muted">숨김</span>'}</span>
+      <strong class="flow-val">${esc(productSummary(p))}</strong>
     </div>`).join('');
   return `
     <div class="card wide">
       <strong>수강권과 가격</strong>
-      <div class="tiny">숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.</div>
+      <div class="tiny">항목을 누르면 고칠 수 있어요. 숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.</div>
       ${rows}
       <button class="btn primary block" style="margin-top:10px;" onclick="openFlow('product')">＋ 수강권 추가</button>
     </div>`;
@@ -1968,19 +1960,25 @@ const productBody = (p, is_active = Boolean(p.is_active)) => ({
   ...(p.pass_type === 'WEEKLY' ? { weekly_limit: p.weekly_limit } : {}),
 });
 
+async function finishProductEdit(message) {
+  state.flow = null;
+  closeFlow();
+  toast(message);
+  await loadDashboard();
+  render();
+}
+
 async function toggleProduct(id) {
   const p = state.dashboard.products.find(x => x.id === id);
   await api(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(productBody(p, !p.is_active)) });
-  await loadDashboard();
-  render();
+  await finishProductEdit(p.is_active ? '수강권을 숨겼어요.' : '수강권을 다시 보이게 했어요.');
 }
 
 async function deleteProduct(id) {
   const p = state.dashboard.products.find(x => x.id === id);
   if (!confirm(`'${p.title}' 수강권을 삭제할까요? 이미 접수된 재등록 요청은 그대로 유지돼요.`)) return;
   await api(`/api/products/${id}`, { method: 'DELETE' });
-  await loadDashboard();
-  render();
+  await finishProductEdit('수강권을 삭제했어요.');
 }
 
 const intInRange = (low, high, msg) => v => (Number.isInteger(v) && v >= low && v <= high ? '' : msg);
@@ -2149,6 +2147,12 @@ function buildFlow(kind, arg) {
     const editing = arg ? state.dashboard.products.find(p => p.id === Number(arg)) : null;
     return {
       key: 'product', draft: editing ? { ...editing } : {}, steps: PRODUCT_STEPS, submitLabel: editing ? '저장' : '수강권 추가',
+      startAt: editing ? '_summary' : null,
+      summaryFooter: editing ? () => `
+        <div class="btn-row">
+          <button class="btn" onclick="toggleProduct(${editing.id})">${editing.is_active ? '숨기기' : '다시 보이기'}</button>
+          <button class="btn danger" onclick="deleteProduct(${editing.id})">삭제</button>
+        </div>` : null,
       submit: async d => {
         await api(editing ? `/api/products/${editing.id}` : '/api/products', {
           method: editing ? 'PUT' : 'POST',
@@ -2178,7 +2182,7 @@ function openFlow(kind, arg = '') {
   const key = arg ? `${kind}:${arg}` : kind;
   if (state.flow?.key !== key) {
     state.flow = buildFlow(kind, arg);
-    state.flow.cur = state.flow.steps[0].key;
+    state.flow.cur = state.flow.startAt || state.flow.steps[0].key;
   }
   state.modal = { type: 'flow' };
   renderModal();
@@ -2334,7 +2338,8 @@ function flowHtml() {
         </div>`).join('')}
     </div>
     ${f.summaryExtra ? f.summaryExtra(f.draft) : ''}
-    <button class="btn primary lg block" style="margin-top:16px;" onclick="flowSubmit()">${f.submitLabel}</button>`
+    <button class="btn primary lg block" style="margin-top:16px;" onclick="flowSubmit()">${f.submitLabel}</button>
+    ${f.summaryFooter ? f.summaryFooter() : ''}`
     : flowStepHtml(st, idx === act.length - 1);
   return `
     <div class="flow-screen">
