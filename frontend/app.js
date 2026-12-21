@@ -1758,7 +1758,7 @@ function renderScheduleTab() {
         <div class="row">
           <div>
             <strong>${esc(c.start_time)} ${esc(c.title)}</strong>
-            <div class="tiny">${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분 ${c.allow_trial ? ` · 체험 자리 ${c.capacity}명` : ''} · 체험 ${won(c.trial_price)}</div>
+            <div class="tiny">${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분${c.allow_trial ? ` · 체험 자리 ${c.capacity}명 · 체험비 ${won(c.trial_price)}` : ''}</div>
           </div>
           <span class="badge ${c.is_active ? 'b-ok' : 'b-muted'}">${c.is_active ? '운영 중' : '중지'}</span>
         </div>
