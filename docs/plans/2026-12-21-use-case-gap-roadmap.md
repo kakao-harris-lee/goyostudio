@@ -93,7 +93,7 @@ python smoke.py        # 마지막 줄이 "N PASS / 0 FAIL"이 아니면 끝난 
 
 ## 3. 먼저 정할 것
 
-구현 전에 사용자가 정해야 하는 운영 규칙이다. 2026-12-21에 D1~D13 모두 아래 값으로 확정했다.
+구현 전에 사용자가 정해야 하는 운영 규칙이다. 2026-12-21에 D1~D14 모두 아래 값으로 확정했다.
 
 | ID | 결정 | 확정값 | 쓰는 Task |
 | :--- | :--- | :--- | :--- |
@@ -110,12 +110,13 @@ python smoke.py        # 마지막 줄이 "N PASS / 0 FAIL"이 아니면 끝난 
 | D11 | 도입 시점에 홀딩 중인 회원 | 홀딩 시작일을 모르므로 P10 도입일부터 센다 | P10, 9 |
 | D12 | 연락처 공개 기본값 | 비공개. 강사가 설정에서 켠다 | C2, 9 |
 | D13 | 수강권 취소 시 환불 금액 | 강사가 직접 입력한다(0 가능). 자동 계산은 하지 않는다 | 13 |
+| D14 | 출시 전 스키마 변경 | 기존 DB를 보존하지 않는다. 스키마 파일만 고치고 DB를 새로 만든다. 마이그레이션은 배포 단계(L4)에 넣는다 | 전체 |
 
 ## 4. 단계 배치
 
 | 단계 | 04의 작업 | 이 문서에서 함께 넣을 Task |
 | :--- | :--- | :--- |
-| L1 데이터가 틀어지는 것 | 시간대, A1~A3, P1·P2, T2·T3·T5, 마이그레이션, 입력 검사 | **M1:** Task 1, 2 · T3와 함께 Task 6 · A3와 함께 Task 11 |
+| L1 데이터가 틀어지는 것 | 시간대, A1~A3, P1·P2, T2·T3·T5, 입력 검사 | **M1:** Task 1, 2 · T3와 함께 Task 6 · A3와 함께 Task 11 |
 | L2 끊긴 연결 잇기 | P3~P10, A4~A7, T1·T4·T6~T10, C1~C3 | **M2:** Task 3, 4, 5, 7, 8, 9, 10 · **M3:** Task 12, 13, 14, 15 · **M4:** Task 16, 17 |
 | L3 소유권과 계정 | 3.4 | 없음 |
 | L4 배포 | 3.5, 3.6, 4장, 5장 | 없음 |
@@ -174,7 +175,7 @@ D1이 정해진 뒤 진행한다. P2(상품 기준 재등록)와 같은 함수�
 
 **Files:**
 - Modify: `backend/app.py` `evaluate_member()` (횟수권 분기, 314~323행), `approve_renewal()` (`new_total` 계산), `studio_endpoint()` (`overdue_mode` 입력 제거)
-- Modify: `db/schema_sqlite.sql`, 번호 붙은 마이그레이션(04 3.5) — `overdue_mode` 삭제
+- Modify: `db/schema_sqlite.sql` — `overdue_mode` 삭제
 - Modify: `frontend/app.js` `STUDIO_STEPS` — `grace_days` 단계 추가
 - Modify: `README.md` — 스키마 변경 안내
 - Test: `backend/smoke.py`
@@ -312,7 +313,7 @@ P3(제출 완료 화면에 송금 안내)와 같은 변경에 넣는다.
 A5, C2(연락처 공개), P10(홀딩 기간 보정) 뒤에 한다. 요청을 저장하는 테이블은 만들지 않는다.
 
 **Files:**
-- Modify: `db/schema_sqlite.sql` + 마이그레이션 — `studios.hold_guide TEXT NOT NULL DEFAULT ''`
+- Modify: `db/schema_sqlite.sql` — `studios.hold_guide TEXT NOT NULL DEFAULT ''`
 - Modify: `backend/app.py` `studio_endpoint()`, `public_studio()`
 - Modify: `frontend/app.js` `STUDIO_STEPS`, "내 수강권" 화면
 - Modify: `README.md`
@@ -408,7 +409,7 @@ A3가 넣는 "취소하면 잔여가 복원된다" 항목과 합쳐 출석 관�
 독립. T6(수업 수정 위자드)와 같은 시기에 한다. 스키마가 바뀐다.
 
 **Files:**
-- Modify: `db/schema_sqlite.sql` + 마이그레이션 — `classes.one_off_date TEXT`(NULL이면 반복 수업), `studios.closed_dates TEXT NOT NULL DEFAULT ''`
+- Modify: `db/schema_sqlite.sql` — `classes.one_off_date TEXT`(NULL이면 반복 수업), `studios.closed_dates TEXT NOT NULL DEFAULT ''`
 - Modify: `backend/app.py` `get_classes_on_date()` (221행), `classes_endpoint()`, `class_detail()`, `studio_endpoint()`, `public_about()`
 - Modify: `frontend/app.js` `CLASS_STEPS`, `renderScheduleTab()`
 - Modify: `README.md`
