@@ -1954,8 +1954,9 @@ function renderProductSettings() {
     </div>`;
 }
 
-const productBody = (p, is_active = Boolean(p.is_active)) => ({
-  title: p.title, pass_type: p.pass_type, days: p.days, price: p.price, is_active,
+const productBody = (p, is_active) => ({
+  title: p.title, pass_type: p.pass_type, days: p.days, price: p.price,
+  ...(is_active === undefined ? {} : { is_active }),
   ...(p.pass_type === 'BOTH' ? { total_count: p.total_count } : {}),
   ...(p.pass_type === 'WEEKLY' ? { weekly_limit: p.weekly_limit } : {}),
 });
@@ -2156,7 +2157,7 @@ function buildFlow(kind, arg) {
       submit: async d => {
         await api(editing ? `/api/products/${editing.id}` : '/api/products', {
           method: editing ? 'PUT' : 'POST',
-          body: JSON.stringify(productBody(d, editing ? Boolean(editing.is_active) : true)),
+          body: JSON.stringify(productBody(d)),
         });
         toast(editing ? '수강권을 저장했어요.' : `'${d.title}' 수강권을 추가했어요.`);
         await loadDashboard();
