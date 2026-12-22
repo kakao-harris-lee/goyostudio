@@ -1258,7 +1258,7 @@ function renderRegisterView() {
       <div class="tiny">안전한 수업을 위해 아래 정보를 1분만 입력해 주세요.</div>
       ${trial ? '<div class="notice-box" style="margin-top:8px;">체험 때 남기신 정보로 채웠어요</div>' : ''}
       <label>이름 *</label><input id="regName" placeholder="예: 홍길동" value="${esc(trial?.booking.name ?? '')}" />
-      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" value="${esc(trial?.phone ?? '')}" />
+      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" value="${esc(fmtPhone(trial?.phone))}" />
       <label>희망 수강권</label>
       <div class="chip-row">
         ${state.products.map(p => `<button type="button" class="chip ${state.regProductId === p.id ? 'active' : ''}" onclick="state.regProductId=${p.id};render()">${esc(p.title)}</button>`).join('')}
@@ -2663,7 +2663,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settingsEdit') {
     return {
-      key: `settingsEdit:${arg}`, draft: { ...studio }, steps: [...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
+      key: `settingsEdit:${arg}`, draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
       submit: d => saveStudioDraft(d, '저장됐어요.'),
     };
   }

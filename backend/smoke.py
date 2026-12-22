@@ -513,7 +513,8 @@ def register_payment_check(ca, cb):
     counted = fails() - fails_before
     too_long = paid("010-4040-5053", depositor_name="가" * 31)
     no_product = call(anon, "POST", f"/api/register/{free['member']['id']}/paid", "studio-a", {"phone": "010-4040-5052"})
-    ok = paid("01040405053", depositor_name=12345)
+    numeric = paid("01040405053", depositor_name=12345)
+    ok = paid("01040405053")
     again = paid("010-4040-5053")[0]
     _, done = card("010-4040-5054", product_id=product["id"])
     call(ca, "POST", f"/api/members/{done['member']['id']}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})
@@ -525,7 +526,7 @@ def register_payment_check(ca, cb):
           rejected == [400] * 4 and no_member and free["payment_guide"] is None and free["product"] is None
           and st == 201 and made["payment_guide"]["price"] == 130000 and made["product"] == {"title": "등록결제용", "price": 130000}
           and row["preferred_product_id"] == product["id"] and row["preferred_pass"] == "등록결제용"
-          and wrong == 404 and counted == 1 and too_long[0] == 400 and no_product[0] == 409 and approved_first[0] == 409 and "등록이 끝난" in approved_first[1]["error"]
+          and wrong == 404 and counted == 1 and too_long[0] == 400 and numeric[0] == 400 and no_product[0] == 409 and approved_first[0] == 409 and "등록이 끝난" in approved_first[1]["error"]
           and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "등록입금"} and again == 409
           and row["register_depositor"] == "등록입금" and row["register_paid_at"]
           and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
@@ -763,13 +764,15 @@ def input_rules_check(ca):
 def studio_input_check(ca):
     studio = lambda: call(ca, "GET", "/api/studio", "studio-a")[1]
     before = studio()
+    goyo.SIGNUP_LOG.clear()
     sets = [{"bank_account": "계좌는 문의 <b>"}, {"kakaopay_url": "http://qr.kakaopay.com/x"}, {"kakaopay_url": "https://evil.example/pay"},
             {"remind_days": 99}, {"remind_days": True}, {"remind_count": -1}, {"phone": "전화는 카톡으로"}, {"name": "가" * 61}, {"closed_dates": "내일"}]
     bad = [call(ca, "POST", "/api/studio", "studio-a", body)[0] for body in sets]
     bad += [call(ca, "POST", "/api/contact", "studio-a", {"member_id": 1, "channel": {"a": 1}})[0],
+            call(new_client(), "POST", "/api/studios", None, {"name": "가" * 5000, "code": "long-name-x", "password": "abcd1234abcd"})[0],
             call(ca, "GET", "/api/schedule?month=2026-13", "studio-a")[0], call(ca, "GET", "/api/history?month=abc", "studio-a")[0]]
     check("강사 입력의 글자 계좌번호·http 카카오페이 링크·범위 밖 임박 기준·객체 channel·잘못된 month는 400이고 저장되지 않는다",
-          bad == [400] * 12 and studio() == before, (bad, studio() == before))
+          bad == [400] * 13 and studio() == before, (bad, studio() == before))
 
     ok = call(ca, "POST", "/api/studio", "studio-a", {"phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})

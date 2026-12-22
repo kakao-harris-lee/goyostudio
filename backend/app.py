@@ -468,7 +468,7 @@ def write_limited(kind):
 
 def depositor_name_from(data, fallback):
     provided = data.get("depositor_name")
-    if not isinstance(provided, str):
+    if provided is None:
         return fallback
     text = clean_text(provided, DEPOSITOR_MAX)
     return None if text is None else text or fallback
