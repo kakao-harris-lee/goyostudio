@@ -2768,7 +2768,7 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             )
         if fresh:
             conn.execute(
-                "UPDATE passes SET start_date=?, used_count=0, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
+                "UPDATE passes SET start_date=?, used_count=0, paused_at=NULL, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
                 (today.isoformat(), p["id"]),
             )
     else:
