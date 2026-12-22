@@ -1623,6 +1623,44 @@ def checkin():
     })
 
 
+@app.route("/api/checkin/trial", methods=["POST"])
+@studio_api()
+@verify_guarded
+def checkin_trial():
+    data = json_body()
+    trial_id = data.get("trial_id")
+    if not valid_last4(data.get("phone_last4")):
+        return error_response(LAST4_MESSAGE, 400)
+    if not is_sql_int(trial_id):
+        return error_response("출석할 체험 신청을 먼저 선택해 주세요.", 400)
+    conn = get_conn()
+    studio = g.studio
+    today = date.today().isoformat()
+    lookup = "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id WHERE t.id = ? AND t.studio_id = ?"
+    t = conn.execute(lookup, (trial_id, studio["id"])).fetchone()
+    if not t or t["phone"][-4:] != data["phone_last4"] or t["target_date"] != today or t["status"] not in ("REQUESTED", "CONFIRMED", "ATTENDED"):
+        conn.close()
+        note_verify_failure()
+        return error_response("해당 번호의 체험 신청을 찾을 수 없어요.", 404)
+    if t["status"] == "REQUESTED":
+        conn.close()
+        return error_response("체험 신청이 아직 확정 전이에요. 강사님께 말씀해 주세요.", 409)
+    already = t["status"] == "ATTENDED"
+    if not already:
+        lock_for_write(conn)
+        t = conn.execute(lookup, (trial_id, studio["id"])).fetchone()
+        if t["status"] == "CONFIRMED":
+            conn.execute("UPDATE trial_bookings SET status='ATTENDED', updated_at=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), trial_id))
+            conn.commit()
+        elif t["status"] == "ATTENDED":
+            already = True
+        else:
+            conn.close()
+            return error_response("해당 번호의 체험 신청을 찾을 수 없어요.", 404)
+    conn.close()
+    return jsonify({"ok": True, "already": already, "trial": {"name": t["name"], "class_title": t["class_title"], "start_time": t["start_time"]}})
+
+
 @app.route("/api/pass/lookup", methods=["POST"])
 @studio_api()
 @verify_guarded
@@ -1633,13 +1671,21 @@ def lookup_pass():
         return error_response(LAST4_MESSAGE, 400)
     conn = get_conn()
     studio = g.studio
+    include_trials = data.get("include_trials", False)
+    if type(include_trials) is not bool:
+        return error_response("요청 형식이 올바르지 않아요.", 400)
     if "member_id" not in data:
-        rows = conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)).fetchall()
+        rows = [{**r, "kind": "member"} for r in map(dict, conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)))]
+        if include_trials:
+            rows += [{**r, "kind": "trial"} for r in map(dict, conn.execute(
+                "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
+                (studio["id"], date.today().isoformat(), last4),
+            ))]
         conn.close()
         if not rows:
             note_verify_failure()
             return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
-        return jsonify({"candidates": [dict(r) for r in rows]})
+        return jsonify({"candidates": rows})
     member = guest_member(conn, studio, data)
     if not member:
         conn.close()

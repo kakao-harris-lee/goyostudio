@@ -64,6 +64,7 @@ const state = {
   pin: '',
   debugTime: '',
   needClassSel: null,
+  trialCheckin: null,
   lastCheckin: null,
   showChangeClass: false,
   showRenewalGuide: false,
@@ -377,7 +378,7 @@ async function enterStudio(code, mode, studio = null) {
   state.regSymptoms.clear();
   Object.assign(state, {
     products, renewalProductId: null, regProductId: null,
-    view: null, isInstructor: instructor, dashboard: null, roster: null, rosterBack: 0, rosterOpen: new Set(), about: null, pin: '', debugTime: '', needClassSel: null, lastCheckin: null,
+    view: null, isInstructor: instructor, dashboard: null, roster: null, rosterBack: 0, rosterOpen: new Set(), about: null, pin: '', debugTime: '', needClassSel: null, trialCheckin: null, lastCheckin: null,
     showChangeClass: false, showRenewalGuide: false, lastApprovalBanner: null, trialSlots: [],
     trialDate: null, selectedTrialSlot: null, regSubmitted: loadStoredRegister(), msgTplId: null, msgBody: '', memberFilter: 'ALL', msgQuery: '', msgFilter: 'ALL', msgSelected: new Set(), msgSent: new Set(), modal: null, flow: null, trialResult: loadStoredTrial(),
   });
@@ -453,6 +454,7 @@ async function doCheckin(last4, memberId = null, opts = {}) {
     const res = await api('/api/checkin', { method: 'POST', body: JSON.stringify(payload) });
     state.pin = '';
     state.checkinCandidates = null;
+    state.trialCheckin = null;
     if (res.status === 'NEED_CLASS_SELECTION') {
       state.needClassSel = res;
       state.lastCheckin = null;
@@ -478,9 +480,9 @@ async function doCheckin(last4, memberId = null, opts = {}) {
 
 async function lookupCheckin(last4) {
   try {
-    const { candidates } = await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: last4 }) });
+    const { candidates } = await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: last4, include_trials: true }) });
     const saved = storeGet(studioKey('goyo_last_member'));
-    if (candidates.length === 1 && saved?.id === candidates[0].id) {
+    if (candidates.length === 1 && candidates[0].kind === 'member' && saved?.id === candidates[0].id) {
       await doCheckin(last4, saved.id);
       state.pin = '';
       render();
@@ -488,6 +490,7 @@ async function lookupCheckin(last4) {
     }
     state.lastCheckin = null;
     state.needClassSel = null;
+    state.trialCheckin = null;
     state.showChangeClass = false;
     state.showRenewalGuide = false;
     state.checkinCandidates = { last4, list: candidates };
@@ -498,8 +501,24 @@ async function lookupCheckin(last4) {
   render();
 }
 
+const checkinPick = c => (c.kind === 'trial' ? `chooseCheckinTrial(${c.id})` : `chooseCheckinMember(${c.id})`);
+
 function chooseCheckinMember(memberId) {
   return doCheckin(state.checkinCandidates.last4, memberId);
+}
+
+async function chooseCheckinTrial(trialId) {
+  const last4 = state.checkinCandidates.last4;
+  try {
+    state.trialCheckin = await api('/api/checkin/trial', { method: 'POST', body: JSON.stringify({ trial_id: trialId, phone_last4: last4 }) });
+    state.lastCheckin = null;
+    state.needClassSel = null;
+  } catch (e) {
+    toast(e.message);
+  }
+  state.pin = '';
+  state.checkinCandidates = null;
+  render();
 }
 
 function pressPin(val) {
@@ -808,6 +827,15 @@ function renderQrView() {
       </div>`;
   }
 
+  const trialDone = state.trialCheckin ? `
+    <div class="card">
+      <span class="badge b-ok">${state.trialCheckin.already ? '이미 체험 출석했어요' : '체험 출석 완료'}</span>
+      <h3 style="margin:8px 0 4px;">${esc(state.trialCheckin.trial.name)}님</h3>
+      <p style="margin:0; font-size:13px; color:var(--muted);">${esc(state.trialCheckin.trial.start_time)} ${esc(state.trialCheckin.trial.class_title)}</p>
+      <button class="btn primary block" style="margin-top:10px;" onclick="state.trialCheckin=null;setMode('register')">이어서 등록 카드 작성</button>
+      <button class="btn sm block" style="margin-top:8px;" onclick="state.trialCheckin=null;render()">닫기</button>
+    </div>` : '';
+
   const quickBanner = saved ? `
     <div class="card row">
       <div>
@@ -821,17 +849,18 @@ function renderQrView() {
   return `
     ${overlapCard}
     ${resultHtml}
+    ${trialDone}
     ${quickBanner}
     ${cand ? `
     <div class="card">
       ${cand.list.length === 1 ? `
-        <h3 style="margin:0 0 8px;">${esc(cand.list[0].name)}님 맞으세요?</h3>
+        <h3 style="margin:0 0 8px;">${esc(cand.list[0].name)}님 맞으세요?${cand.list[0].kind === 'trial' ? ' <span class="badge b-info">체험</span>' : ''}</h3>
         <div class="btn-row">
-          <button class="btn primary sm" onclick="chooseCheckinMember(${cand.list[0].id})">출석하기</button>
+          <button class="btn primary sm" onclick="${checkinPick(cand.list[0])}">출석하기</button>
           <button class="btn sm" onclick="state.checkinCandidates=null;render()">다시 입력</button>
         </div>` : `
         <h3 style="margin:0 0 8px;">이름을 골라 주세요</h3>
-        <div class="btn-row">${cand.list.map(c => `<button class="btn sm" onclick="chooseCheckinMember(${c.id})">${esc(c.name)}</button>`).join('')}</div>
+        <div class="btn-row">${cand.list.map(c => `<button class="btn sm" onclick="${checkinPick(c)}">${esc(c.name)}${c.kind === 'trial' ? ' · 체험' : ''}</button>`).join('')}</div>
         <div class="btn-row"><button class="btn xs" onclick="state.checkinCandidates=null;render()">다시 입력</button></div>`}
     </div>` : `
     <div class="card" style="text-align:center;">

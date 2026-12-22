@@ -792,6 +792,43 @@ def studio_input_check(ca):
           and seoul[0] == 200 and got["phone"] == "021234567" and cleared == "", (ok, seoul[0], got["phone"], cleared))
 
 
+def trial_door_check(ca):
+    anon = new_client()
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "입구 출석", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
+    book = lambda name, phone, confirm: (lambda tid: (call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": "CONFIRMED"}) if confirm else None, tid)[1])(
+        call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "class_id": cls, "target_date": tomorrow, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"])
+    confirmed, waiting, later = book("입구 확정", "010-7272-8101", True), book("입구 대기", "010-7272-8102", False), book("입구 내일", "010-7272-8103", True)
+    conn = database.get_conn()
+    conn.execute("UPDATE trial_bookings SET target_date=? WHERE id IN (?, ?)", (date.today().isoformat(), confirmed, waiting))
+    conn.commit(); conn.close()
+    member = call(ca, "POST", "/api/members", "studio-a", {"name": "입구 회원", "phone": "010-7373-8101", "pass_type": "BOTH", "total_count": 5})[1]
+    state = lambda: (lambda c: (c.execute("SELECT status FROM trial_bookings WHERE id=?", (confirmed,)).fetchone()[0], c.execute("SELECT used_count FROM passes WHERE member_id=?", (member["id"],)).fetchone()[0], c.execute("SELECT COUNT(*) FROM attendance_logs").fetchone()[0], c.close())[:3])(database.get_conn())
+    before = state()
+    lookup = lambda last4, **extra: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": last4, **extra})
+    door = lookup("8101", include_trials=True)
+    plain = lookup("8101")
+    kinds = sorted((c["kind"], c["name"]) for c in door[1]["candidates"])
+    check("출석 화면의 후보 조회에는 오늘 확정된 체험자가 체험 후보로 함께 나오고, 내 수강권 조회에는 나오지 않는다",
+          kinds == [("member", "입구 회원"), ("trial", "입구 확정")] and [c["kind"] for c in plain[1]["candidates"]] == ["member"]
+          and lookup("8103", include_trials=True)[0] == 404 and lookup("8102", include_trials=True)[0] == 404 and lookup("8101", include_trials="yes")[0] == 400, (door, plain))
+
+    ok = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": confirmed, "phone_last4": "8101"})
+    again = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": confirmed, "phone_last4": "8101"})
+    after = state()
+    check("체험 출석: 오늘 확정된 신청은 ATTENDED가 되고 회원 수강권·출석 기록은 그대로이며 다시 찍어도 200이다",
+          ok[0] == 200 and ok[1]["already"] is False and again[0] == 200 and again[1]["already"] is True and before[0] == "CONFIRMED" and after == ("ATTENDED", before[1], before[2]), (ok, again, before, after))
+
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+    start = fails()
+    pending = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": waiting, "phone_last4": "8102"})
+    wrong_day = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": later, "phone_last4": "8103"})
+    wrong_last4 = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": waiting, "phone_last4": "9999"})
+    conn = database.get_conn(); statuses = [conn.execute("SELECT status FROM trial_bookings WHERE id=?", (t,)).fetchone()[0] for t in (waiting, later)]; conn.close()
+    check("체험 출석: 확정 전은 409, 오늘이 아니거나 뒤 4자리가 틀리면 404이고 본인 확인 실패로 세며 상태는 그대로다",
+          pending[0] == 409 and "확정 전" in pending[1]["error"] and wrong_day[0] == 404 and wrong_last4[0] == 404 and fails() - start == 2 and statuses == ["REQUESTED", "CONFIRMED"], (pending, wrong_day, wrong_last4, statuses))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -1097,6 +1134,7 @@ def main():
     checkin_identity_check(ca)
     input_rules_check(ca)
     studio_input_check(ca)
+    trial_door_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()
