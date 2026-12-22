@@ -847,6 +847,7 @@ def trial_door_check(ca):
           pending[0] == 409 and "확정 전" in pending[1]["error"] and wrong_day[0] == 404 and wrong_last4[0] == 404 and fails() - start == 2 + len(closed) and bad_format == [400, 400] and format_counted == 0
           and closed == [404] * 3 and statuses == ["REQUESTED", "CONFIRMED", "REJECTED", "NO_SHOW", "CONFIRMED"], (pending, wrong_day, wrong_last4, bad_format, format_counted, closed, statuses))
     conn = database.get_conn()
+    conn.execute("DELETE FROM payments WHERE trial_booking_id IN (SELECT id FROM trial_bookings WHERE class_id=?)", (cls,))
     conn.execute("DELETE FROM trial_bookings WHERE class_id=?", (cls,))
     conn.commit(); conn.close()
     call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
