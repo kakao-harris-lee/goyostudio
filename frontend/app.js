@@ -123,6 +123,17 @@ function esc(v) {
   }[c]));
 }
 
+function fmtPhone(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : String(v || '');
+}
+
+function isMobile(v) {
+  let d = String(v || '').replace(/\D/g, '');
+  if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
+  return /^01\d{8,9}$/.test(d);
+}
+
 function won(n) {
   return Number(n || 0).toLocaleString('ko-KR') + '원';
 }
@@ -1584,7 +1595,7 @@ function renderCareTab() {
       <div class="card ${t.payment_status === 'REFUND_NEEDED' ? 'warn-card' : ''}">
         <div class="row">
           <div>
-            <strong>체험 · ${esc(t.name)}</strong> <span class="tiny">${esc(t.phone)}</span>
+            <strong>체험 · ${esc(t.name)}</strong> <span class="tiny">${esc(fmtPhone(t.phone))}</span>
             <div class="muted" style="margin-top:2px;">${esc(t.target_date)} ${esc(t.start_time)} ${esc(t.class_title)} · ${won(t.price)}</div>
             ${t.depositor_name ? `<div class="tiny">입금자명: ${esc(t.depositor_name)}</div>` : ''}
             ${t.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(t.memo)}</div>` : ''}
@@ -1916,7 +1927,7 @@ function renderMembersTab() {
       <div class="card ${isPending ? 'accent' : ''}">
         <div class="row">
           <div>
-            <strong>${esc(m.name)}</strong> <span class="tiny">${esc(m.phone)}</span>
+            <strong>${esc(m.name)}</strong> <span class="tiny">${esc(fmtPhone(m.phone))}</span>
             <div class="muted" style="margin-top:2px;">
               ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · 홀딩 시작 ${esc(m.status.paused_at)}` : ''}`}
             </div>
@@ -2204,7 +2215,7 @@ function renderMessageRecipients() {
       ${rows.map(r => `
         <div class="row" style="padding:8px 0; border-bottom:1px solid var(--line); cursor:pointer;" onclick='toggleMessageRow(${jsArg(r.key)})'>
           <div>
-            <strong>${state.msgSelected.has(r.key) ? '☑' : '☐'} ${esc(r.name)}</strong> <span class="tiny">${esc(r.phone)}</span>
+            <strong>${state.msgSelected.has(r.key) ? '☑' : '☐'} ${esc(r.name)}</strong> <span class="tiny">${esc(fmtPhone(r.phone))}</span>
             <div class="tiny">${esc(r.sub)}</div>
           </div>
         </div>`).join('') || '<div class="muted" style="padding:8px 0;">해당하는 사람이 없어요.</div>'}
@@ -2222,7 +2233,7 @@ function renderMessagePreviews() {
     return `
       <div class="card">
         <div class="row">
-          <div><strong>${esc(r.name)}</strong> <span class="tiny">${esc(r.phone)}</span></div>
+          <div><strong>${esc(r.name)}</strong> <span class="tiny">${esc(fmtPhone(r.phone))}</span></div>
           ${state.msgSent.has(r.key) ? '<span class="badge b-ok">보냄</span>' : ''}
         </div>
         <div class="msg-box">${esc(msg)}</div>
@@ -2585,7 +2596,7 @@ const memberSteps = () => [
     },
   },
   { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text' },
-  { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (v.replace(/\D/g, '').length >= 9 ? '' : '연락처를 확인해 주세요.') },
+  { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.') },
   { key: 'pass_type', label: '수강권', title: '어떤 수강권이에요?', kind: 'choice', options: [['BOTH', '횟수권'], ['WEEKLY', '주 N회'], ['PERIOD', '매일 자유']], show: v => ({ BOTH: '횟수권', WEEKLY: '주 N회', PERIOD: '매일 자유' }[v]) },
   { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
   { key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', hint: '새로 등록하는 회원이면 그대로 두세요.', kind: 'number', num: true, optional: true, when: d => d.pass_type === 'BOTH', check: (v, d) => (Number.isInteger(v) && v >= 0 && v <= (d.total_count ?? 10) ? '' : '0회 이상 총 횟수 이하로 입력해 주세요.'), show: v => `${v}회` },
@@ -2705,7 +2716,7 @@ function buildFlow(kind, arg) {
     const remaining = counted ? m.pass.total_count - m.pass.used_count : undefined;
     return {
       key: `member:${m.id}`, startAt: '_summary', submitLabel: '저장',
-      draft: { name: m.name, phone: m.phone, memo: m.memo, end_date: approved ? m.pass.end_date : undefined, remaining_count: remaining },
+      draft: { name: m.name, phone: fmtPhone(m.phone), memo: m.memo, end_date: approved ? m.pass.end_date : undefined, remaining_count: remaining },
       steps: [
         ...memberSteps().filter(st => ['name', 'phone'].includes(st.key)),
         { key: 'memo', label: '메모', title: '메모를 적어 주세요', kind: 'textarea', optional: true },
