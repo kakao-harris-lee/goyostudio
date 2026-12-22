@@ -2853,6 +2853,7 @@ function renderSettingsTab() {
     ${state.studio.is_demo ? '' : `
     <div class="card">
       <strong>비밀번호 변경</strong>
+      <div class="tiny" style="word-break:break-all;">로그인 이메일: ${esc(state.dashboard.studio.owner_email)}</div>
       <label>현재 비밀번호</label><input id="pwCurrent" type="password" autocomplete="current-password" />
       <label>새 비밀번호 (8자 이상)</label><input id="pwNew" type="password" autocomplete="new-password" />
       <div class="btn-row">
@@ -3061,10 +3062,11 @@ function buildFlow(kind, arg) {
   const studio = state.dashboard?.studio;
   if (kind === 'create') {
     return {
-      key: 'create', draft: { name: '', code: '', password: '', password2: '', owner_phone: '', verify_kinds: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
+      key: 'create', draft: { name: '', code: '', owner_email: '', password: '', password2: '', owner_phone: '', verify_kinds: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
       steps: [
         { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text', maxlength: 60 },
         { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', maxlength: 30, check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
+        { key: 'owner_email', title: '로그인에 쓸 이메일을 알려 주세요', hint: '이 이메일과 비밀번호로 로그인해요. 수강생에게는 보이지 않아요.', kind: 'email', maxlength: 254, check: v => (/^[a-z0-9_%+-]+(\.[a-z0-9_%+-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v) ? '' : '이메일을 name@example.com 형식의 영문 주소로 입력해 주세요.') },
         { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', maxlength: 128, check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
         { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', maxlength: 128, check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
         { key: 'owner_phone', title: '강사님 휴대폰 번호를 알려 주세요', hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
@@ -3074,7 +3076,7 @@ function buildFlow(kind, arg) {
       submit: async d => {
         const kinds = d.verify_kinds.split(',');
         const verify_channels = VERIFY_CHANNELS.filter(([kind]) => kinds.includes(kind)).map(([kind]) => d[`verify_channel_${kind}`]);
-        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_phone: d.owner_phone, verify_channels }) });
+        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_email: d.owner_email, owner_phone: d.owner_phone, verify_channels }) });
         state.flow = null;
         if (await enterStudio(res.studio.code, 'admin', res.studio) && state.dashboard) openFlow('settings');
       },
@@ -3554,10 +3556,10 @@ function renderHomeView() {
 }
 
 async function submitLogin() {
-  const code = state.studio ? state.studioCode : document.getElementById('loginCode').value.trim().toLowerCase();
+  const email = document.getElementById('loginEmail').value;
   const password = document.getElementById('loginPw').value;
   try {
-    const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ code, password }) });
+    const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
     await enterStudio(res.studio.code, 'admin', res.studio);
   } catch (e) {
     toast(e.message);
@@ -3568,10 +3570,7 @@ function renderLoginView() {
   return `
     <div class="card">
       <h2 style="margin:0 0 3px; font-size:19px;">강사 로그인</h2>
-      <label>스튜디오 코드</label>
-      ${state.studio
-        ? `<div style="font-weight:700; padding:4px 0;">${esc(state.studioCode)}</div>`
-        : '<input id="loginCode" placeholder="예: goyo-seoul" autocapitalize="off" />'}
+      <label>이메일</label><input id="loginEmail" type="email" autocomplete="username" autocapitalize="off" />
       <label>비밀번호</label><input id="loginPw" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')submitLogin()" />
       <button class="btn primary block" style="margin-top:12px;" onclick="submitLogin()">로그인</button>
       <button class="btn block" style="margin-top:8px;" onclick="${state.studio ? "setMode('qr')" : "state.view='home';render()"}">${state.studio ? '출석 화면으로' : '처음으로'}</button>

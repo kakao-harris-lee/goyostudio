@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -54,6 +55,14 @@ def seed_default_products(conn, studio_id):
 def schema_version(schema):
     # 번호를 사람이 올리는 방식은 스키마만 고치고 잊기 쉬워서, 파일 내용에서 계산해 어긋남을 항상 잡는다.
     return zlib.crc32(schema.encode("utf-8")) & 0x7FFFFFFF
+
+
+def normalize_email(value):
+    if not isinstance(value, str):
+        return None
+    email = value.strip().lower()
+    valid = len(email) <= 254 and re.fullmatch(r"[a-z0-9_%+-]+(\.[a-z0-9_%+-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+", email)
+    return email if valid else None
 
 
 def init_db():
