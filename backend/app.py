@@ -2390,6 +2390,7 @@ def activate_member(member_id):
     for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
         if only_digits(trial["phone"]) == digits:
             conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, datetime.now().isoformat(timespec="seconds"), trial["id"]))
+    conn.execute("UPDATE members SET register_depositor='' WHERE id=?", (member_id,))
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()

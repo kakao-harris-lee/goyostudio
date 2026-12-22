@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS members (
     preferred_pass    TEXT DEFAULT '',
     preferred_product_id INTEGER,                   -- 등록 카드에서 고른 판매 상품 (고르지 않으면 NULL)
     register_paid_at  TEXT,                         -- 등록 카드 입금 확인 요청 시각. 승인 뒤에도 남는 이력이며 재등록은 renewal_requests가 따로 맡는다
-    register_depositor TEXT DEFAULT '',             -- 등록 카드 입금 확인 요청 때 낸 입금자명 (비우면 회원 이름)
+    register_depositor TEXT DEFAULT '',             -- 등록 카드 입금 확인 요청 때 낸 입금자명 (비우면 회원 이름). 강사가 승인하면 비운다
     privacy_agreed    INTEGER NOT NULL DEFAULT 0,
     liability_agreed  INTEGER NOT NULL DEFAULT 0,
     registered_via    TEXT NOT NULL DEFAULT 'INSTRUCTOR', -- 'INSTRUCTOR' | 'SELF_CARD' | 'TRIAL_CONVERT'

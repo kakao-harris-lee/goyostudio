@@ -523,6 +523,7 @@ def register_payment_check(ca, cb):
     row = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == mid)
     approve = call(ca, "POST", f"/api/members/{mid}/activate", "studio-a", {"product_id": product["id"], "payment_method": "CARD"})[0]
     after_approve = paid("010-4040-5053")[0]
+    approved_row = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == mid)
     check("등록 카드: 고른 상품의 송금 안내가 오고 입금 확인 요청이 강사 화면에만 보인다",
           rejected == [400] * 4 and no_member and free["payment_guide"] is None and free["product"] is None
           and st == 201 and made["payment_guide"]["price"] == 130000 and made["product"] == {"title": "등록결제용", "price": 130000}
@@ -530,7 +531,7 @@ def register_payment_check(ca, cb):
           and wrong == 404 and counted == 1 and too_long[0] == 400 and numeric[0] == 400 and no_product[0] == 409 and approved_first[0] == 409 and "등록이 끝난" in approved_first[1]["error"]
           and ok[0] == 200 and ok[1] == {"ok": True, "paid_reported": True, "depositor_name": "등록입금"} and again == 409
           and row["register_depositor"] == "등록입금" and row["register_paid_at"]
-          and approve == 200 and after_approve == 409, (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
+          and approve == 200 and after_approve == 409 and approved_row["register_depositor"] == "" and approved_row["register_paid_at"] == row["register_paid_at"], (rejected, free, made, wrong, counted, too_long, no_product, approved_first, ok, again, row, approve, after_approve))
 
 
 def trial_lookup_check(ca):
