@@ -1680,18 +1680,20 @@ def lookup_pass():
     last4 = data.get("phone_last4")
     if not valid_last4(last4):
         return error_response(LAST4_MESSAGE, 400)
-    conn = get_conn()
-    studio = g.studio
     include_trials = data.get("include_trials", False)
     if type(include_trials) is not bool:
         return error_response("요청 형식이 올바르지 않아요.", 400)
+    conn = get_conn()
+    studio = g.studio
     if "member_id" not in data:
-        rows = [{**r, "kind": "member"} for r in map(dict, conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)))]
+        members = conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)).fetchall()
+        rows = [{"id": m["id"], "name": m["name"], "kind": "member"} for m in members]
         if include_trials:
-            rows += [{**r, "kind": "trial"} for r in map(dict, conn.execute(
+            trials = conn.execute(
                 "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
                 (studio["id"], date.today().isoformat(), last4),
-            ))]
+            ).fetchall()
+            rows += [{"id": t["id"], "name": t["name"], "kind": "trial"} for t in trials]
         conn.close()
         if not rows:
             note_verify_failure()

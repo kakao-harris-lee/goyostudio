@@ -796,8 +796,13 @@ def trial_door_check(ca):
     anon = new_client()
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "입구 출석", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
-    book = lambda name, phone, confirm: (lambda tid: (call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": "CONFIRMED"}) if confirm else None, tid)[1])(
-        call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "class_id": cls, "target_date": tomorrow, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"])
+
+    def book(name, phone, confirm):
+        tid = call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "class_id": cls, "target_date": tomorrow, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+        if confirm:
+            call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": "CONFIRMED"})
+        return tid
+
     confirmed, waiting, later = book("입구 확정", "010-7272-8101", True), book("입구 대기", "010-7272-8102", False), book("입구 내일", "010-7272-8103", True)
     rejected, no_show, foreign = book("입구 거절", "010-7272-8104", False), book("입구 노쇼", "010-7272-8105", False), book("입구 타처", "010-7272-8106", True)
     conn = database.get_conn()
@@ -807,7 +812,13 @@ def trial_door_check(ca):
     conn.execute("UPDATE trial_bookings SET studio_id=(SELECT id FROM studios WHERE code='studio-b') WHERE id=?", (foreign,))
     conn.commit(); conn.close()
     member = call(ca, "POST", "/api/members", "studio-a", {"name": "입구 회원", "phone": "010-7373-8101", "pass_type": "BOTH", "total_count": 5})[1]
-    state = lambda: (lambda c: (c.execute("SELECT status FROM trial_bookings WHERE id=?", (confirmed,)).fetchone()[0], c.execute("SELECT used_count FROM passes WHERE member_id=?", (member["id"],)).fetchone()[0], c.execute("SELECT COUNT(*) FROM attendance_logs").fetchone()[0], c.close())[:3])(database.get_conn())
+
+    def state():
+        c = database.get_conn()
+        row = (c.execute("SELECT status FROM trial_bookings WHERE id=?", (confirmed,)).fetchone()[0], c.execute("SELECT used_count FROM passes WHERE member_id=?", (member["id"],)).fetchone()[0], c.execute("SELECT COUNT(*) FROM attendance_logs").fetchone()[0])
+        c.close()
+        return row
+
     before = state()
     lookup = lambda last4, **extra: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": last4, **extra})
     door = lookup("8101", include_trials=True)
@@ -835,6 +846,11 @@ def trial_door_check(ca):
     check("체험 출석: 확정 전은 409, 오늘이 아니거나 뒤 4자리가 틀리면 404이고 본인 확인 실패로 세며 상태는 그대로다",
           pending[0] == 409 and "확정 전" in pending[1]["error"] and wrong_day[0] == 404 and wrong_last4[0] == 404 and fails() - start == 2 + len(closed) and bad_format == [400, 400] and format_counted == 0
           and closed == [404] * 3 and statuses == ["REQUESTED", "CONFIRMED", "REJECTED", "NO_SHOW", "CONFIRMED"], (pending, wrong_day, wrong_last4, bad_format, format_counted, closed, statuses))
+    conn = database.get_conn()
+    conn.execute("DELETE FROM trial_bookings WHERE class_id=?", (cls,))
+    conn.commit(); conn.close()
+    call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
+    call(ca, "DELETE", f"/api/classes/{cls}", "studio-a")
 
 
 def hold_check(ca):
