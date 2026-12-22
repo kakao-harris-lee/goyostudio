@@ -1121,7 +1121,8 @@ def studio_endpoint():
         if not isinstance(current, str) or not check_password_hash(s["password_hash"], current):
             if current is not None:
                 note_login_failure(s["code"])
-            return error_response("송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요.", 403, code="PASSWORD_REQUIRED")
+            message = "송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요." if current is None else "현재 비밀번호가 맞지 않아요."
+            return error_response(message, 403, code="PASSWORD_REQUIRED")
 
     intro = {}
     for key in INTRO_LIMITS:

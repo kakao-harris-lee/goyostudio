@@ -613,11 +613,11 @@ function reportFooter() {
   if (!REPORT_MODES.includes(state.mode) || state.studio.is_demo) return '';
   if (state.reportSent === state.studio.code) return '<div class="notice-box" style="margin-top:16px;">신고가 접수됐어요. 운영자가 확인할게요.</div>';
   return `
-    <div class="tiny muted" style="margin-top:16px; text-align:center;"><a href="#" onclick="document.getElementById('reportBox').classList.toggle('hidden'); return false;">이 스튜디오 신고</a></div>
+    <div class="tiny muted" style="margin-top:16px; text-align:center;"><a href="#" style="color:inherit;" onclick="document.getElementById('reportBox').classList.toggle('hidden'); return false;">이 스튜디오 신고</a></div>
     <div id="reportBox" class="hidden" style="margin-top:8px;">
       <textarea id="reportReason" maxlength="300" rows="3" placeholder="신고 사유를 적어 주세요 (5자 이상)"></textarea>
       <div class="tiny">연락처 같은 개인정보는 적지 마세요.</div>
-      <button class="btn xs" style="margin-top:6px;" onclick="submitReport()">보내기</button>
+      <button class="btn xs" style="margin-top:8px;" onclick="submitReport()">보내기</button>
     </div>`;
 }
 
