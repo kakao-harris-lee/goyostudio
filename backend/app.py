@@ -331,7 +331,7 @@ def public_studio(studio):
 
 PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until", "paused_at")
 PUBLIC_RENEWAL_KEYS = ("pass_title", "amount", "payment_method")
-PUBLIC_REJECTED_RENEWAL_KEYS = ("pass_title", "decision_note", "refund_status")
+PUBLIC_REJECTED_RENEWAL_KEYS = ("decision_note", "refund_status")
 
 
 def public_renewal(renewal, keys=PUBLIC_RENEWAL_KEYS):
@@ -712,9 +712,12 @@ def row_to_member_dict(conn, m, studio):
         "SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'APPROVED' ORDER BY id DESC LIMIT 1",
         (m["id"],),
     ).fetchone()
-    latest_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     rejected_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'REJECTED' ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
-    notice_open = bool(rejected_renewal) and datetime.fromisoformat(rejected_renewal["confirmed_at"]) > datetime.now() - timedelta(days=REJECTED_RENEWAL_NOTICE_DAYS)
+    if rejected_renewal and rejected_renewal["refund_status"] != "NEEDED":
+        last_request_id = conn.execute("SELECT MAX(id) FROM renewal_requests WHERE member_id = ?", (m["id"],)).fetchone()[0]
+        notice_ends = datetime.fromisoformat(rejected_renewal["confirmed_at"]) + timedelta(days=REJECTED_RENEWAL_NOTICE_DAYS)
+        if rejected_renewal["id"] != last_request_id or notice_ends <= datetime.now():
+            rejected_renewal = None
     m_dict = dict(m)
     return {
         "id": m["id"],
@@ -737,7 +740,7 @@ def row_to_member_dict(conn, m, studio):
         "contacted_today": dict(contacted_today) if contacted_today else None,
         "pending_renewal": dict(pending_renewal) if pending_renewal else None,
         "last_renewal": dict(last_renewal) if last_renewal else None,
-        "rejected_renewal": dict(rejected_renewal) if rejected_renewal and (rejected_renewal["refund_status"] == "NEEDED" or (rejected_renewal["id"] == latest_renewal["id"] and notice_open)) else None,
+        "rejected_renewal": dict(rejected_renewal) if rejected_renewal else None,
     }
 
 

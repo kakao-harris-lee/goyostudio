@@ -873,12 +873,16 @@ def renewal_reject_check(ca):
     candidates = json.dumps([call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", **extra})[1] for extra in ({}, {"include_trials": True})], ensure_ascii=False)
     conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=?", (rid,)).fetchone()[0]; conn.close()
     again = ask()
-    age = lambda request_id: (lambda c: (c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), request_id)), c.commit(), c.close()))(database.get_conn())
+
+    def age(request_id):
+        c = database.get_conn()
+        c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), request_id))
+        c.commit(); c.close()
     age(rid)
     waiting = shown()
     refunded = post(rid, "refunded")
     check("재등록 반려: 사유·환불 필요를 남기고 수강권과 결제 이력은 그대로이며, 다시 요청해도, 15일이 지나도 환불 필요 안내가 남고, 환불 완료를 누르면 할 일에서 내려가고 안내도 사라진다",
-          bad == [400] * 7 and not any(leak in candidates for leak in ("rejected_renewal", "decision_note", "refund_status", "금액이 맞지 않아요")) and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"pass_title": seen["rejected_renewal"]["pass_title"], "decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
+          bad == [400] * 7 and not any(leak in candidates for leak in ("rejected_renewal", "decision_note", "refund_status", "금액이 맞지 않아요")) and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
           and seen["status"]["remain"] == remain and seen["pending_renewal"] is None and needed == "NEEDED" and paid == 0
           and again[0] == 201 and waiting["pending_renewal"] and waiting["rejected_renewal"] == seen["rejected_renewal"]
           and refunded == 200 and rid not in queue() and shown()["rejected_renewal"] is None, (bad, still_waiting, rejected, seen, needed, paid, refunded))
@@ -895,6 +899,11 @@ def renewal_reject_check(ca):
     check("재등록 반려 뒤 다시 요청할 수 있고(반려 표시는 사라짐), 환불이 필요 없는 반려 안내는 14일 뒤 사라지고, 이미 처리된 요청의 반려·환불 완료는 409다",
           again[0] == 201 and renewed["rejected_renewal"] is None and renewed["pending_renewal"] and approved == 200 and closed == [409] * 4
           and plain_reject == 200 and fresh and fresh["refund_status"] == "NONE" and expired_notice is None, (again, renewed, approved, closed, plain_reject, fresh, expired_notice))
+    conn = database.get_conn()
+    conn.execute("DELETE FROM payments WHERE member_id=?", (member["id"],))
+    conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (member["id"],))
+    conn.commit(); conn.close()
+    call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
 
 
 def hold_check(ca):

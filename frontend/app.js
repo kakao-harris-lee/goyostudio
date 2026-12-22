@@ -5,7 +5,8 @@ const TPL_VARS = [
   ['{studio_guide}', '위치·주차'], ['{target_date}', '날짜'], ['{start_time}', '시간'],
   ['{class_title}', '수업명'], ['{reason}', '사유'], ['{link}', '링크'], ['{pass_link}', '내 수강권 링크'], ['{price}', '체험비'],
 ];
-const RENEWAL_REJECT_REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아요', '수강권을 다시 골라 주세요', '직접 입력'];
+const RENEWAL_REJECT_CUSTOM = '직접 입력';
+const RENEWAL_REJECT_REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아요', '수강권을 다시 골라 주세요', RENEWAL_REJECT_CUSTOM];
 const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 const CHECK_LABELS = { NORMAL: '정상', EXPIRING: '만료 임박', OVERDUE_VISIT: '만료·초과', MAKEUP_APPROVED: '보강 인정' };
 const TRIAL_DECISION_TPL = { CONFIRMED: 'TRIAL_ACCEPT', REJECTED: 'TRIAL_REJECT', NO_SHOW: 'TRIAL_NOSHOW', ATTENDED: 'TRIAL_CONVERT' };
@@ -1565,7 +1566,7 @@ async function approveRenewal(renewalId, memberName, phone) {
 async function rejectRenewal(renewalId, memberName, phone) {
   const key = `reject:${renewalId}`;
   if (pendingActions.has(key)) return;
-  const note = state.renewalRejectReason === RENEWAL_REJECT_REASONS.at(-1) ? document.getElementById('renRejectNote').value.trim() : state.renewalRejectReason;
+  const note = state.renewalRejectReason === RENEWAL_REJECT_CUSTOM ? document.getElementById('renRejectNote').value.trim() : state.renewalRejectReason;
   if (!note) {
     showError('renRejectNote', '반려 사유를 입력해 주세요.');
     return;
@@ -1892,7 +1893,7 @@ function renderCareTab() {
             <div class="chip-row">
               ${RENEWAL_REJECT_REASONS.map((reason, i) => `<button class="chip ${state.renewalRejectReason === reason ? 'active' : ''}" onclick="state.renewalRejectReason=RENEWAL_REJECT_REASONS[${i}];render()">${reason}</button>`).join('')}
             </div>
-            ${state.renewalRejectReason === RENEWAL_REJECT_REASONS.at(-1) ? '<input id="renRejectNote" maxlength="50" placeholder="사유를 입력해 주세요" />' : ''}
+            ${state.renewalRejectReason === RENEWAL_REJECT_CUSTOM ? '<input id="renRejectNote" maxlength="50" placeholder="사유를 입력해 주세요" />' : ''}
             <label class="chk"><input type="checkbox" ${state.renewalRefund ? 'checked' : ''} onchange="state.renewalRefund=this.checked" />입금은 받았어요(환불 필요)</label>
             <div class="btn-row">
               <button class="btn danger sm" onclick='rejectRenewal(${r.id}, ${jsArg(r.member_name)}, ${jsArg(r.phone)})'>반려 확정</button>
@@ -1901,7 +1902,7 @@ function renderCareTab() {
           </div>` : `
           <div class="btn-row">
             <button class="btn primary sm" onclick='approveRenewal(${r.id}, ${jsArg(r.member_name)}, ${jsArg(r.phone)})'>입금 확인 · 연장 승인</button>
-            <button class="btn sm" onclick="state.rejectRenewalId=${r.id};render()">반려</button>
+            <button class="btn sm" onclick="state.rejectRenewalId=${r.id};state.renewalRejectReason=RENEWAL_REJECT_REASONS[0];state.renewalRefund=false;render()">반려</button>
           </div>`}
       </div>`;
   }).join('');
@@ -2399,7 +2400,7 @@ function renderTemplateManager() {
         ${isEdit ? `
           <label>문구 이름</label><input id="tplTitle_${tp.id}" maxlength="40" value="${esc(tp.title)}" />
           <label>변수 칩 (탭해서 삽입)</label>
-          <div class="chip-row">${TPL_VARS.map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('tplBody_${tp.id}','${tok}')">${lbl}</button>`).join('')}</div>
+          <div class="chip-row">${TPL_VARS.filter(([tok]) => tok !== '{reason}' || tp.code === 'RENEWAL_REJECT').map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('tplBody_${tp.id}','${tok}')">${lbl}</button>`).join('')}</div>
           <textarea id="tplBody_${tp.id}" rows="4" maxlength="1000">${esc(tp.body)}</textarea>
           <div class="btn-row">
             <button class="btn primary sm" onclick="saveTemplate(${tp.id})">저장</button>
@@ -2580,7 +2581,7 @@ function renderMessageTab() {
         ${templates.map(tp => `<button class="chip ${state.msgTplId === tp.id ? 'active' : ''}" onclick="pickMessageTpl(${tp.id})">${esc(tp.title)}</button>`).join('')}
       </div>
       <label>보낼 내용 (이번 발송에만 적용돼요)</label>
-      <div class="chip-row">${TPL_VARS.map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('msgBody','${tok}')">${lbl}</button>`).join('')}</div>
+      <div class="chip-row">${TPL_VARS.filter(([tok]) => tok !== '{reason}').map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('msgBody','${tok}')">${lbl}</button>`).join('')}</div>
       <textarea id="msgBody" rows="5" oninput="onMessageBody(this.value)">${esc(state.msgBody)}</textarea>
     </div>
     <div class="card">
