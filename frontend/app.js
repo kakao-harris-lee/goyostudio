@@ -2298,7 +2298,8 @@ const TRIAL_STATUS_LABELS = { REQUESTED: '신청 대기', CONFIRMED: '확정', A
 const TRIAL_PAY_LABELS = { UNPAID: '미입금', PAID_REPORTED: '입금 알림', CONFIRMED: '입금 확인', REFUND_NEEDED: '환불 필요', REFUNDED: '환불 완료' };
 const CASH_RECEIPT_LABELS = { NEEDED: '현금영수증 발급 필요', ISSUED: '현금영수증 발급 완료' };
 const CONTACT_CHANNEL_LABELS = { SMS: '문자', SHARE: '카톡 공유', COPY: '복사' };
-const CONTACT_REASON_LABELS = { MESSAGE: '메시지 탭', GUIDE: '안내' };
+// 회원에게 보낸 연락의 사유는 보낼 당시 회원 상태 코드로 저장된다
+const CONTACT_REASON_LABELS = { ...Object.fromEntries(MEMBER_FILTERS), MESSAGE: '메시지 탭', GUIDE: '안내' };
 const HISTORY_KINDS = [['attendance', '출석'], ['payments', '결제'], ['trials', '체험'], ['contacts', '메시지']];
 const HISTORY_ROWS = {
   payments: i => `
@@ -2321,7 +2322,7 @@ const HISTORY_ROWS = {
     <div class="card row">
       <div>
         <strong>${esc(i.member_name)}</strong> <span class="tiny">${esc(i.sent_at.slice(0, 16).replace('T', ' '))}</span>
-        <div class="tiny" style="margin-top:2px;">${esc(`${CONTACT_CHANNEL_LABELS[i.channel] || i.channel} · ${CONTACT_REASON_LABELS[i.reason] || new Map(MEMBER_FILTERS).get(i.reason) || i.reason}`)}</div>
+        <div class="tiny" style="margin-top:2px;">${esc(`${CONTACT_CHANNEL_LABELS[i.channel] || i.channel} · ${CONTACT_REASON_LABELS[i.reason] || i.reason}`)}</div>
       </div>
     </div>`,
 };
