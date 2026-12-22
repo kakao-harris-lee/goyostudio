@@ -63,7 +63,12 @@ def make_classes(c, code):
     return ids
 
 
-def checkin(c, code, **body):
+def checkin(c, code, pick=None, **body):
+    if "member_id" not in body:
+        status, found = call(c, "POST", "/api/pass/lookup", code, {"phone_last4": body["phone_last4"]})
+        if status != 200:
+            return found
+        body["member_id"] = (pick(found["candidates"]) if pick else found["candidates"][-1])["id"]
     return call(c, "POST", "/api/checkin", code, body)[1]
 
 
@@ -436,18 +441,19 @@ def request_limit_check(ca, cb):
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "제한 회원", "phone": "010-1313-8484", "pass_type": "BOTH", "total_count": 5})
     call(cb, "POST", "/api/members", "studio-b", {"name": "제한 타스튜디오", "phone": "010-1313-8484", "pass_type": "BOTH", "total_count": 5})
     used = lambda: next(x["used_count"] for x in call(ca, "GET", "/api/backup", "studio-a")[1]["passes"] if x["member_id"] == m["id"])
-    guess = lambda last4: call(anon, "POST", "/api/checkin", "studio-a", {"phone_last4": last4, "class_id": None, "class_id_explicit": True})[0]
+    guess = lambda last4: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": last4})[0]
+    punch = lambda: call(anon, "POST", "/api/checkin", "studio-a", {"member_id": m["id"], "phone_last4": "8484", "class_id": None, "class_id_explicit": True})[0]
     lookup = lambda: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8484", "member_id": m["id"]})[0]
 
     malformed = [call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "12a4"})[0] for _ in range(12)]
     many_ok = [lookup() for _ in range(12)]
     wrong = [guess("0001") for _ in range(10)]
     locked = [guess("8484"), lookup(), call(anon, "POST", "/api/checkin", "studio-a", {"member_id": m["id"], "phone_last4": "0002"})[0]]
-    other_studio = call(anon, "POST", "/api/checkin", "studio-b", {"phone_last4": "8484"})[0]
+    other_studio = call(anon, "POST", "/api/pass/lookup", "studio-b", {"phone_last4": "8484"})[0]
     before = used()
     for entry in goyo.VERIFY_FAILS.values():
         entry["locked_until"] = time.time() - 1
-    released = guess("8484")
+    released = punch()
     check("뒤 4자리를 계속 틀리면 그 스튜디오의 출석·조회가 잠긴다",
           malformed == [400] * 12 and many_ok == [200] * 12 and wrong == [404] * 10 and locked == [429] * 3 and other_studio == 200
           and before == 0 and released == 200 and used() == 1, (malformed, many_ok, wrong, locked, other_studio, before, released, used()))
@@ -684,6 +690,33 @@ def member_edit_check(ca):
     check("회원 수정: 만료일을 고치면 만료 판정에 반영되고 시작일보다 앞서면 400이다",
           expired[0] == 200 and expired[1]["status"]["state"] == "OVERDUE" and before_start == 400
           and released[1]["held_days"] == 10 and released[1]["status"]["end_date"] == (new_end + timedelta(days=10)).isoformat(), (expired[0], expired[1]["status"], before_start, released))
+
+
+def checkin_identity_check(ca):
+    anon = new_client()
+    cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "본인 확인반", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})[1]["id"]
+    _, first = call(ca, "POST", "/api/members", "studio-a", {"name": "같은 번호 하나", "phone": "010-1515-6262", "pass_type": "BOTH", "total_count": 5})
+    _, second = call(ca, "POST", "/api/members", "studio-a", {"name": "같은 번호 둘", "phone": "010-1616-6262", "pass_type": "BOTH", "total_count": 5})
+    _, waiting = call(anon, "POST", "/api/register", "studio-a", {"name": "같은 번호 대기", "phone": "010-1717-6262", "privacy_agreed": True, "liability_agreed": True})
+    backup = lambda: call(ca, "GET", "/api/backup", "studio-a")[1]
+    used = lambda mid: next(x["used_count"] for x in backup()["passes"] if x["member_id"] == mid)
+    logs = lambda: len(backup()["attendance_logs"])
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+    punch = lambda mid: call(anon, "POST", "/api/checkin", "studio-a", {"member_id": mid, "phone_last4": "6262", "class_id": cls, "class_id_explicit": True})
+
+    _, found = call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "6262"})
+    ids = {c["id"] for c in found["candidates"]}
+    pending = punch(waiting["member"]["id"])
+    picked = punch(first["id"])
+    check("뒤 4자리가 같은 회원이 여럿이면 조회가 모두를 후보로 주고, 고른 사람만 차감되며 대기 회원은 409로 기록이 없다",
+          {first["id"], second["id"], waiting["member"]["id"]} <= ids and pending[0] == 409 and picked[0] == 200
+          and (used(first["id"]), used(second["id"])) == (1, 0), (found, pending, picked))
+
+    logs_before, fails_before = logs(), fails()
+    anonymous = [call(anon, "POST", "/api/checkin", "studio-a", body) for body in ({"phone_last4": "6262"}, {"phone_last4": "6262", "class_id": cls, "class_id_explicit": True})]
+    wrong = punch(first["id"] + 10**6)[0]
+    check("회원을 고르지 않은 출석은 400이고 기록이 없으며 실패로 세지 않는다(없는 회원은 404로 센다)",
+          [a[0] for a in anonymous] == [400, 400] and "먼저 선택" in anonymous[0][1]["error"] and logs() == logs_before and wrong == 404 and fails() - fails_before == 1, (anonymous, logs_before, wrong))
 
 
 def hold_check(ca):
@@ -988,6 +1021,7 @@ def main():
     trial_cleanup_check(ca)
     class_edit_check(ca)
     member_edit_check(ca)
+    checkin_identity_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

@@ -1337,9 +1337,9 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
 @studio_api()
 @verify_guarded
 def checkin():
-    data = request.get_json(force=True)
-    last4 = str(data.get("phone_last4", "")).strip()
-    member_id = data.get("member_id")
+    data = json_body()
+    if data.get("member_id") is None:
+        return error_response("출석할 회원을 먼저 선택해 주세요.", 400)
     debug_time = str(data.get("debug_time", "")).strip()
     class_id_explicit = bool(data.get("class_id_explicit", False))
     requested_class_id = data.get("class_id")
@@ -1347,11 +1347,7 @@ def checkin():
     conn = get_conn()
     studio = g.studio
 
-    if member_id:
-        m = guest_member(conn, studio, data)
-    else:
-        m = conn.execute("SELECT * FROM members WHERE phone_last4=? AND studio_id=? ORDER BY id DESC LIMIT 1", (last4, studio["id"])).fetchone()
-
+    m = guest_member(conn, studio, data)
     if not m:
         conn.close()
         note_verify_failure()

@@ -70,6 +70,7 @@ const state = {
   products: [],
   passMember: null,
   passCandidates: null,
+  checkinCandidates: null,
   renewalProductId: null,
   renewalPayMethod: 'TRANSFER',
   lastApprovalBanner: null,
@@ -365,6 +366,7 @@ async function openAdmin() {
 
 function setMode(mode) {
   state.mode = mode;
+  state.checkinCandidates = null;
   state.view = null;
   state.showRenewalGuide = false;
   document.getElementById('modeQrBtn').classList.toggle('active', mode === 'qr');
@@ -423,12 +425,31 @@ async function doCheckin(last4, memberId = null, opts = {}) {
   }
 }
 
+async function lookupCheckin(last4) {
+  try {
+    const { candidates } = await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: last4 }) });
+    const saved = storeGet(studioKey('goyo_last_member'));
+    if (candidates.length === 1 && saved?.id === candidates[0].id) return doCheckin(last4, saved.id);
+    state.checkinCandidates = { last4, list: candidates };
+  } catch (e) {
+    toast(e.message);
+  }
+  state.pin = '';
+  render();
+}
+
+async function chooseCheckinMember(memberId) {
+  const last4 = state.checkinCandidates.last4;
+  state.checkinCandidates = null;
+  await doCheckin(last4, memberId);
+}
+
 function pressPin(val) {
   if (val === 'C') state.pin = '';
   else if (val === 'B') state.pin = state.pin.slice(0, -1);
   else if (state.pin.length < 4) state.pin += val;
   render();
-  if (state.pin.length === 4) setTimeout(() => doCheckin(state.pin), 120);
+  if (state.pin.length === 4) setTimeout(() => lookupCheckin(state.pin), 120);
 }
 
 async function changeCheckinClass(logId, newClassId) {
@@ -657,6 +678,7 @@ function renderQrView() {
   const saved = storeGet(studioKey('goyo_last_member'));
   const sel = state.needClassSel;
   const res = state.lastCheckin;
+  const cand = state.checkinCandidates;
 
   let overlapCard = '';
   if (sel) {
@@ -733,6 +755,18 @@ function renderQrView() {
   return `
     ${overlapCard}
     ${resultHtml}
+    ${cand ? `
+    <div class="card">
+      ${cand.list.length === 1 ? `
+        <h3 style="margin:0 0 8px;">${esc(cand.list[0].name)}님 맞으세요?</h3>
+        <div class="btn-row">
+          <button class="btn primary sm" onclick="chooseCheckinMember(${cand.list[0].id})">출석하기</button>
+          <button class="btn sm" onclick="state.checkinCandidates=null;render()">다시 입력</button>
+        </div>` : `
+        <h3 style="margin:0 0 8px;">이름을 골라 주세요</h3>
+        <div class="btn-row">${cand.list.map(c => `<button class="btn sm" onclick="chooseCheckinMember(${c.id})">${esc(c.name)}</button>`).join('')}</div>
+        <div class="btn-row"><button class="btn xs" onclick="state.checkinCandidates=null;render()">다시 입력</button></div>`}
+    </div>` : `
     <div class="card" style="text-align:center;">
       <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(s.name)} · QR 출석</div>
       <h2 style="margin:4px 0 3px; font-size:19px;">전화번호 뒤 4자리</h2>
@@ -744,18 +778,19 @@ function renderQrView() {
       ${s.is_demo ? `
       <div class="tiny" style="margin-top:12px;">데모 회원 (1탭 테스트)</div>
       <div class="chip-row" style="justify-content:center;">
-        <button class="chip" onclick="doCheckin('1234')">1234 횟수</button>
-        <button class="chip" onclick="doCheckin('5678')">5678 임박</button>
-        <button class="chip" onclick="doCheckin('9012')">9012 만료</button>
-        <button class="chip" onclick="doCheckin('2468')">2468 주2회</button>
-        <button class="chip" onclick="doCheckin('7777')">7777 자유</button>
-        <button class="chip" onclick="doCheckin('3456')">3456 홀딩</button>
+        <button class="chip" onclick="lookupCheckin('1234')">1234 횟수</button>
+        <button class="chip" onclick="lookupCheckin('5678')">5678 임박</button>
+        <button class="chip" onclick="lookupCheckin('9012')">9012 만료</button>
+        <button class="chip" onclick="lookupCheckin('2468')">2468 주2회</button>
+        <button class="chip" onclick="lookupCheckin('7777')">7777 자유</button>
+        <button class="chip" onclick="lookupCheckin('3456')">3456 홀딩</button>
       </div>
       <div class="tiny" style="margin-top:6px;">데모 시각 (슬롯 매칭 테스트)</div>
       <div class="chip-row" style="justify-content:center;">
         ${times.map(([v, l]) => `<button class="chip ${state.debugTime === v ? 'active' : ''}" onclick="state.debugTime='${v}';render()">${l}</button>`).join('')}
       </div>` : ''}
     </div>
+`}
     <div class="card" style="text-align:center;">
       <div style="font-weight:700; font-size:13.5px;">처음 오셨나요?</div>
       <div class="btn-row" style="justify-content:center;">

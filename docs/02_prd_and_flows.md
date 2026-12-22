@@ -35,6 +35,7 @@
 ## 4. 수업 슬롯당 출석 판정 로직 (`POST /api/checkin`)
 중복 방지 기준은 **날짜가 아닌 `(member_id, session_date, class_id)`**이다.
 
+0. 본인 확인: 뒤 4자리를 누르면 `POST /api/pass/lookup`으로 후보 이름을 받아 한 명을 고른 뒤(기억된 회원이면 바로) `member_id`와 `phone_last4`를 함께 보낸다. `member_id`가 없는 출석은 400(`출석할 회원을 먼저 선택해 주세요.`)이고 아무것도 기록하지 않으며, 불일치는 404로 본인 확인 실패에 센다.
 1. 오늘 요일에 해당하고 `closed_dates`에 없는 활성 수업 목록을 불러온다.
 2. 현재 시각(또는 데모 시뮬레이션 시각)이 `[start_time - 30분, start_time + duration_min + 30분]` 구간에 포함되는 후보 수업을 찾는다.
 3. `class_id`가 명시되지 않은 경우:
