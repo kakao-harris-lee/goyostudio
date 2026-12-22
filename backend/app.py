@@ -278,7 +278,8 @@ def normalize_account(value):
 
 
 def has_hidden_chars(text):
-    return any(unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp") for ch in text)
+    # U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰이므로 허용한다
+    return any(ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
 
 
 def clean_text(value, limit, single_line=True):

@@ -644,7 +644,9 @@ def class_edit_check(ca):
     original = get()
     bad = [put(body)[0] for body in ({"duration_min": "abc"}, {"capacity": 0}, {"trial_price": -1}, {"duration_min": 5}, {"capacity": 10**30})]
     bad_bodies = [call(ca, method, path, "studio-a", body)[0] for method, path in (("PUT", f"/api/classes/{cid}"), ("POST", "/api/classes")) for body in ([1], "x")]
-    check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않는다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original, (bad, bad_bodies, get()))
+    emoji = call(ca, "POST", "/api/classes", "studio-a", {"title": "아침 요가 \U0001F9D8\u200d\u2640\ufe0f", "weekdays": "2", "start_time": "05:10"})[0]
+    zero_width = call(ca, "POST", "/api/classes", "studio-a", {"title": "가\u200b나", "weekdays": "2", "start_time": "05:20"})[0]
+    check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않으며 결합 이모지가 든 수업명만 만들어진다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original and emoji == 201 and zero_width == 400, (bad, bad_bodies, emoji, zero_width))
 
     closed = put({"closed_dates": "2030-01-01"})
     check("수업 수정: 휴강일만 보내도 다른 값은 그대로다", closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and get()["closed_dates"] == "2030-01-01", (closed, get()))

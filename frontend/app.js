@@ -644,7 +644,7 @@ async function loadPass() {
 async function submitPassLast4() {
   const last4 = document.getElementById('passLast4').value.trim();
   if (!/^[0-9]{4}$/.test(last4)) {
-    showError('passLast4', '연락처 뒤 4자리를 숫자로 입력해 주세요');
+    showError('passLast4', '연락처 뒤 4자리를 숫자로 입력해 주세요.');
     return;
   }
   try {
@@ -1018,10 +1018,10 @@ async function submitTrialBooking() {
   const liability_agreed = document.getElementById('trLiability').checked;
   clearAllErrors();
   const problems = [
-    !name && ['trName', '이름을 입력해 주세요'],
-    !isMobile(phone) && ['trPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요'],
-    !state.selectedTrialSlot && ['trSubmit', '날짜와 수업을 먼저 골라 주세요', true],
-    !(privacy_agreed && liability_agreed) && ['trSubmit', '필수 동의 항목에 모두 체크해 주세요', true],
+    !name && ['trName', '이름을 입력해 주세요.'],
+    !isMobile(phone) && ['trPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요.'],
+    !state.selectedTrialSlot && ['trSubmit', '날짜와 수업을 먼저 골라 주세요.', true],
+    !(privacy_agreed && liability_agreed) && ['trSubmit', '필수 동의 항목에 모두 체크해 주세요.', true],
   ].filter(Boolean);
   if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.trialSymptoms);
@@ -1102,7 +1102,7 @@ async function refreshTrialStatus() {
 async function lookupTrial() {
   const phone = document.getElementById('trLookupPhone').value.trim();
   if (!isMobile(phone)) {
-    showError('trLookupPhone', '신청 때 남긴 휴대폰 번호(010-1234-5678)를 입력해 주세요', false, 'trLookupRow');
+    showError('trLookupPhone', '신청 때 남긴 휴대폰 번호(010-1234-5678)를 입력해 주세요.', false, 'trLookupRow');
     return;
   }
   try {
@@ -1259,10 +1259,10 @@ async function submitRegisterCard() {
   const liability_agreed = document.getElementById('regLiability').checked;
   clearAllErrors();
   const problems = [
-    !name && ['regName', '이름을 입력해 주세요'],
-    !isMobile(phone) && ['regPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요'],
-    emergency_contact && !isPhone(emergency_contact) && ['regEmergency', '전화번호를 확인해 주세요', false, 'regEmergencyRow'],
-    !(privacy_agreed && liability_agreed) && ['regSubmit', '필수 동의 항목에 모두 체크해 주세요', true],
+    !name && ['regName', '이름을 입력해 주세요.'],
+    !isMobile(phone) && ['regPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요.'],
+    emergency_contact && !isPhone(emergency_contact) && ['regEmergency', '전화번호를 확인해 주세요.', false, 'regEmergencyRow'],
+    !(privacy_agreed && liability_agreed) && ['regSubmit', '필수 동의 항목에 모두 체크해 주세요.', true],
   ].filter(Boolean);
   if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.regSymptoms);
@@ -2606,14 +2606,14 @@ const STUDIO_STEPS = [
   { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', maxlength: 60, editOnly: true },
   { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text', maxlength: 30 },
   { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', maxlength: 60, input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
-  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true, check: v => (isPhone(v) ? '' : '전화번호(02-123-4567, 010-1234-5678)로 입력해 주세요'), show: fmtPhone },
+  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true, check: v => (isPhone(v) ? '' : '전화번호(02-123-4567, 010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
   { key: 'phone_public', label: '연락처 공개', title: '수강생에게 연락처를 보여 줄까요?', hint: '켜면 소개 페이지와 내 수강권 화면에 전화·문자 버튼이 나와요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '공개' : '비공개') },
   { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', maxlength: 500, optional: true },
   { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', maxlength: 20, input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '케이뱅크', '국민', '신한', '우리', '하나', '농협', '기업', '우체국', '새마을금고', 'SC제일'].map(b => [b, b]) },
-  { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', digits: true, maxlength: 16, check: v => (/^\d{7,16}$/.test(v) ? '' : '계좌번호는 숫자 7~16자리로 입력해 주세요'), optional: true },
+  { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', digits: true, maxlength: 16, check: v => (/^\d{7,16}$/.test(v) ? '' : '계좌번호는 숫자 7~16자리로 입력해 주세요.'), optional: true },
   { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', maxlength: 30, optional: true },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
-  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/[A-Za-z0-9._~/?=&%-]*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요'), optional: true },
+  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/[A-Za-z0-9._~/?=&%-]*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요.'), optional: true },
   { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: intInRange(0, 365, '0~365 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: intInRange(0, 60, '0~60 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: intInRange(0, 50, '0~50 사이의 정수로 입력해 주세요.'), show: v => `${v}회` },
@@ -2642,10 +2642,10 @@ const CLASS_STEPS = [
     items: Object.entries(WD_LABELS), show: wdText,
   },
   { key: 'start_time', label: '시작 시간', title: '몇 시에 시작해요?', kind: 'preset', input: 'time', options: ['07:00', '10:00', '19:00'].map(t => [t, t]), check: v => (/^\d{2}:\d{2}$/.test(v) ? '' : '시간을 확인해 주세요.') },
-  { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: intInRange(10, 600, '10~600분 사이로 입력해 주세요'), show: v => `${v}분` },
+  { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: intInRange(10, 600, '10~600분 사이로 입력해 주세요.'), show: v => `${v}분` },
   { key: 'allow_trial', label: '1회 체험', title: '1회 체험 신청을 받을까요?', kind: 'choice', options: YES_NO('예, 받을게요'), show: v => (v ? '받음' : '안 받음') },
-  { key: 'capacity', label: '체험 자리', title: '체험을 몇 명까지 받을까요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: intInRange(1, 1000, '1~1000명 사이로 입력해 주세요'), show: v => `${v}명` },
-  { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: intInRange(0, 10000000, '0~10,000,000원 사이로 입력해 주세요'), show: won },
+  { key: 'capacity', label: '체험 자리', title: '체험을 몇 명까지 받을까요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: intInRange(1, 1000, '1~1000명 사이로 입력해 주세요.'), show: v => `${v}명` },
+  { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: intInRange(0, 10000000, '0~10,000,000원 사이로 입력해 주세요.'), show: won },
 ];
 
 const memberSteps = () => [
@@ -2676,9 +2676,9 @@ const memberSteps = () => [
   { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text', maxlength: 30 },
   { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.') },
   { key: 'pass_type', label: '수강권', title: '어떤 수강권이에요?', kind: 'choice', options: [['BOTH', '횟수권'], ['WEEKLY', '주 N회'], ['PERIOD', '매일 자유']], show: v => ({ BOTH: '횟수권', WEEKLY: '주 N회', PERIOD: '매일 자유' }[v]) },
-  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: intInRange(1, 999, '1~999 사이 정수로 입력해 주세요'), show: v => `${v}회` },
+  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: intInRange(1, 999, '1~999 사이 정수로 입력해 주세요.'), show: v => `${v}회` },
   { key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', hint: '새로 등록하는 회원이면 그대로 두세요.', kind: 'number', num: true, optional: true, when: d => d.pass_type === 'BOTH', check: (v, d) => (Number.isInteger(v) && v >= 0 && v <= (d.total_count ?? 10) ? '' : '0회 이상 총 횟수 이하로 입력해 주세요.'), show: v => `${v}회` },
-  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: intInRange(1, 7, '1~7 사이 정수로 입력해 주세요'), show: v => `주 ${v}회` },
+  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: intInRange(1, 7, '1~7 사이 정수로 입력해 주세요.'), show: v => `주 ${v}회` },
   { key: 'end_date', label: '만료일', title: '만료일은 언제예요?', hint: '직접 고르면 [다음]을 눌러 주세요. 건너뛰면 30일 뒤로 정해져요.', kind: 'preset', input: 'date', optional: true, options: [30, 60, 90].map(n => [dateAfter(n), `${n}일 뒤`]), check: v => (v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.') },
 ];
 
@@ -2909,7 +2909,7 @@ function flowNext() {
   const d = f.draft;
   if (typeof d[st.key] === 'string' && st.kind !== 'password') d[st.key] = d[st.key].trim();
   if (flowEmpty(d[st.key])) {
-    if (!st.optional) { f.error = '값을 입력해 주세요'; renderModal(); return; }
+    if (!st.optional) { f.error = '값을 입력해 주세요.'; renderModal(); return; }
   } else {
     const err = st.check?.(d[st.key], d);
     if (err) { f.error = err; renderModal(); return; }
@@ -2938,7 +2938,7 @@ async function flowSubmit() {
   if (missing) {
     f.fromSummary = true;
     flowGo(missing.key);
-    f.error = '빠진 항목이 있어요';
+    f.error = '빠진 항목이 있어요.';
     renderModal();
     return;
   }
