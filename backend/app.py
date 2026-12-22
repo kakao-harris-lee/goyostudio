@@ -898,17 +898,20 @@ def create_studio():
     owner_phone = normalize_mobile(data.get("owner_phone"))
     if not owner_phone:
         return error_response("강사 휴대폰 번호를 010으로 시작하는 번호로 입력해 주세요.", 400)
-    verify_channel = data.get("verify_channel")
-    verify_channel = verify_channel.strip() if isinstance(verify_channel, str) else ""
-    if len(verify_channel) > 300 or not INTRO_LINK_RE.match(verify_channel):
-        return error_response("스튜디오를 확인할 수 있는 공개 채널 주소를 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
+    verify_channels = data.get("verify_channels", [])
+    if not isinstance(verify_channels, list) or len(verify_channels) > 6:
+        return error_response("SNS·페이지 링크는 6개 이하의 목록으로 보내 주세요.", 400)
+    verify_channels = [v.strip() if isinstance(v, str) else "" for v in verify_channels]
+    # 운영자 터미널(manage.py list)에 그대로 출력되므로 제어·방향 전환 문자를 받지 않는다
+    if any(len(v) > 300 or not INTRO_LINK_RE.match(v) or not v.isprintable() for v in verify_channels):
+        return error_response("SNS·페이지 링크는 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
 
     conn = get_conn()
     try:
         cur = conn.execute(
             "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel,
+                code, name, instructor_name, generate_password_hash(password), owner_phone, "\n".join(verify_channels),
                 get_default_template_body("CARE_OVERDUE", "soft"),
                 get_default_template_body("CARE_OVERDUE", "plain"),
                 now_kst().strftime("%Y-%m-%d %H:%M:%S"),

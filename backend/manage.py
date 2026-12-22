@@ -24,7 +24,7 @@ def list_studios(status=None):
     ).fetchall()
     conn.close()
     for r in rows:
-        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], r["verify_channel"], str(r["created_at"])[:10])))
+        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], " ".join(r["verify_channel"].split()) or "-", str(r["created_at"])[:10])))
     return 0
 
 

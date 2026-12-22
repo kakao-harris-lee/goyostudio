@@ -21,7 +21,7 @@ import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goy
 RESULTS = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
-OWNER = {"owner_phone": "010-1234-5678", "verify_channel": "https://www.instagram.com/goyo_studio"}
+OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"]}
 
 
 def check(name, ok, detail=""):
@@ -1240,13 +1240,20 @@ def studio_status_check():
     base = {"name": "검사", "password": "pass-1234-ok", **OWNER}
     bodies = [
         {**base, "code": "chk-a", "owner_phone": "02-123-4567"}, {**base, "code": "chk-b", "owner_phone": ""},
-        {**base, "code": "chk-c", "verify_channel": "http://instagram.com/x"}, {**base, "code": "chk-d", "verify_channel": "https://x.kr/" + "a" * 300},
+        {**base, "code": "chk-c", "verify_channels": ["http://instagram.com/x"]}, {**base, "code": "chk-d", "verify_channels": ["https://x.kr/" + "a" * 300]},
+        {**base, "code": "chk-e", "verify_channels": "https://x.kr/a"}, {**base, "code": "chk-f", "verify_channels": ["https://x.kr/a"] * 7},
+        {**base, "code": "chk-g", "verify_channels": ["https://x.kr/\u202egpj"]},
     ]
     bad = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in bodies]
     conn = database.get_conn(); made = conn.execute("SELECT COUNT(*) FROM studios WHERE code LIKE 'chk-%'").fetchone()[0]
     saved = conn.execute("SELECT owner_phone FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
-    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 휴대폰은 숫자만 저장",
-          bad == [400] * 4 and made == 0 and tuple(saved) == ("01012345678",), (bad, made, tuple(saved)))
+    links = ["https://www.instagram.com/goyo_studio", "https://naver.me/abc123"]
+    none_body = {k: v for k, v in base.items() if k != "verify_channels"}
+    good = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in ({**none_body, "code": "chk-none"}, {**base, "code": "chk-two", "verify_channels": links})]
+    conn = database.get_conn(); stored = [r[0] for r in conn.execute("SELECT verify_channel FROM studios WHERE code IN ('chk-none', 'chk-two') ORDER BY code")]; conn.close()
+    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 채널은 없거나 여러 개여도 되고, 휴대폰은 숫자만 저장",
+          bad == [400] * 7 and made == 0 and tuple(saved) == ("01012345678",) and good == [201, 201] and stored == ["", "\n".join(links)],
+          (bad, made, tuple(saved), good, stored))
 
     login = lambda pw: call(new_client(), "POST", "/api/auth/login", body={"code": "pending-yoga", "password": pw})[0]
     code, out = run_manage("reset-password", "pending-yoga")
