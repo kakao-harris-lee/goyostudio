@@ -115,6 +115,7 @@ TRIAL_KEEP_DAYS = 14
 TRIAL_NOTE_MAX = 50
 REJECTED_RENEWAL_NOTICE_DAYS = 14
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
+CANCELLED_PASS_MESSAGE = "수강권을 복원한 뒤 해 주세요."
 
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_SEC = 300
@@ -203,11 +204,12 @@ def get_owned(conn, table, row_id, studio_id):
 
 
 PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
+REFUND_MAX = 9_999_999
 
 
 def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
-    needs_receipt = method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
-    conn.execute(
+    needs_receipt = kind != "REFUND_REVERSAL" and method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
+    cur = conn.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -215,6 +217,7 @@ def record_payment(conn, studio_id, member_id, member_name, kind, product_title,
         (studio_id, member_id, member_name, kind, product_title, amount, method, datetime.now().isoformat(timespec="seconds"),
          "NEEDED" if needs_receipt else "NONE", renewal_request_id, trial_booking_id),
     )
+    return cur.lastrowid
 
 
 def is_sql_int(value):
@@ -642,6 +645,8 @@ def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
     ptype = pass_row["pass_type"] or "BOTH"
     if pass_row["status"] == "PENDING":
         return {"state": "PENDING", "label": "등록 카드 제출됨", "remain": None, "remain_text": "대기", "end_date": pass_row["end_date"], "pass_type": ptype}
+    if pass_row["status"] == "CANCELLED":
+        return {"state": "CANCELLED", "label": "수강권 취소", "remain": None, "remain_text": "-", "end_date": pass_row["end_date"], "pass_type": ptype}
 
     end_d = parse_date(pass_row["end_date"])
     days_left = (end_d - today).days
@@ -1428,7 +1433,11 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
     ptype = p["pass_type"] or "BOTH"
     deducted = 0
 
-    if ev_before["state"] == "PAUSED":
+    if ev_before["state"] == "CANCELLED":
+        note = class_prefix + "수강권 취소 후 방문 (확인 필요)"
+        result_state = "OVERDUE_VISIT"
+        message = f"수강권이 취소된 상태예요. {studio['instructor_name']}께 문의해 주세요. (차감 없음)"
+    elif ev_before["state"] == "PAUSED":
         note = class_prefix + HOLD_VISIT_NOTE
         result_state = "OVERDUE_VISIT"
         message = f"지금은 홀딩 중이에요. 다시 다니시려면 {studio['instructor_name']}께 홀딩 해제를 요청해 주세요. (차감 없음)"
@@ -2424,6 +2433,9 @@ def member_detail(member_id):
         if not p or p["status"] == "PENDING":
             conn.close()
             return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 409
+        if p["status"] == "CANCELLED":
+            conn.close()
+            return error_response(CANCELLED_PASS_MESSAGE, 409)
     end_s = p["end_date"] if p else None
     used_count = p["used_count"] if p else None
     if "end_date" in data:
@@ -2466,6 +2478,65 @@ def member_detail(member_id):
     if held_days is not None:
         updated["held_days"] = held_days
     return jsonify(updated)
+
+
+@app.route("/api/members/<int:member_id>/pass/cancel", methods=["POST"])
+@studio_api(instructor=True)
+def cancel_pass(member_id):
+    data = json_body()
+    refund = data.get("refund_amount", 0)
+    if not is_int_in(refund, 0, REFUND_MAX):
+        return error_response(f"환불 금액은 0원 이상 {REFUND_MAX:,}원 이하의 숫자로 입력해 주세요.", 400)
+    method = data.get("payment_method")
+    if refund > 0 and method not in PAYMENT_METHODS:
+        return error_response("환불 수단을 선택해 주세요.", 400)
+    conn = get_conn()
+    lock_for_write(conn)
+    studio = g.studio
+    member = get_owned(conn, "members", member_id, studio["id"])
+    if not member:
+        conn.close()
+        return error_response("회원을 찾을 수 없어요.", 404)
+    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if not p or p["status"] not in ("ACTIVE", "PAUSED"):
+        conn.close()
+        return error_response("취소할 수 있는 수강권이 아니에요. 화면을 새로 확인해 주세요.", 409)
+    payment_id = record_payment(conn, studio["id"], member_id, member["name"], "REFUND", p["title"], -refund, method) if refund else None
+    conn.execute(
+        "UPDATE passes SET status='CANCELLED', status_before_cancel=?, cancelled_at=?, cancel_refund_payment_id=? WHERE id=?",
+        (p["status"], datetime.now().isoformat(timespec="seconds"), payment_id, p["id"]),
+    )
+    conn.commit()
+    res = row_to_member_dict(conn, member, studio)
+    conn.close()
+    return jsonify({"ok": True, "member": res})
+
+
+@app.route("/api/members/<int:member_id>/pass/restore", methods=["POST"])
+@studio_api(instructor=True)
+def restore_pass(member_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    studio = g.studio
+    member = get_owned(conn, "members", member_id, studio["id"])
+    if not member:
+        conn.close()
+        return error_response("회원을 찾을 수 없어요.", 404)
+    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    if not p or p["status"] != "CANCELLED":
+        conn.close()
+        return error_response("복원할 수 있는 취소된 수강권이 아니에요. 화면을 새로 확인해 주세요.", 409)
+    if p["cancel_refund_payment_id"]:
+        refund = conn.execute("SELECT * FROM payments WHERE id=?", (p["cancel_refund_payment_id"],)).fetchone()
+        record_payment(conn, studio["id"], member_id, member["name"], "REFUND_REVERSAL", refund["product_title"], -refund["amount"], refund["payment_method"])
+    conn.execute(
+        "UPDATE passes SET status=?, status_before_cancel=NULL, cancelled_at=NULL, cancel_refund_payment_id=NULL WHERE id=?",
+        (p["status_before_cancel"], p["id"]),
+    )
+    conn.commit()
+    res = row_to_member_dict(conn, member, studio)
+    conn.close()
+    return jsonify({"ok": True, "member": res})
 
 
 @app.route("/api/members/<int:member_id>/extend", methods=["POST"])
@@ -2672,11 +2743,12 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
 
     if p:
         status = "PAUSED" if p["status"] == "PAUSED" else "ACTIVE"
+        fresh = p["status"] == "CANCELLED"
         end_d = parse_date(p["end_date"])
-        base_d = end_d if end_d >= today else today
+        base_d = end_d if end_d >= today and not fresh else today
         new_end = (base_d + timedelta(days=add_days)).isoformat()
         if ptype == "BOTH":
-            carry = (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
+            carry = not fresh and (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
             new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
             new_used = p["used_count"] if carry else 0
             counted_after = p["counted_after_log_id"] if carry else conn.execute("SELECT COALESCE(MAX(id), 0) FROM attendance_logs").fetchone()[0]
@@ -2693,6 +2765,11 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             conn.execute(
                 "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
                 (title, new_end, status, p["id"]),
+            )
+        if fresh:
+            conn.execute(
+                "UPDATE passes SET start_date=?, used_count=0, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
+                (today.isoformat(), p["id"]),
             )
     else:
         new_end = (today + timedelta(days=add_days)).isoformat()

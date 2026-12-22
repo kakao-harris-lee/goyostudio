@@ -68,8 +68,11 @@ CREATE TABLE IF NOT EXISTS passes (
     weekly_limit    INTEGER,                        -- WEEKLY 전용 (예: 2, 3)
     start_date      TEXT NOT NULL,
     end_date        TEXT NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'PAUSED'
+    status          TEXT NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'PAUSED' | 'CANCELLED'
     paused_at       TEXT,                           -- 홀딩 시작일 YYYY-MM-DD. status가 PAUSED일 때만 값이 있고, 해제하면 쉰 날수만큼 end_date를 늘린 뒤 NULL
+    cancelled_at    TEXT,                           -- 수강권을 취소한 시각(ISO). status가 CANCELLED일 때만 값이 있고, 복원하거나 새 수강권으로 시작하면 NULL
+    status_before_cancel TEXT,                      -- 취소 직전 status('ACTIVE' | 'PAUSED'). 복원 때 이 값으로 되돌린다
+    cancel_refund_payment_id INTEGER,               -- 취소 때 남긴 환불 결제 줄(payments.id). 환불이 0원이면 NULL. 복원 때 이 줄을 상쇄한다
     created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 );
@@ -217,7 +220,7 @@ CREATE TABLE IF NOT EXISTS payments (
     studio_id              INTEGER NOT NULL,
     member_id              INTEGER,                     -- 체험비는 NULL, 회원이 지워져도 기록은 남음
     member_name            TEXT NOT NULL,               -- 그 시점 이름 복사
-    kind                   TEXT NOT NULL,               -- 'REGISTER' | 'RENEWAL' | 'EXTEND' | 'TRIAL'
+    kind                   TEXT NOT NULL,               -- 'REGISTER' | 'RENEWAL' | 'EXTEND' | 'TRIAL' | 'REFUND'(수강권 취소 환불, 음수) | 'REFUND_REVERSAL'(복원 때 환불을 되돌리는 줄, 양수)
     product_title          TEXT NOT NULL,
     amount                 INTEGER NOT NULL,            -- 환불은 음수
     payment_method         TEXT NOT NULL,               -- 'TRANSFER' | 'CARD' | 'CASH'

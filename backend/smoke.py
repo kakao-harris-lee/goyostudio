@@ -906,6 +906,87 @@ def renewal_reject_check(ca):
     call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
 
 
+def pass_cancel_check(ca):
+    anon = new_client()
+    product = next(x for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
+    made = []
+
+    def member(name, phone):
+        mid = call(ca, "POST", "/api/members", "studio-a", {"name": name, "phone": phone, "pass_type": "BOTH", "total_count": 5})[1]["id"]
+        made.append(mid)
+        return mid
+
+    def row(mid):
+        return next(x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if x["id"] == mid)
+
+    def cancel(mid, body):
+        return call(ca, "POST", f"/api/members/{mid}/pass/cancel", "studio-a", body)[0]
+
+    def restore(mid):
+        return call(ca, "POST", f"/api/members/{mid}/pass/restore", "studio-a")[0]
+
+    def lines(mid):
+        conn = database.get_conn()
+        found = [tuple(r) for r in conn.execute("SELECT kind, amount, payment_method, cash_receipt_status FROM payments WHERE member_id=? ORDER BY id", (mid,))]
+        conn.close()
+        return found
+
+    a = member("취소 회원", "010-7474-8301")
+    before = row(a)
+    done = cancel(a, {"refund_amount": 150000, "payment_method": "TRANSFER"})
+    during = row(a)
+    punch = call(anon, "POST", "/api/checkin", "studio-a", {"member_id": a, "phone_last4": "8301", "class_id": None, "class_id_explicit": True})
+    after_punch = row(a)
+    refund_lines = lines(a)
+    restored = restore(a)
+    after = row(a)
+    check("수강권 취소(환불 15만 원): 상태가 수강권 취소로 바뀌고 출석은 차감 없이 확인 필요로 남으며 환불 줄이 음수로 생기고, 복원하면 상태·잔여·만료일이 그대로이며 상쇄 줄이 더해져 합이 0이다",
+          done == 200 and during["status"]["state"] == "CANCELLED" and during["status"]["label"] == "수강권 취소" and during["pass"]["cancelled_at"]
+          and punch[0] == 200 and punch[1]["check_status"] == "OVERDUE_VISIT" and "취소" in punch[1]["message"] and after_punch["pass"]["used_count"] == before["pass"]["used_count"]
+          and refund_lines[-1][:3] == ("REFUND", -150000, "TRANSFER") and refund_lines[-1][3] == "NONE"
+          and restored == 200 and after["status"] == before["status"] and after["pass"]["end_date"] == before["pass"]["end_date"] and after["pass"]["cancelled_at"] is None
+          and [x[0] for x in lines(a)][-2:] == ["REFUND", "REFUND_REVERSAL"] and sum(x[1] for x in lines(a)[-2:]) == 0 and lines(a)[-1][3] == "NONE",
+          (done, during, punch, refund_lines, restored, after, lines(a)))
+
+    b = member("취소 홀딩", "010-7474-8302")
+    call(ca, "PUT", f"/api/members/{b}", "studio-a", {"pass_status": "PAUSED"})
+    held = row(b)["pass"]["paused_at"]
+    bad = [cancel(b, {"refund_amount": v}) for v in (-1, 10_000_000, "5", 1.5, True)] + [cancel(b, {"refund_amount": 1000}), cancel(b, {"refund_amount": 1000, "payment_method": "BITCOIN"})]
+    still_held = row(b)["status"]["state"]
+    no_line = cancel(b, {"refund_amount": 0})
+    cancelled = row(b)
+    blocked = [call(ca, "PUT", f"/api/members/{b}", "studio-a", body)[0] for body in ({"pass_status": "ACTIVE"}, {"pass_status": "PAUSED"}, {"end_date": "2031-01-01"}, {"remaining_count": 1})]
+    twice = cancel(b, {"refund_amount": 0})
+    back = restore(b)
+    restored_b = row(b)
+    twice_restore = restore(b)
+    waiting = call(anon, "POST", "/api/register", "studio-a", {"name": "취소 대기", "phone": "010-7474-8303", "privacy_agreed": True, "liability_agreed": True})[1]["member"]["id"]
+    made.append(waiting)
+    check("수강권 취소: 홀딩 중 취소는 복원하면 홀딩으로 돌아오고, 취소 상태의 홀딩·수정·이중 취소와 대기 회원 취소는 409, 금액·수단 형식 오류는 400이며 환불 0원은 결제 줄을 만들지 않는다",
+          bad == [400] * 7 and still_held == "PAUSED" and no_line == 200 and lines(b) == [] and cancelled["status"]["state"] == "CANCELLED"
+          and blocked == [409] * 4 and twice == 409 and back == 200 and restored_b["status"]["state"] == "PAUSED" and restored_b["pass"]["paused_at"] == held and twice_restore == 409
+          and cancel(waiting, {"refund_amount": 0}) == 409, (bad, still_held, no_line, blocked, twice, back, restored_b, twice_restore))
+
+    c = member("취소 재등록", "010-7474-8304")
+    cancel(c, {"refund_amount": 0})
+    call(anon, "POST", "/api/renewals", "studio-a", {"member_id": c, "phone_last4": "8304", "product_id": product["id"]})
+    request_id = next(r["id"] for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] == c)
+    approved = call(ca, "POST", f"/api/renewals/{request_id}/approve", "studio-a")[0]
+    fresh = row(c)
+    check("취소된 회원의 재등록 승인은 오늘부터 새 수강권으로 시작하고 취소 칸이 비며, 그 뒤 복원은 409다",
+          approved == 200 and fresh["status"]["state"] == "NORMAL" and fresh["pass"]["used_count"] == 0 and fresh["pass"]["total_count"] == product["total_count"]
+          and fresh["pass"]["start_date"] == date.today().isoformat() and fresh["pass"]["end_date"] == (date.today() + timedelta(days=product["days"])).isoformat()
+          and fresh["pass"]["cancelled_at"] is None and fresh["pass"]["status_before_cancel"] is None and restore(c) == 409, (approved, fresh))
+
+    conn = database.get_conn()
+    for mid in made:
+        conn.execute("DELETE FROM payments WHERE member_id=?", (mid,))
+        conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (mid,))
+    conn.commit(); conn.close()
+    for mid in made:
+        call(ca, "DELETE", f"/api/members/{mid}", "studio-a")
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -1213,6 +1294,7 @@ def main():
     studio_input_check(ca)
     trial_door_check(ca)
     renewal_reject_check(ca)
+    pass_cancel_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

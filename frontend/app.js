@@ -723,6 +723,7 @@ function renderPassView() {
   if (m) {
     const st = m.status;
     const pending = st.state === 'PENDING';
+    const cancelled = st.state === 'CANCELLED';
     const carryUntil = st.carry_until ? new Date(`${st.carry_until}T00:00:00`) : null;
     return `
       <div class="card">
@@ -733,11 +734,13 @@ function renderPassView() {
         <h3 style="margin:8px 0 4px;">${esc(m.name)}님</h3>
         ${pending
           ? '<p style="margin:0; font-size:13px; color:var(--muted);">등록 카드를 확인하고 있어요. 승인되면 바로 출석할 수 있어요.</p>'
+          : cancelled
+          ? `<div class="msg-box" style="white-space:normal;">수강권이 취소됐어요. ${esc(state.studio.instructor_name)}께 문의해 주세요.${contactButtons(`[${m.name}] 수강권 취소 건으로 문의드려요.`, '문자 문의')}</div>`
           : `<div class="row" style="padding:4px 0;"><span class="muted">이용 현황</span><strong>${esc(st.remain_text)}</strong></div>
         <div class="row" style="padding:4px 0;"><span class="muted">만료일</span><strong>${esc(st.end_date)}</strong></div>`}
         ${carryUntil ? `<div class="notice-box" style="margin-top:8px;">${carryUntil.getMonth() + 1}월 ${carryUntil.getDate()}일까지 재등록하면 남은 ${esc(st.remain)}회를 이어서 쓸 수 있어요.</div>` : ''}
         ${renderRenewalSection(m, !pending)}
-        ${!pending && (state.studio.hold_guide || st.paused_at) ? `
+        ${!pending && !cancelled && (state.studio.hold_guide || st.paused_at) ? `
         <div class="msg-box" style="margin-top:10px; white-space:normal;">
           <strong>홀딩 안내</strong>
           ${st.paused_at ? `<div style="margin-top:4px;">${esc(koMonthDay(st.paused_at))}부터 홀딩 중 · 해제하면 쉰 날만큼 만료일이 늘어나요</div>` : ''}
@@ -809,6 +812,7 @@ function renderQrView() {
     const title = res.check_status === 'NORMAL' ? '출석 완료'
       : res.check_status === 'EXPIRING' ? '출석 완료 · 만료 임박'
       : res.check_status === 'DUPLICATE_SLOT' ? '이미 출석한 수업'
+      : res.member.status.state === 'CANCELLED' ? '수강권 취소'
       : '출석 기록됨 · 확인 필요';
     const matchedLabel = res.matched_class ? `${res.matched_class.start_time} ${res.matched_class.title}` : '자율/기타 수업';
     const canRenew = res.check_status === 'EXPIRING' || res.check_status === 'OVERDUE_VISIT';
@@ -2153,13 +2157,53 @@ async function toggleHold(memberId, curStatus) {
 }
 
 async function deleteMember(memberId, name) {
-  if (!confirm(`${name}님 정보를 삭제할까요?`)) return;
+  const refundPending = state.dashboard.renewal_requests.some(r => r.member_id === memberId && r.refund_status === 'NEEDED');
+  if (!confirm(`${name}님 정보를 삭제할까요?${refundPending ? '\n환불이 필요한 재등록 반려가 남아 있어요.' : ''}`)) return;
   await api(`/api/members/${memberId}`, { method: 'DELETE' });
   await loadDashboard();
   render();
 }
 
-const MEMBER_FILTERS = [['ALL', '전체'], ['NORMAL', '이용 중'], ['EXPIRING', '만료 임박'], ['OVERDUE', '만료'], ['PAUSED', '홀딩'], ['PENDING', '승인 대기'], ['DORMANT', '휴면']];
+function openCancelModal(memberId) {
+  state.modal = { type: 'cancel', member: state.dashboard.members.find(m => m.id === memberId), refund: '0', pay: 'TRANSFER' };
+  renderModal();
+}
+
+async function submitCancelPass() {
+  const m = state.modal;
+  if (m.busy) return;
+  const refund = Number(m.refund || 0);
+  m.busy = true;
+  try {
+    await api(`/api/members/${m.member.id}/pass/cancel`, { method: 'POST', body: JSON.stringify({ refund_amount: refund, ...(refund > 0 ? { payment_method: m.pay } : {}) }) });
+    state.modal = null;
+    toast(`${m.member.name}님 수강권을 취소했어요.`);
+  } catch (e) {
+    m.busy = false;
+    toast(e.message);
+  }
+  await loadDashboard();
+  render();
+  renderModal();
+}
+
+async function restorePass(memberId, name) {
+  const key = `restore:${memberId}`;
+  if (pendingActions.has(key) || !confirm(`${name}님 수강권을 복원할까요?`)) return;
+  pendingActions.add(key);
+  try {
+    await api(`/api/members/${memberId}/pass/restore`, { method: 'POST' });
+    toast('수강권을 복원했어요.');
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    pendingActions.delete(key);
+  }
+  await loadDashboard();
+  render();
+}
+
+const MEMBER_FILTERS = [['ALL', '전체'], ['NORMAL', '이용 중'], ['EXPIRING', '만료 임박'], ['OVERDUE', '만료'], ['PAUSED', '홀딩'], ['PENDING', '승인 대기'], ['DORMANT', '휴면'], ['CANCELLED', '수강권 취소']];
 const memberGroup = m => (m.status.dormant ? 'DORMANT' : m.status.state);
 
 function renderMembersTab() {
@@ -2174,6 +2218,7 @@ function renderMembersTab() {
 
   const cards = list.map(m => {
     const isPending = m.status.state === 'PENDING';
+    const isCancelled = m.status.state === 'CANCELLED';
     const bCls = isPending ? 'b-warn' : m.status.state === 'NORMAL' ? 'b-ok' : m.status.state === 'EXPIRING' ? 'b-warn' : m.status.state === 'OVERDUE' && !m.status.dormant ? 'b-over' : 'b-muted';
     return `
       <div class="card ${isPending ? 'accent' : ''}">
@@ -2181,7 +2226,7 @@ function renderMembersTab() {
           <div>
             <strong>${esc(m.name)}</strong> <span class="tiny">${esc(fmtPhone(m.phone))}</span>
             <div class="muted" style="margin-top:2px;">
-              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · 홀딩 시작 ${esc(m.status.paused_at)}` : ''}`}
+              ${isPending ? `희망: ${esc(m.preferred_pass || '-')} · 카드 제출됨` : isCancelled ? `${esc(m.pass.title)} · ${esc(m.pass.cancelled_at.slice(0, 10))} 취소` : `${esc(m.pass?.title || '-')} · 만료 ${esc(m.status.end_date)} · ${esc(m.status.remain_text)}${m.status.paused_at ? ` · 홀딩 시작 ${esc(m.status.paused_at)}` : ''}`}
             </div>
             ${m.last_renewal ? `<div class="tiny" style="color:var(--ok-tx);">최근 재등록: ${esc(m.last_renewal.confirmed_at?.slice(0,10))} (${esc(m.last_renewal.pass_title)})</div>` : ''}
             ${m.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(m.memo)}</div>` : ''}
@@ -2193,9 +2238,12 @@ function renderMembersTab() {
           : isPending && m.preferred_product_id ? '<div style="margin-top:6px;"><span class="badge b-muted">미입금</span></div>' : ''}
         <div class="btn-row">
           ${isPending ? `
-            <button class="btn primary xs" onclick="openPassModal('REGISTER', ${m.id})">승인</button>` : `
+            <button class="btn primary xs" onclick="openPassModal('REGISTER', ${m.id})">승인</button>` : isCancelled ? `
+            <button class="btn primary xs" onclick="restorePass(${m.id}, ${jsArg(m.name)})">복원</button>
+            <button class="btn xs" onclick="openPassModal('EXTEND', ${m.id})">+연장</button>` : `
             <button class="btn xs" onclick="openPassModal('EXTEND', ${m.id})">+연장</button>
-            <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
+            <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>
+            <button class="btn xs" onclick="openCancelModal(${m.id})">수강권 취소</button>`}
           <button class="btn xs" onclick="openFlow('member', ${m.id})">수정</button>
           <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
           <button class="btn xs danger" onclick='deleteMember(${m.id}, ${jsArg(m.name)})'>삭제</button>
@@ -2964,7 +3012,7 @@ function buildFlow(kind, arg) {
   }
   if (arg) {
     const m = state.dashboard.members.find(x => x.id === Number(arg));
-    const approved = m.status.state !== 'PENDING';
+    const approved = !['PENDING', 'CANCELLED'].includes(m.status.state);
     const counted = approved && m.pass.pass_type === 'BOTH';
     const remaining = counted ? m.pass.total_count - m.pass.used_count : undefined;
     return {
@@ -3226,6 +3274,25 @@ function renderModal() {
           <label>회원 검색</label>
           <input id="attendQuery" placeholder="이름 또는 뒤 4자리" oninput="state.modal.query=this.value;document.getElementById('attendResults').innerHTML=attendCandidatesHtml()" />
           <div id="attendResults" style="margin-top:6px;">${attendCandidatesHtml()}</div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (state.modal.type === 'cancel') {
+    const m = state.modal;
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this){state.modal=null;renderModal();}">
+        <div class="modal-sheet">
+          <div class="row"><strong>${esc(m.member.name)}님 수강권 취소</strong><button class="btn xs" onclick="state.modal=null;renderModal()">닫기</button></div>
+          <div class="tiny" style="margin-top:4px;">회원과 출석 기록은 남아요. 취소한 수강권은 복원할 수 있어요.</div>
+          <label>환불 금액 (원)</label>
+          <input id="cancelRefund" inputmode="numeric" maxlength="7" value="${esc(m.refund)}" oninput="digitsInput(this,event);state.modal.refund=this.value" />
+          <label>환불 수단 (금액이 있을 때)</label>
+          <select onchange="state.modal.pay=this.value">
+            ${[['TRANSFER', '계좌이체'], ['CARD', '카드'], ['CASH', '현금']].map(([v, l]) => `<option value="${v}" ${v === m.pay ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          <button class="btn danger block" style="margin-top:12px;" onclick="submitCancelPass()">수강권 취소</button>
         </div>
       </div>`;
     return;
