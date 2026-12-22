@@ -927,7 +927,8 @@ def auth_login():
 
     studio = load_studio_by_code(code)
     if not studio or not studio["password_hash"] or not check_password_hash(studio["password_hash"], password):
-        note_login_failure(code)
+        if STUDIO_CODE_RE.match(code):
+            note_login_failure(code)
         return error_response("스튜디오 코드 또는 비밀번호가 맞지 않아요.", 401)
 
     LOGIN_FAILS.pop(code, None)

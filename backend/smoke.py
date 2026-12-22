@@ -1506,7 +1506,10 @@ def main():
     lock = new_client()
     wrong = [call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "wrong-password"})[0] for _ in range(5)]
     locked = call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})[0]
-    check("로그인 5회 실패 뒤 올바른 비밀번호도 429", wrong == [401] * 5 and locked == 429, (wrong, locked))
+    goyo.LOGIN_FAILS.clear()
+    junk = [call(lock, "POST", "/api/auth/login", body={"code": "x" * 500, "password": "wrong-password"})[0] for _ in range(6)]
+    check("로그인 5회 실패 뒤 올바른 비밀번호도 429, 코드 형식이 아닌 문자열의 실패는 세지 않는다(6번 실패해도 401·기록 없음)",
+          wrong == [401] * 5 and locked == 429 and junk == [401] * 6 and not goyo.LOGIN_FAILS, (wrong, locked, junk, goyo.LOGIN_FAILS))
     goyo.LOGIN_FAILS.clear()
 
     c2 = new_client()

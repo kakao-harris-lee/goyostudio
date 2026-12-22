@@ -3299,8 +3299,8 @@ async function flowSubmit() {
     if (state.flow === f) state.flow = null;
     if (!state.flow) closeFlow();
   } catch (e) {
+    f.draft.current_password = '';
     if (e.code === 'PASSWORD_REQUIRED') {
-      f.draft.current_password = '';
       f.cur = 'current_password';
       f.fromSummary = !f.noSummary;
     }
