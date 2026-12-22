@@ -441,7 +441,16 @@ async function lookupCheckin(last4) {
   try {
     const { candidates } = await api('/api/pass/lookup', { method: 'POST', body: JSON.stringify({ phone_last4: last4 }) });
     const saved = storeGet(studioKey('goyo_last_member'));
-    if (candidates.length === 1 && saved?.id === candidates[0].id) return doCheckin(last4, saved.id);
+    if (candidates.length === 1 && saved?.id === candidates[0].id) {
+      await doCheckin(last4, saved.id);
+      state.pin = '';
+      render();
+      return;
+    }
+    state.lastCheckin = null;
+    state.needClassSel = null;
+    state.showChangeClass = false;
+    state.showRenewalGuide = false;
     state.checkinCandidates = { last4, list: candidates };
   } catch (e) {
     toast(e.message);
@@ -458,6 +467,7 @@ function pressPin(val) {
   if (val === 'C') state.pin = '';
   else if (val === 'B') state.pin = state.pin.slice(0, -1);
   else if (state.pin.length < 4) state.pin += val;
+  else return;
   render();
   if (state.pin.length === 4) setTimeout(() => lookupCheckin(state.pin), 120);
 }
