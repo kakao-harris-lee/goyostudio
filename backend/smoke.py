@@ -9,6 +9,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import database
+from database import now_kst, today_kst
 
 TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
 database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
@@ -106,7 +107,7 @@ def scenario(label, c, code, demo):
         _, m2 = call(c, "POST", "/api/members", code, {"name": f"{label} 박시각", "phone": "010-2222-5678", "pass_type": "BOTH", "total_count": 10})
         res = checkin(c, code, member_id=m2["id"], phone_last4="5678", debug_time="09:50")
         shown = res.get("check_time") or res["checked_at"][11:16]
-        check(f"[{label}] 데모가 아니면 debug_time 무시", shown != "09:50" or datetime.now().strftime("%H:%M") == "09:50", res)
+        check(f"[{label}] 데모가 아니면 debug_time 무시", shown != "09:50" or now_kst().strftime("%H:%M") == "09:50", res)
 
     _, w = call(c, "POST", "/api/members", code, {"name": f"{label} 주간", "phone": "010-5555-2468", "pass_type": "WEEKLY", "weekly_limit": 2})
     w1 = checkin(c, code, member_id=w["id"], phone_last4="2468", class_id=a, class_id_explicit=True)
@@ -287,12 +288,12 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 회원을 삭제해도 결제 줄은 남고 member_id만 NULL", len(kept) == 1 and kept[0]["member_id"] is None, kept)
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
-        conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
+        conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((today_kst() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
         call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "product_id": pid["10회권"]})
         _, la = call(c, "POST", f"/api/renewals/{latest_renewal(c, code, lm['id'])['id']}/approve", code)
         check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
     _, dm = call(c, "POST", "/api/members", code, {"name": f"{label} 휴면", "phone": "010-7777-2468", "pass_type": "BOTH", "total_count": 10})
-    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((date.today() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((today_kst() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
     _, dash = call(c, "GET", "/api/dashboard", code)
     dormant_m = next((m for m in dash["members"] if m["id"] == dm["id"]), None)
     check(f"[{label}] 만료 31일 뒤 휴면 → 할 일에서 빠지고 회원 목록에는 휴면 표시",
@@ -350,7 +351,7 @@ def pass_lookup_check(ca, cb):
 
 
 def attendance_manage_check(ca, cb):
-    today = date.today()
+    today = today_kst()
     iso = lambda n: (today - timedelta(days=n)).isoformat()
     _, c1 = call(ca, "POST", "/api/classes", "studio-a", {"title": "명단 하나", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})
     _, c2 = call(ca, "POST", "/api/classes", "studio-a", {"title": "명단 둘", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:30"})
@@ -407,9 +408,9 @@ def attendance_manage_check(ca, cb):
 
 def trial_expiry_check(ca):
     anon = new_client()
-    target = (date.today() + timedelta(days=3)).isoformat()
+    target = (today_kst() + timedelta(days=3)).isoformat()
     mk = lambda title, price, cap, start="10:00": call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": "1,2,3,4,5,6,7", "start_time": start, "capacity": cap, "trial_price": price})[1]["id"]
-    soon = datetime.now() + timedelta(hours=12)
+    soon = now_kst() + timedelta(hours=12)
     paid_cls, free_cls, soon_cls = mk("만료 유료", 20000, 2), mk("만료 무료", 0, 3), mk("만료 임박반", 20000, 2, soon.strftime("%H:%M"))
     book = lambda cls, name, day=target: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": "010-5151-5252", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})
     remaining = lambda cls: next(x["remaining"] for x in call(anon, "GET", "/api/trials/slots", "studio-a")[1]["slots"] if x["class_id"] == cls and x["target_date"] == target)
@@ -424,7 +425,7 @@ def trial_expiry_check(ca):
     ids = [a1["booking"]["id"], a2["booking"]["id"], reported["booking"]["id"], c3["booking"]["id"]]
     conn = database.get_conn()
     a1_requested = conn.execute("SELECT requested_at FROM trial_bookings WHERE id=?", (a1["booking"]["id"],)).fetchone()[0]
-    conn.execute(f"UPDATE trial_bookings SET requested_at=? WHERE id IN ({','.join('?' * len(ids))})", ((datetime.now() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
+    conn.execute(f"UPDATE trial_bookings SET requested_at=? WHERE id IN ({','.join('?' * len(ids))})", ((now_kst() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
     conn.commit(); conn.close()
     late_paid = call(anon, "POST", f"/api/trials/{a2['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})[1]["booking"]
     after = {i: status(i) for i in ids}
@@ -465,7 +466,7 @@ def request_limit_check(ca, cb):
 
     goyo.WRITE_LOG.clear()
     _, cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "한도반", "weekdays": "1,2,3,4,5,6,7", "start_time": "11:00", "capacity": 30, "trial_price": 0})
-    day = (date.today() + timedelta(days=2)).isoformat()
+    day = (today_kst() + timedelta(days=2)).isoformat()
     trial = lambda: call(anon, "POST", "/api/trials", "studio-a", {"name": "한도", "phone": "010-8282-8383", "class_id": cls["id"], "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
     invalid = [call(anon, "POST", "/api/trials", "studio-a", {"name": ""})[0] for _ in range(12)]
     trials = [trial() for _ in range(11)]
@@ -480,7 +481,7 @@ def request_limit_check(ca, cb):
 
 def trial_date_check(ca):
     anon = new_client()
-    today = date.today()
+    today = today_kst()
     mk = lambda title, weekdays, start: call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": weekdays, "start_time": start, "capacity": 5, "trial_price": 0})[1]["id"]
     started, weekly = mk("날짜 시작함", "1,2,3,4,5,6,7", "00:00"), mk("날짜 요일반", str((today + timedelta(days=2)).isoweekday()), "12:00")
     book = lambda cls, day: call(anon, "POST", "/api/trials", "studio-a", {"name": "날짜", "phone": "010-6363-6464", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[0]
@@ -540,7 +541,7 @@ def register_payment_check(ca, cb):
 
 def trial_lookup_check(ca):
     anon = new_client()
-    target = (date.today() + timedelta(days=3)).isoformat()
+    target = (today_kst() + timedelta(days=3)).isoformat()
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "조회 체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
     book = lambda name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "memo": "비밀 메모", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     lookup = lambda phone: call(new_client(), "POST", "/api/trials/lookup", "studio-a", {"phone": phone})
@@ -551,7 +552,7 @@ def trial_lookup_check(ca):
     before = fails()
     wrong, blank = lookup("010-0000-0000")[0], lookup("")[0]
     counted = fails() - before
-    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((date.today() - timedelta(days=15)).isoformat(), "01061617171")); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((today_kst() - timedelta(days=15)).isoformat(), "01061617171")); conn.commit(); conn.close()
     stale = lookup("010-6161-7171")[0]
     bad_bodies = [call(new_client(), "POST", "/api/trials/lookup", "studio-a", body)[0] for body in ([1], "x")]
     check("체험 조회: 연락처가 맞으면 그 신청이 오고 개인 정보 키는 없으며, 틀리면 404와 실패 횟수, 15일 지난 신청은 404",
@@ -586,7 +587,7 @@ def trial_lookup_check(ca):
 
 def trial_cleanup_check(ca):
     anon = new_client()
-    target = (date.today() + timedelta(days=3)).isoformat()
+    target = (today_kst() + timedelta(days=3)).isoformat()
     mk = lambda title: call(ca, "POST", "/api/classes", "studio-a", {"title": title, "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
     book = lambda cls, name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     dash = lambda: {t["id"]: t for t in call(ca, "GET", "/api/dashboard", "studio-a")[1]["trial_bookings"]}
@@ -625,7 +626,7 @@ def trial_cleanup_check(ca):
     cancelled = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})
     again = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})[0]
     revived = call(ca, "POST", f"/api/trials/{paid}/decision", "studio-a", {"decision": "CONFIRMED"})
-    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE id=?", ((date.today() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE id=?", ((today_kst() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
     started = call(anon, "POST", f"/api/trials/{late}/cancel", "studio-a", {"phone": "010-7171-0005"})
     check("수강생 취소: 입금한 건은 CANCELLED+REFUND_NEEDED로 환불 할 일에 남고, 틀린 연락처는 404, 두 번째와 시작 뒤는 409",
           wrong == 404 and counted == 1 and cancelled[0] == 200 and (cancelled[1]["booking"]["status"], cancelled[1]["booking"]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED")
@@ -643,7 +644,7 @@ def trial_cleanup_check(ca):
 
 def class_edit_check(ca):
     anon = new_client()
-    target = (date.today() + timedelta(days=3)).isoformat()
+    target = (today_kst() + timedelta(days=3)).isoformat()
     cid = call(ca, "POST", "/api/classes", "studio-a", {"title": "수정반", "weekdays": "1,3,5", "start_time": "10:00", "duration_min": 60, "capacity": 6, "trial_price": 20000})[1]["id"]
     get = lambda: next(x for x in call(ca, "GET", "/api/classes", "studio-a")[1] if x["id"] == cid)
     put = lambda body: call(ca, "PUT", f"/api/classes/{cid}", "studio-a", body)
@@ -670,7 +671,7 @@ def class_edit_check(ca):
 
 
 def member_edit_check(ca):
-    today = date.today()
+    today = today_kst()
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "수정 출석반", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})[1]["id"]
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "수정 회원", "phone": "010-7373-0001", "pass_type": "BOTH", "total_count": 10, "remaining_count": 4})
     row = lambda: next(x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if x["id"] == m["id"])
@@ -735,7 +736,7 @@ def input_rules_check(ca):
     anon = new_client()
     ok_card = {"name": "입력 검사", "phone": "010-5555-0000", "privacy_agreed": True, "liability_agreed": True}
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "입력 검사반", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})[1]["id"]
-    target = (date.today() + timedelta(days=3)).isoformat()
+    target = (today_kst() + timedelta(days=3)).isoformat()
     ok_trial = {"name": "입력 검사", "phone": "010-5555-0000", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True}
     counts = lambda: (len(call(ca, "GET", "/api/members", "studio-a")[1]), len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]))
     fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
@@ -799,7 +800,7 @@ def studio_input_check(ca):
 
 def trial_door_check(ca):
     anon = new_client()
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    tomorrow = (today_kst() + timedelta(days=1)).isoformat()
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "입구 출석", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
 
     def book(name, phone, confirm):
@@ -811,7 +812,7 @@ def trial_door_check(ca):
     confirmed, waiting, later = book("입구 확정", "010-7272-8101", True), book("입구 대기", "010-7272-8102", False), book("입구 내일", "010-7272-8103", True)
     rejected, no_show, foreign = book("입구 거절", "010-7272-8104", False), book("입구 노쇼", "010-7272-8105", False), book("입구 타처", "010-7272-8106", True)
     conn = database.get_conn()
-    conn.execute("UPDATE trial_bookings SET target_date=? WHERE id IN (?, ?, ?, ?, ?)", (date.today().isoformat(), confirmed, waiting, rejected, no_show, foreign))
+    conn.execute("UPDATE trial_bookings SET target_date=? WHERE id IN (?, ?, ?, ?, ?)", (today_kst().isoformat(), confirmed, waiting, rejected, no_show, foreign))
     conn.execute("UPDATE trial_bookings SET status='REJECTED' WHERE id=?", (rejected,))
     conn.execute("UPDATE trial_bookings SET status='NO_SHOW' WHERE id=?", (no_show,))
     conn.execute("UPDATE trial_bookings SET studio_id=(SELECT id FROM studios WHERE code='studio-b') WHERE id=?", (foreign,))
@@ -889,7 +890,7 @@ def renewal_reject_check(ca):
 
     def age(request_id):
         c = database.get_conn()
-        c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), request_id))
+        c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((now_kst() - timedelta(days=15)).isoformat(timespec="seconds"), request_id))
         c.commit(); c.close()
     age(rid)
     waiting = shown()
@@ -990,7 +991,7 @@ def pass_cancel_check(ca):
     fresh = row(c)
     check("취소된 회원의 재등록 승인은 오늘부터 새 수강권으로 시작하고 취소 칸이 비며, 그 뒤 복원은 409다",
           approved == 200 and fresh["status"]["state"] == "NORMAL" and fresh["pass"]["used_count"] == 0 and fresh["pass"]["total_count"] == product["total_count"]
-          and fresh["pass"]["start_date"] == date.today().isoformat() and fresh["pass"]["end_date"] == (date.today() + timedelta(days=product["days"])).isoformat()
+          and fresh["pass"]["start_date"] == today_kst().isoformat() and fresh["pass"]["end_date"] == (today_kst() + timedelta(days=product["days"])).isoformat()
           and fresh["pass"]["cancelled_at"] is None and fresh["pass"]["status_before_cancel"] is None and restore(c) == 409, (approved, fresh))
 
     conn = database.get_conn()
@@ -1042,7 +1043,7 @@ def payments_summary_check(ca, cb):
 
     other_month = "2020-01"
     check("월 매출·미수금: 다른 스튜디오 건은 섞이지 않고, 지난 달은 받은 돈이 0이며, 월 형식 오류는 400, 로그인 없이는 401이다",
-          snap(cb, "studio-b") == start_b and snap(ca, "studio-a")["month"] == date.today().strftime("%Y-%m") and summary(ca, "studio-a", other_month)[1]["paid"]["total"] == 0
+          snap(cb, "studio-b") == start_b and snap(ca, "studio-a")["month"] == today_kst().strftime("%Y-%m") and summary(ca, "studio-a", other_month)[1]["paid"]["total"] == 0
           and [summary(ca, "studio-a", m)[0] for m in ("2026-13", "x", "2026-1")] == [400] * 3 and summary(anon, "studio-a")[0] == 401, (snap(cb, "studio-b"), start_b))
 
     conn = database.get_conn()
@@ -1057,7 +1058,7 @@ def payments_summary_check(ca, cb):
 
 def history_kinds_check(ca, cb):
     anon = new_client()
-    day = (date.today() + timedelta(days=1)).isoformat()
+    day = (today_kst() + timedelta(days=1)).isoformat()
     month = day[:7]
     made = {}
 
@@ -1073,10 +1074,10 @@ def history_kinds_check(ca, cb):
     seed(cb, "studio-b", "타처 기록", "타처 체험", "010-7474-8502")
     fetch = lambda client, code, kind, m=month: call(client, "GET", f"/api/history?month={m}&kind={kind}", code)
     conn = database.get_conn()
-    expected_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id=(SELECT id FROM studios WHERE code='studio-a') AND substr(paid_at, 1, 7)=?", (date.today().strftime("%Y-%m"),)).fetchone()[0]
+    expected_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id=(SELECT id FROM studios WHERE code='studio-a') AND substr(paid_at, 1, 7)=?", (today_kst().strftime("%Y-%m"),)).fetchone()[0]
     conn.close()
-    pay_status, pay = fetch(ca, "studio-a", "payments", date.today().strftime("%Y-%m"))
-    contacts, trials = fetch(ca, "studio-a", "contacts", date.today().strftime("%Y-%m"))[1], fetch(ca, "studio-a", "trials")[1]
+    pay_status, pay = fetch(ca, "studio-a", "payments", today_kst().strftime("%Y-%m"))
+    contacts, trials = fetch(ca, "studio-a", "contacts", today_kst().strftime("%Y-%m"))[1], fetch(ca, "studio-a", "trials")[1]
     own_text = json.dumps([pay, contacts, trials], ensure_ascii=False)
     check("기록 종류: 결제는 그 달의 결제 줄만, 메시지·체험에는 다른 스튜디오 이름이 없고 체험 줄에는 연락처·메모·입금자명이 없으며, 모르는 종류는 400이고 종류가 없으면 출석 응답 그대로다",
           pay_status == 200 and len(pay["items"]) == expected_payments and all(fetch(ca, "studio-a", kind, "2020-01")[1]["items"] == [] for kind in ("payments", "trials", "contacts"))
@@ -1110,7 +1111,7 @@ def hold_check(ca):
     started = row(m["id"])["pass"]["paused_at"]
     lookup = lambda: call(new_client(), "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "9191", "member_id": m["id"]})[1]["member"]["status"]
     public_while_held = lookup().get("paused_at")
-    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((date.today() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((today_kst() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
     call(ca, "POST", f"/api/members/{m['id']}/extend", "studio-a", {"product_id": product, "payment_method": "CARD"})
     mid_pass = row(m["id"])["pass"]
     released = put(m["id"], "ACTIVE")[1]
@@ -1118,8 +1119,8 @@ def hold_check(ca):
     final = row(m["id"])["pass"]
     public_after = lookup()
     check("홀딩을 풀면 쉰 날수만큼 만료일이 늘고 시작일이 비며, 잘못된 상태는 400·승인 대기는 409",
-          started == date.today().isoformat() and paused["pass"]["paused_at"] == started and "held_days" not in same
-          and (mid_pass["status"], mid_pass["paused_at"]) == ("PAUSED", (date.today() - timedelta(days=10)).isoformat())
+          started == today_kst().isoformat() and paused["pass"]["paused_at"] == started and "held_days" not in same
+          and (mid_pass["status"], mid_pass["paused_at"]) == ("PAUSED", (today_kst() - timedelta(days=10)).isoformat())
           and released["held_days"] == 10 and "held_days" not in again
           and final["end_date"] == (date.fromisoformat(mid_pass["end_date"]) + timedelta(days=10)).isoformat() and final["paused_at"] is None and final["status"] == "ACTIVE"
           and end_before < mid_pass["end_date"] and bad_end == [400] * 3 and public_while_held == started and "paused_at" not in public_after and dashboard_ok == 200 and put(m["id"], "EXPIRED")[0] == 400 and put(pending["member"]["id"], "PAUSED")[0] == 409,
@@ -1227,10 +1228,10 @@ def main():
     _, weekly = call(ca, "POST", "/api/members", "studio-a", {"name": "주간권", "phone": "010-3333-5555", "pass_type": "WEEKLY", "total_count": 10})
     p, w = period["pass"], weekly["pass"]
     check("회원 추가는 수강권 유형에 맞지 않는 횟수·주당 한도를 비우고 빈 만료일은 오늘+30일",
-          (p["total_count"], p["weekly_limit"], p["end_date"]) == (None, None, (date.today() + timedelta(days=30)).isoformat())
+          (p["total_count"], p["weekly_limit"], p["end_date"]) == (None, None, (today_kst() + timedelta(days=30)).isoformat())
           and w["total_count"] is None and w["weekly_limit"] == 2, (p, w))
 
-    off_day = date.today() + timedelta(days=3)
+    off_day = today_kst() + timedelta(days=3)
     off_iso = off_day.isoformat()
     slot_dates = lambda: {s["target_date"] for s in call(new_client(), "GET", "/api/trials/slots", "studio-a")[1]["slots"]}
     open_before = off_iso in slot_dates()
@@ -1239,7 +1240,7 @@ def main():
     call(ca, "POST", "/api/studio", "studio-a", {"closed_dates": ""})
     check("스튜디오 휴무일로 지정한 날은 체험 슬롯에서 빠지고 비우면 돌아온다", open_before and closed_hidden and off_iso in slot_dates(), (open_before, closed_hidden))
 
-    one_off_day = date.today() + timedelta(days=4)
+    one_off_day = today_kst() + timedelta(days=4)
     st_off, one_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "하루 특강", "one_off_date": one_off_day.isoformat(), "start_time": "15:00"})
     bad_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "잘못", "one_off_date": "2026-02-30", "start_time": "15:00"})[0]
     _, sched = call(ca, "GET", f"/api/schedule?month={one_off_day:%Y-%m}", "studio-a")
@@ -1286,7 +1287,7 @@ def main():
           and about["products"] == [{k: v for k, v in p.items() if k != "id"} for p in call(new_client(), "GET", "/api/public/products", "studio-a")[1]]
           and about["products"] and "비활성" not in about_text, about)
 
-    today_iso = date.today().isoformat()
+    today_iso = today_kst().isoformat()
     call(ca, "PUT", f"/api/classes/{no_trial_class['id']}", "studio-a", {"closed_dates": today_iso})
     closed_about = call(new_client(), "GET", "/api/public/about", "studio-a")[1]
     closed_cls = [c for c in closed_about["classes"] if c["title"] == "비체험반"][0]

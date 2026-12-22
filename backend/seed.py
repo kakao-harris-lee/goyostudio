@@ -1,5 +1,5 @@
-from datetime import date, datetime, timedelta
-from database import get_conn, seed_default_products
+from datetime import timedelta
+from database import get_conn, now_kst, seed_default_products, today_kst
 
 DEFAULT_TEMPLATES = [
     ("CARE_OVERDUE", "만료 임박 · 만료 후 방문", "soft",
@@ -91,7 +91,7 @@ def seed_demo_data(force=False):
     conn = get_conn()
     cur = conn.cursor()
 
-    today = date.today()
+    today = today_kst()
     demo = cur.execute("SELECT created_at FROM studios WHERE is_demo = 1 ORDER BY id DESC LIMIT 1").fetchone()
     if demo and not force and str(demo["created_at"])[:10] == today.isoformat():
         conn.close()
@@ -125,7 +125,7 @@ def seed_demo_data(force=False):
             "goyo-jeju", "고요 필라테스", "원장님", "필라테스,요가,바레", "01000000000", studio_guide,
             7, 7, 2,
             bank_info, bank_name, bank_account, bank_holder, 1, "",
-            renewal_guide, msg_soft, msg_plain, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            renewal_guide, msg_soft, msg_plain, now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         ),
     )
     studio_id = cur.lastrowid

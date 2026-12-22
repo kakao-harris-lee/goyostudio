@@ -1,10 +1,22 @@
 import os
 import sqlite3
 import zlib
+from datetime import datetime, timedelta, timezone
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "backend", "goyo.db")
 SCHEMA_PATH = os.path.join(BASE_DIR, "db", "schema_sqlite.sql")
+
+
+KST = timezone(timedelta(hours=9))
+
+
+def now_kst():
+    return datetime.now(KST).replace(tzinfo=None)
+
+
+def today_kst():
+    return now_kst().date()
 
 
 def get_conn():

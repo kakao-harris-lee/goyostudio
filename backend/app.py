@@ -11,7 +11,7 @@ from functools import wraps
 from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_conn as open_conn, init_db, seed_default_products
+from database import get_conn as open_conn, init_db, now_kst, seed_default_products, today_kst
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -214,7 +214,7 @@ def record_payment(conn, studio_id, member_id, member_name, kind, product_title,
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (studio_id, member_id, member_name, kind, product_title, amount, method, datetime.now().isoformat(timespec="seconds"),
+        (studio_id, member_id, member_name, kind, product_title, amount, method, now_kst().isoformat(timespec="seconds"),
          "NEEDED" if needs_receipt else "NONE", renewal_request_id, trial_booking_id),
     )
     return cur.lastrowid
@@ -388,7 +388,7 @@ def load_studio_by_code(code):
     conn = get_conn()
     studio = conn.execute("SELECT * FROM studios WHERE code=?", (code,)).fetchone()
     conn.close()
-    if studio and studio["is_demo"] and str(studio["created_at"])[:10] != date.today().isoformat():
+    if studio and studio["is_demo"] and str(studio["created_at"])[:10] != today_kst().isoformat():
         seed_demo_data(force=True)
         return load_studio_by_code(code)
     return studio
@@ -574,7 +574,7 @@ def trial_expires_at(t, start_time):
 def expire_unpaid_trials(conn, studio_id):
     # 쓰기 잠금 안(BEGIN IMMEDIATE)에서 불리면 호출한 쪽이 커밋할 때까지 잠금을 놓지 않는다.
     caller_owns_transaction = conn.in_transaction
-    now = datetime.now()
+    now = now_kst()
     rows = conn.execute(
         """
         SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
@@ -638,7 +638,7 @@ def count_today_visits(conn, member_id, date_iso):
 
 
 def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
-    today = today or date.today()
+    today = today or today_kst()
     if not pass_row:
         return {"state": "PENDING", "label": "등록 확인 대기", "remain": None, "remain_text": "-", "end_date": "-", "pass_type": "BOTH"}
 
@@ -700,7 +700,7 @@ def row_to_member_dict(conn, m, studio):
     ev = evaluate_member(conn, m, p, studio)
     if ev["state"] == "PAUSED":
         ev["paused_at"] = p["paused_at"]
-    today_prefix = date.today().isoformat()
+    today_prefix = today_kst().isoformat()
     contacted_today = conn.execute(
         "SELECT channel, sent_at FROM contact_logs WHERE member_id = ? AND sent_at LIKE ? ORDER BY id DESC LIMIT 1",
         (m["id"], f"{today_prefix}%"),
@@ -721,7 +721,7 @@ def row_to_member_dict(conn, m, studio):
     if rejected_renewal and rejected_renewal["refund_status"] != "NEEDED":
         last_request_id = conn.execute("SELECT MAX(id) FROM renewal_requests WHERE member_id = ?", (m["id"],)).fetchone()[0]
         notice_ends = datetime.fromisoformat(rejected_renewal["confirmed_at"]) + timedelta(days=REJECTED_RENEWAL_NOTICE_DAYS)
-        if rejected_renewal["id"] != last_request_id or notice_ends <= datetime.now():
+        if rejected_renewal["id"] != last_request_id or notice_ends <= now_kst():
             rejected_renewal = None
     m_dict = dict(m)
     return {
@@ -779,7 +779,7 @@ def serve_index():
 
 @app.route("/api/health")
 def health():
-    return jsonify({"ok": True, "date": date.today().isoformat(), "version": "v4"})
+    return jsonify({"ok": True, "date": today_kst().isoformat(), "version": "v4"})
 
 
 @app.route("/api/public/studio")
@@ -936,8 +936,8 @@ def public_about():
         (s["id"],),
     ).fetchall()
     conn.close()
-    today_iso = date.today().isoformat()
-    week_start, week_end = week_bounds(date.today())
+    today_iso = today_kst().isoformat()
+    week_start, week_end = week_bounds(today_kst())
     items = []
     studio_closed = {x for x in s["closed_dates"].split(",") if today_iso <= x <= week_end}
     for c in classes:
@@ -1148,7 +1148,7 @@ def dashboard():
     rows = conn.execute("SELECT * FROM members WHERE studio_id = ? ORDER BY id DESC", (studio["id"],)).fetchall()
     members = [row_to_member_dict(conn, r, studio) for r in rows]
     pending = [m for m in members if m["status"]["state"] == "PENDING"]
-    today_iso = date.today().isoformat()
+    today_iso = today_kst().isoformat()
     visited_today = {r["member_id"] for r in conn.execute(
         "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
         (studio["id"], today_iso),
@@ -1181,7 +1181,7 @@ def dashboard():
           CASE t.status WHEN 'REQUESTED' THEN 0 WHEN 'CONFIRMED' THEN 1 WHEN 'ATTENDED' THEN 2 ELSE 3 END,
           t.target_date ASC, c.start_time ASC, t.id DESC
         """,
-        (studio["id"], (date.today() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
+        (studio["id"], (today_kst() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
     ).fetchall()
 
     classes_rows = conn.execute(
@@ -1278,7 +1278,7 @@ def classes_endpoint():
         except ValueError:
             conn.close()
             return jsonify({"error": "날짜를 확인해 주세요."}), 400
-        if one_off < date.today():
+        if one_off < today_kst():
             conn.close()
             return jsonify({"error": "오늘 이후 날짜를 골라 주세요."}), 400
         one_off_date, weekdays = one_off.isoformat(), str(one_off.isoweekday())
@@ -1362,7 +1362,7 @@ def class_detail(class_id):
         expire_unpaid_trials(conn, g.studio["id"])
         upcoming = conn.execute(
             "SELECT 1 FROM trial_bookings WHERE class_id=? AND status IN ('REQUESTED', 'CONFIRMED') AND target_date>=?",
-            (class_id, date.today().isoformat()),
+            (class_id, today_kst().isoformat()),
         ).fetchone()
         if upcoming:
             conn.close()
@@ -1395,7 +1395,7 @@ def class_detail(class_id):
 @app.route("/api/schedule")
 @studio_api(instructor=True)
 def monthly_schedule():
-    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
         return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
     y, m = map(int, month.split("-"))
@@ -1525,14 +1525,14 @@ def checkin():
         conn.close()
         return jsonify({"error": f"등록 카드 확인 대기 중입니다. {studio['instructor_name']}께 수강권 등록을 요청해 주세요."}), 409
 
-    today = date.today()
+    today = today_kst()
     today_iso = today.isoformat()
     if studio["is_demo"] and valid_start_time(debug_time):
         check_hhmm = debug_time
         now_iso = f"{today_iso}T{debug_time}:00"
         now_dt = datetime.fromisoformat(now_iso)
     else:
-        now_dt = datetime.now()
+        now_dt = now_kst()
         check_hhmm = now_dt.strftime("%H:%M")
         now_iso = now_dt.isoformat(timespec="seconds")
 
@@ -1649,7 +1649,7 @@ def checkin():
 def mark_trial_attended(conn, trial_id, note=""):
     conn.execute(
         "UPDATE trial_bookings SET status='ATTENDED', decision_note=?, updated_at=? WHERE id=?",
-        (note, datetime.now().isoformat(timespec="seconds"), trial_id),
+        (note, now_kst().isoformat(timespec="seconds"), trial_id),
     )
 
 
@@ -1665,7 +1665,7 @@ def checkin_trial():
         return error_response("출석할 체험 신청을 먼저 선택해 주세요.", 400)
     conn = get_conn()
     studio = g.studio
-    today = date.today().isoformat()
+    today = today_kst().isoformat()
     lookup = "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id WHERE t.id = ? AND t.studio_id = ?"
     t = conn.execute(lookup, (trial_id, studio["id"])).fetchone()
     if not t or t["phone"][-4:] != data["phone_last4"] or t["target_date"] != today or t["status"] not in ("REQUESTED", "CONFIRMED", "ATTENDED"):
@@ -1710,7 +1710,7 @@ def lookup_pass():
         if include_trials:
             trials = conn.execute(
                 "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
-                (studio["id"], date.today().isoformat(), last4),
+                (studio["id"], today_kst().isoformat(), last4),
             ).fetchall()
             rows += [{"id": t["id"], "name": t["name"], "kind": "trial"} for t in trials]
         conn.close()
@@ -1775,7 +1775,7 @@ def update_attendance_class(log_id):
 
 # ---------- 1회 체험 신청 · 송금 연결 · 수락/거절 · 전환 ----------
 def trial_classes_on(conn, studio_id, day):
-    now = datetime.now()
+    now = now_kst()
     return [
         c for c in get_classes_on_date(conn, studio_id, day)
         if c["allow_trial"] and (day > now.date() or c["start_time"] > now.strftime("%H:%M"))
@@ -1788,7 +1788,7 @@ def trial_slots():
     conn = get_conn()
     studio = g.studio
     expire_unpaid_trials(conn, studio["id"])
-    today = date.today()
+    today = today_kst()
     slots = []
     for i in range(0, TRIAL_SLOT_DAYS):
         dt = today + timedelta(days=i)
@@ -1830,7 +1830,7 @@ def create_trial():
         day = date.fromisoformat(target_date)
     except ValueError:
         return jsonify({"error": "신청할 수 있는 날짜를 선택해 주세요."}), 400
-    if not date.today() <= day < date.today() + timedelta(days=TRIAL_SLOT_DAYS):
+    if not today_kst() <= day < today_kst() + timedelta(days=TRIAL_SLOT_DAYS):
         return jsonify({"error": "신청할 수 있는 날짜를 선택해 주세요."}), 400
 
     conn = get_conn()
@@ -1854,7 +1854,7 @@ def create_trial():
         conn.close()
         return jsonify({"error": "해당 시간대 정원이 마감되었어요. 다른 시간을 선택해 주세요."}), 409
 
-    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_iso = now_kst().isoformat(timespec="seconds")
     price = int(c["trial_price"] or 0)
     cur = conn.execute(
         """
@@ -1906,7 +1906,7 @@ def report_trial_paid(trial_id):
     pay_status = "REFUND_NEEDED" if t["status"] in ("REJECTED", "CANCELLED", "EXPIRED") else "PAID_REPORTED"
     conn.execute(
         "UPDATE trial_bookings SET payment_status=?, depositor_name=?, updated_at=? WHERE id=? AND payment_status='UNPAID'",
-        (pay_status, depositor, datetime.now().isoformat(timespec="seconds"), trial_id),
+        (pay_status, depositor, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
     updated = with_expiry(dict(conn.execute(
@@ -1946,7 +1946,7 @@ def lookup_trial():
     studio = g.studio
     conn = get_conn()
     expire_unpaid_trials(conn, studio["id"])
-    oldest = (date.today() - timedelta(days=TRIAL_LOOKUP_DAYS)).isoformat()
+    oldest = (today_kst() - timedelta(days=TRIAL_LOOKUP_DAYS)).isoformat()
     rows = conn.execute(
         "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.studio_id=? AND t.target_date>=? ORDER BY t.id DESC",
         (studio["id"], oldest),
@@ -1985,13 +1985,13 @@ def cancel_trial(trial_id):
     if t["status"] not in ("REQUESTED", "CONFIRMED"):
         conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
-    if datetime.now() >= datetime.fromisoformat(f"{t['target_date']}T{t['start_time']}:00"):
+    if now_kst() >= datetime.fromisoformat(f"{t['target_date']}T{t['start_time']}:00"):
         conn.close()
         return jsonify({"error": "수업이 시작된 뒤에는 취소할 수 없어요. 강사님께 문의해 주세요."}), 409
     pay_status = "REFUND_NEEDED" if t["payment_status"] in ("PAID_REPORTED", "CONFIRMED") else t["payment_status"]
     conn.execute(
         "UPDATE trial_bookings SET status='CANCELLED', payment_status=?, updated_at=? WHERE id=?",
-        (pay_status, datetime.now().isoformat(timespec="seconds"), trial_id),
+        (pay_status, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
     conn.close()
@@ -2011,7 +2011,7 @@ def close_trial(trial_id):
     if t["status"] != "ATTENDED" or t["payment_status"] not in ("CONFIRMED", "REFUNDED") or t["closed_at"]:
         conn.close()
         return jsonify({"error": "목록에서 내릴 수 없는 신청이에요."}), 409
-    conn.execute("UPDATE trial_bookings SET closed_at=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), trial_id))
+    conn.execute("UPDATE trial_bookings SET closed_at=? WHERE id=?", (now_kst().isoformat(timespec="seconds"), trial_id))
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -2031,7 +2031,7 @@ def mark_trial_refunded(trial_id):
         return jsonify({"error": "환불이 필요한 신청 건이 아니에요."}), 409
     conn.execute(
         "UPDATE trial_bookings SET payment_status='REFUNDED', depositor_name='', updated_at=? WHERE id=?",
-        (datetime.now().isoformat(timespec="seconds"), trial_id),
+        (now_kst().isoformat(timespec="seconds"), trial_id),
     )
     if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL' AND amount > 0", (trial_id,)).fetchone():
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", -t["price"], "TRANSFER", trial_booking_id=trial_id)
@@ -2084,7 +2084,7 @@ def decide_trial(trial_id):
     else:
         conn.execute(
             "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
-            (decision, pay_status, note, datetime.now().isoformat(timespec="seconds"), trial_id),
+            (decision, pay_status, note, now_kst().isoformat(timespec="seconds"), trial_id),
         )
     if decision == "CONFIRMED":
         conn.execute("UPDATE trial_bookings SET depositor_name='' WHERE id=?", (trial_id,))
@@ -2145,7 +2145,7 @@ def convert_trial_to_member(trial_id):
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
     amount = product["price"]
-    today_d = date.today()
+    today_d = today_kst()
     end_s = (today_d + timedelta(days=days)).isoformat()
 
     conn.execute(
@@ -2157,7 +2157,7 @@ def convert_trial_to_member(trial_id):
     )
     conn.execute(
         "UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?",
-        (mid, datetime.now().isoformat(timespec="seconds"), trial_id),
+        (mid, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     record_payment(conn, studio["id"], mid, t["name"], "REGISTER", title, amount, pay_method, trial_booking_id=trial_id)
     conn.commit()
@@ -2217,7 +2217,7 @@ def self_register():
         ),
     )
     mid = cur.lastrowid
-    today_s = date.today().isoformat()
+    today_s = today_kst().isoformat()
     conn.execute(
         "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (?, ?, 'BOTH', 0, 0, ?, ?, 'PENDING')",
         (mid, preferred, today_s, today_s),
@@ -2264,7 +2264,7 @@ def report_register_paid(member_id):
         return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     conn.execute(
         "UPDATE members SET register_paid_at=?, register_depositor=? WHERE id=?",
-        (datetime.now().isoformat(timespec="seconds"), depositor, member_id),
+        (now_kst().isoformat(timespec="seconds"), depositor, member_id),
     )
     conn.commit()
     conn.close()
@@ -2295,13 +2295,13 @@ def members_endpoint():
         conn.close()
         return error_response(error, 400)
 
-    end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
+    end_s = data.get("end_date") or (today_kst() + timedelta(days=30)).isoformat()
     try:
         end_s = parse_date(end_s).isoformat()
     except (TypeError, ValueError):
         conn.close()
         return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
-    if date.fromisoformat(end_s) > date.today() + timedelta(days=PASS_END_MAX_DAYS):
+    if date.fromisoformat(end_s) > today_kst() + timedelta(days=PASS_END_MAX_DAYS):
         conn.close()
         return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
 
@@ -2336,7 +2336,7 @@ def members_endpoint():
         (studio["id"], name, phone, phone[-4:], memo),
     )
     mid = cur.lastrowid
-    today_s = date.today().isoformat()
+    today_s = today_kst().isoformat()
     conn.execute(
         """
         INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
@@ -2370,7 +2370,7 @@ def activate_member(member_id):
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
-    today_d = date.today()
+    today_d = today_kst()
     end_s = (today_d + timedelta(days=days)).isoformat()
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if p and p["status"] != "PENDING":
@@ -2392,7 +2392,7 @@ def activate_member(member_id):
     digits = only_digits(member["phone"])
     for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
         if only_digits(trial["phone"]) == digits:
-            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, datetime.now().isoformat(timespec="seconds"), trial["id"]))
+            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, now_kst().isoformat(timespec="seconds"), trial["id"]))
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()
@@ -2447,7 +2447,7 @@ def member_detail(member_id):
         except (TypeError, ValueError):
             conn.close()
             return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
-        if not p["start_date"] <= end_s <= (date.today() + timedelta(days=PASS_END_MAX_DAYS)).isoformat():
+        if not p["start_date"] <= end_s <= (today_kst() + timedelta(days=PASS_END_MAX_DAYS)).isoformat():
             conn.close()
             return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
     if "remaining_count" in data:
@@ -2467,7 +2467,7 @@ def member_detail(member_id):
     if "end_date" in data or "remaining_count" in data:
         conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))
     if "pass_status" in data:
-        today = date.today()
+        today = today_kst()
         if data["pass_status"] == "PAUSED" and p["status"] != "PAUSED":
             conn.execute("UPDATE passes SET status='PAUSED', paused_at=? WHERE id=?", (today.isoformat(), p["id"]))
         elif data["pass_status"] == "ACTIVE" and p["status"] == "PAUSED":
@@ -2507,7 +2507,7 @@ def cancel_pass(member_id):
     payment_id = record_payment(conn, studio["id"], member_id, member["name"], "REFUND", p["title"], -refund, method) if refund else None
     conn.execute(
         "UPDATE passes SET status='CANCELLED', status_before_cancel=?, cancelled_at=?, cancel_refund_payment_id=? WHERE id=?",
-        (p["status"], datetime.now().isoformat(timespec="seconds"), payment_id, p["id"]),
+        (p["status"], now_kst().isoformat(timespec="seconds"), payment_id, p["id"]),
     )
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
@@ -2719,7 +2719,7 @@ def create_renewal_request():
     if depositor_name is None:
         conn.close()
         return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
-    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_iso = now_kst().isoformat(timespec="seconds")
 
     cur = conn.execute(
         """
@@ -2742,7 +2742,7 @@ def create_renewal_request():
 
 def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekly_limit, add_days):
     p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
-    today = date.today()
+    today = today_kst()
 
     if p:
         status = "PAUSED" if p["status"] == "PAUSED" else "ACTIVE"
@@ -2795,7 +2795,7 @@ def approve_renewal(renewal_id):
 
     apply_pass_extension(conn, studio, r["member_id"], r["pass_title"], r["pass_type"] or "BOTH", r["add_count"], r["weekly_limit"], r["add_days"])
 
-    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_iso = now_kst().isoformat(timespec="seconds")
     conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=?, depositor_name='' WHERE id=?", (now_iso, renewal_id))
     member_row = conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone()
     record_payment(conn, studio["id"], r["member_id"], member_row["name"], "RENEWAL", r["pass_title"], int(r["amount"] or 0), r["payment_method"], renewal_request_id=renewal_id)
@@ -2812,7 +2812,7 @@ def approve_renewal(renewal_id):
 @app.route("/api/payments/summary")
 @studio_api(instructor=True)
 def payments_summary():
-    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
         return error_response("월 형식은 YYYY-MM 이어야 합니다.", 400)
     conn = get_conn()
@@ -2827,7 +2827,7 @@ def payments_summary():
         "SELECT m.name, r.amount FROM renewal_requests r JOIN members m ON m.id = r.member_id WHERE r.studio_id = ? AND r.status = 'REQUESTED' AND r.amount > 0 ORDER BY r.requested_at",
         (studio_id,),
     )]
-    now = datetime.now()
+    now = now_kst()
     for t in conn.execute(
         """
         SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
@@ -2836,7 +2836,7 @@ def payments_summary():
           AND NOT (t.status IN ('CONFIRMED', 'ATTENDED') AND t.target_date < ?)
         ORDER BY t.requested_at
         """,
-        (studio_id, (date.today() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
+        (studio_id, (today_kst() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
     ):
         expires = trial_expires_at(t, t["start_time"])
         if not expires or expires > now:
@@ -2874,7 +2874,7 @@ def mark_cash_receipt_issued(payment_id):
         return error_response("발급이 필요한 결제가 아니에요.", 400)
     conn.execute(
         "UPDATE payments SET cash_receipt_status='ISSUED', cash_receipt_issued_at=? WHERE id=?",
-        (datetime.now().isoformat(timespec="seconds"), payment_id),
+        (now_kst().isoformat(timespec="seconds"), payment_id),
     )
     conn.commit()
     conn.close()
@@ -2904,7 +2904,7 @@ def reject_renewal(renewal_id):
         return error_response("이미 처리된 요청이에요. 화면을 새로 확인해 주세요.", 409)
     conn.execute(
         "UPDATE renewal_requests SET status='REJECTED', confirmed_at=?, decision_note=?, refund_status=?, depositor_name=? WHERE id=?",
-        (datetime.now().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", r["depositor_name"] if refund_needed else "", renewal_id),
+        (now_kst().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", r["depositor_name"] if refund_needed else "", renewal_id),
     )
     conn.commit()
     conn.close()
@@ -2951,7 +2951,7 @@ HISTORY_ITEMS_SQL = {
 @app.route("/api/history")
 @studio_api(instructor=True)
 def history():
-    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
         return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
     kind = request.args.get("kind", "attendance")
@@ -3009,13 +3009,13 @@ def parse_recent_date(value):
         d = date.fromisoformat(value)
     except ValueError:
         return None
-    return d if date.today() - timedelta(days=6) <= d <= date.today() else None
+    return d if today_kst() - timedelta(days=6) <= d <= today_kst() else None
 
 
 @app.route("/api/attendance/roster")
 @studio_api(instructor=True)
 def attendance_roster():
-    day = parse_recent_date(request.args.get("date") or date.today().isoformat())
+    day = parse_recent_date(request.args.get("date") or today_kst().isoformat())
     if not day:
         return error_response("최근 7일 안의 날짜만 볼 수 있어요.", 400)
     day_iso = day.isoformat()
@@ -3079,7 +3079,7 @@ def manual_attendance():
     ).fetchone():
         conn.close()
         return error_response("이미 출석한 수업이에요.", 409)
-    rec = record_attendance(conn, studio, m, p, ev, selected_class, day, datetime.now().isoformat(timespec="seconds"), " (강사 수동 출석)")
+    rec = record_attendance(conn, studio, m, p, ev, selected_class, day, now_kst().isoformat(timespec="seconds"), " (강사 수동 출석)")
     conn.commit()
     conn.close()
     return jsonify({"ok": True, "check_status": rec["check_status"], "log_id": rec["log_id"]})
@@ -3240,7 +3240,7 @@ def log_contact():
             return jsonify({"error": "회원을 찾을 수 없어요."}), 404
         conn.execute(
             "INSERT INTO contact_logs (member_id, channel, reason, sent_at) VALUES (?, ?, ?, ?)",
-            (member_id, channel, reason, datetime.now().isoformat(timespec="seconds")),
+            (member_id, channel, reason, now_kst().isoformat(timespec="seconds")),
         )
         conn.commit()
         conn.close()
@@ -3254,7 +3254,7 @@ def backup_json():
     studio = g.studio
     sid = studio["id"]
     payload = {
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": now_kst().isoformat(timespec="seconds"),
         "studio": studio_dict(studio),
         "classes": [dict(r) for r in conn.execute("SELECT * FROM classes WHERE studio_id=?", (sid,)).fetchall()],
         "members": [dict(r) for r in conn.execute("SELECT * FROM members WHERE studio_id=?", (sid,)).fetchall()],
