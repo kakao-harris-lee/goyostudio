@@ -62,6 +62,7 @@ DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입�
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 PASS_END_MAX_DAYS = 365 * 5
 PASS_END_RANGE_MESSAGE = "만료일은 시작일부터 오늘 기준 5년 안으로 입력해 주세요."
+MEMO_TYPE_MESSAGE = "메모는 글로 입력해 주세요."
 REMAINING_ONLY_MESSAGE = "잔여 횟수는 횟수권에서만 고칠 수 있어요."
 REMAINING_RANGE_MESSAGE = "잔여 횟수는 0회 이상 총 횟수 이하의 숫자로 입력해 주세요."
 CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
@@ -2060,12 +2061,15 @@ def members_endpoint():
         return jsonify(res)
 
     data = request.get_json(force=True)
-    name = str(data.get("name", "")).strip()
-    phone = str(data.get("phone", "")).strip()
-    digits = re.sub(r"\D", "", phone)
-    if not name or len(digits) < 9:
+    name, phone, memo = data.get("name", ""), data.get("phone", ""), data.get("memo", "")
+    if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or len(re.sub(r"\D", "", phone)) < 9:
         conn.close()
         return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
+    if not isinstance(memo, str):
+        conn.close()
+        return jsonify({"error": MEMO_TYPE_MESSAGE}), 400
+    name, phone, memo = name.strip(), phone.strip(), memo.strip()
+    digits = re.sub(r"\D", "", phone)
 
     end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
     try:
@@ -2094,7 +2098,7 @@ def members_endpoint():
         used_cnt = total_cnt - data["remaining_count"]
     cur = conn.execute(
         "INSERT INTO members (studio_id, name, phone, phone_last4, memo, registered_via) VALUES (?, ?, ?, ?, ?, 'INSTRUCTOR')",
-        (studio["id"], name, phone, digits[-4:], str(data.get("memo", "")).strip()),
+        (studio["id"], name, phone, digits[-4:], memo),
     )
     mid = cur.lastrowid
     today_s = date.today().isoformat()
@@ -2176,12 +2180,15 @@ def member_detail(member_id):
         return jsonify({"ok": True})
 
     data = json_body()
-    name = str(data.get("name", m["name"])).strip()
-    phone = str(data.get("phone", m["phone"])).strip()
-    digits = re.sub(r"\D", "", phone)
-    if not name or ("phone" in data and len(digits) < 9):
+    name, phone, memo = data.get("name", m["name"]), data.get("phone", m["phone"]), data.get("memo", m["memo"])
+    if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or ("phone" in data and len(re.sub(r"\D", "", phone)) < 9):
         conn.close()
         return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
+    if not isinstance(memo, str):
+        conn.close()
+        return jsonify({"error": MEMO_TYPE_MESSAGE}), 400
+    name, phone, memo = name.strip(), phone.strip(), memo.strip()
+    digits = re.sub(r"\D", "", phone)
     if "pass_status" in data and data["pass_status"] not in ("ACTIVE", "PAUSED"):
         conn.close()
         return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
@@ -2217,7 +2224,7 @@ def member_detail(member_id):
     if "memo" in data or "name" in data or "phone" in data:
         conn.execute(
             "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
-            (name, phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], str(data.get("memo", m["memo"])).strip(), member_id),
+            (name, phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], memo, member_id),
         )
     if "end_date" in data or "remaining_count" in data:
         conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))

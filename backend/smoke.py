@@ -660,11 +660,12 @@ def member_edit_check(ca):
     far = (today + timedelta(days=365 * 5 + 1)).isoformat()
     created_remain = row()["status"]["remain"]
     before = row()
-    bad = [put(body)[0] for body in ({"name": "  "}, {"phone": "모름"}, {"phone": "0101234"}, {"end_date": far}, {"end_date": "garbage"}, {"remaining_count": 11}, {"remaining_count": -1}, {"remaining_count": "3"})]
+    bad = [put(body)[0] for body in ({"name": "  "}, {"phone": "모름"}, {"phone": "0101234"}, {"end_date": far}, {"end_date": "garbage"}, {"remaining_count": 11}, {"remaining_count": -1}, {"remaining_count": "3"}, {"name": None}, {"phone": 1234567890}, {"memo": ["a"]})]
     too_far = call(ca, "POST", "/api/members", "studio-a", {"name": "먼 만료", "phone": "010-7373-0002", "end_date": far})[0]
     short = call(ca, "POST", "/api/members", "studio-a", {"name": "짧은 번호", "phone": "010-123"})[0]
+    typed = [call(ca, "POST", "/api/members", "studio-a", {"name": "타입", "phone": "010-7373-0003", **body})[0] for body in ({"name": None}, {"phone": 1234567890}, {"memo": ["a"]})]
     check("회원 추가·수정: 잘못된 이름·연락처·만료일·잔여 횟수는 400이고 저장되지 않으며, 추가 때 준 잔여 횟수가 반영된다",
-          created_remain == 4 and bad == [400] * 8 and too_far == 400 and short == 400 and row() == before, (created_remain, bad, too_far, short))
+          created_remain == 4 and bad == [400] * 11 and too_far == 400 and short == 400 and typed == [400] * 3 and row() == before, (created_remain, bad, too_far, short))
 
     saved = put({"name": "수정 완료", "phone": "010-7373-9999", "memo": "메모", "remaining_count": 7})
     manual = call(ca, "POST", "/api/attendance/manual", "studio-a", {"member_id": m["id"], "date": today.isoformat(), "class_id": cls})
