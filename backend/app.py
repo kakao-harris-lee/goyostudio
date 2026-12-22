@@ -2176,6 +2176,11 @@ def member_detail(member_id):
         return jsonify({"ok": True})
 
     data = json_body()
+    lock_for_write(conn)
+    m = get_owned(conn, "members", member_id, studio["id"])
+    if not m:
+        conn.close()
+        return jsonify({"error": "not_found"}), 404
     name, phone, memo = data.get("name", m["name"]), data.get("phone", m["phone"]), data.get("memo", m["memo"])
     if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or ("phone" in data and len(re.sub(r"\D", "", phone)) < 9):
         conn.close()
@@ -2192,7 +2197,6 @@ def member_detail(member_id):
     p = None
     held_days = None
     if any(k in data for k in ("pass_status", "end_date", "remaining_count")):
-        lock_for_write(conn)
         p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
         if not p or p["status"] == "PENDING":
             conn.close()
@@ -2220,7 +2224,7 @@ def member_detail(member_id):
     if "memo" in data or "name" in data or "phone" in data:
         conn.execute(
             "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
-            (name, phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], memo, member_id),
+            (name, phone, digits[-4:], memo, member_id),
         )
     if "end_date" in data or "remaining_count" in data:
         conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))
