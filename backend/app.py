@@ -40,6 +40,28 @@ app.config.update(
 def request_too_large(_):
     return jsonify({"error": "요청 내용이 너무 커요. 크기를 줄여서 다시 시도해 주세요."}), 413
 
+JSON_ERROR_MESSAGES = {
+    400: "요청 형식이 올바르지 않아요.",
+    404: "찾을 수 없어요.",
+    405: "허용되지 않는 요청이에요.",
+    500: "서버에서 문제가 생겼어요. 잠시 후 다시 시도해 주세요.",
+}
+
+
+@app.errorhandler(400)
+@app.errorhandler(405)
+@app.errorhandler(500)
+def json_error(error):
+    return jsonify({"error": JSON_ERROR_MESSAGES[error.code]}), error.code
+
+
+@app.errorhandler(404)
+def not_found(error):
+    if request.path.startswith("/api/"):
+        return json_error(error)
+    return error
+
+
 @app.errorhandler(sqlite3.OperationalError)
 def database_busy(error):
     if str(error) != "database is locked":
@@ -57,12 +79,18 @@ TRIAL_PAYMENT_HOURS = 24
 TRIAL_SLOT_DAYS = 14
 TRIAL_LOOKUP_DAYS = 14
 DEPOSITOR_MAX = 30
+NAME_MAX = 30
+MEMO_MAX = 300
+EMERGENCY_MAX = 60
+NAME_MESSAGE = "이름은 줄바꿈 없이 1~30자로 입력해 주세요."
+PHONE_MESSAGE = "연락처는 휴대폰 번호(010-1234-5678)로 입력해 주세요."
+MEMO_MESSAGE = "메모는 300자 이하로 입력해 주세요."
+EMERGENCY_MESSAGE = "비상 연락처는 줄바꿈 없이 60자 이하로 입력해 주세요."
 HOLD_GUIDE_MAX = 300
-DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
+DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 줄바꿈 없이 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
 PASS_END_MAX_DAYS = 365 * 5
 PASS_END_RANGE_MESSAGE = "만료일은 시작일부터 오늘 기준 5년 안으로 입력해 주세요."
-MEMO_TYPE_MESSAGE = "메모는 글로 입력해 주세요."
 REMAINING_ONLY_MESSAGE = "잔여 횟수는 횟수권에서만 고칠 수 있어요."
 REMAINING_RANGE_MESSAGE = "잔여 횟수는 0회 이상 총 횟수 이하의 숫자로 입력해 주세요."
 CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
@@ -187,6 +215,31 @@ def find_active_product(conn, studio_id, product_id):
 
 def only_digits(value):
     return re.sub(r"\D", "", str(value or ""))
+
+
+def normalize_mobile(value):
+    if not isinstance(value, str):
+        return None
+    digits = only_digits(value)
+    if digits.startswith("82") and digits[2:3] == "1":
+        digits = "0" + digits[2:]
+    return digits if re.fullmatch(r"01[0-9]{8,9}", digits) else None
+
+
+def clean_text(value, limit, single_line=True):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    control = r"[\x00-\x1f\x7f]" if single_line else r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
+    return text if len(text) <= limit and not re.search(control, text) else None
+
+
+def person_fields(data, current=None):
+    name = clean_text(data.get("name", current["name"] if current else ""), NAME_MAX)
+    phone = current["phone"] if current and "phone" not in data else normalize_mobile(data.get("phone"))
+    memo = clean_text(data.get("memo", current["memo"] or "" if current else ""), MEMO_MAX, single_line=False)
+    error = NAME_MESSAGE if not name else PHONE_MESSAGE if not phone else MEMO_MESSAGE if memo is None else None
+    return name, phone, memo, error
 
 
 def studio_dict(studio):
@@ -372,10 +425,10 @@ def write_limited(kind):
 
 def depositor_name_from(data, fallback):
     provided = data.get("depositor_name")
-    provided = provided.strip() if isinstance(provided, str) else ""
-    if len(provided) > DEPOSITOR_MAX:
-        return None
-    return provided or fallback
+    if not isinstance(provided, str):
+        return fallback
+    text = clean_text(provided, DEPOSITOR_MAX)
+    return None if text is None else text or fallback
 
 
 def build_payment_guide(studio, price):
@@ -392,7 +445,8 @@ def build_payment_guide(studio, price):
 
 def guest_trial(conn, trial_id, studio, data):
     t = get_owned(conn, "trial_bookings", trial_id, studio["id"])
-    if not t or not only_digits(data.get("phone")) or only_digits(t["phone"]) != only_digits(data.get("phone")):
+    phone = normalize_mobile(data.get("phone"))
+    if not t or not phone or only_digits(t["phone"]) != phone:
         return None
     return t
 
@@ -889,7 +943,7 @@ def studio_endpoint():
     if request.method == "GET":
         return jsonify(studio_dict(s))
 
-    data = request.get_json(force=True)
+    data = json_body()
     conn = get_conn()
     try:
         remind_days = int(data.get("remind_days", s["remind_days"]))
@@ -1341,8 +1395,10 @@ def checkin():
     if data.get("member_id") is None:
         return error_response("출석할 회원을 먼저 선택해 주세요.", 400)
     debug_time = str(data.get("debug_time", "")).strip()
-    class_id_explicit = bool(data.get("class_id_explicit", False))
+    class_id_explicit = data.get("class_id_explicit", False)
     requested_class_id = data.get("class_id")
+    if type(class_id_explicit) is not bool or (requested_class_id is not None and not is_sql_int(requested_class_id)):
+        return error_response("수업 선택 값이 올바르지 않아요.", 400)
 
     conn = get_conn()
     studio = g.studio
@@ -1512,8 +1568,10 @@ def lookup_pass():
 @studio_api()
 @verify_guarded
 def update_attendance_class(log_id):
-    data = request.get_json(force=True)
+    data = json_body()
     new_cid = data.get("class_id")
+    if new_cid is not None and not is_sql_int(new_cid):
+        return error_response("수업 선택 값이 올바르지 않아요.", 400)
     conn = get_conn()
     member = guest_member(conn, g.studio, data)
     if member:
@@ -1591,18 +1649,16 @@ def trial_slots():
 @studio_api()
 @write_limited("trial")
 def create_trial():
-    data = request.get_json(force=True)
-    name = str(data.get("name", "")).strip()
-    phone = str(data.get("phone", "")).strip()
-    digits = re.sub(r"\D", "", phone)
+    data = json_body()
+    name, phone, memo, error = person_fields(data)
     class_id = data.get("class_id")
     target_date = str(data.get("target_date", "")).strip()
 
-    if not name or len(digits) < 9:
-        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
+    if error:
+        return error_response(error, 400)
     if not class_id or not is_sql_int(class_id) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", target_date):
         return jsonify({"error": "참여할 수업과 날짜를 선택해 주세요."}), 400
-    if not data.get("privacy_agreed") or not data.get("liability_agreed"):
+    if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
     try:
         day = date.fromisoformat(target_date)
@@ -1641,7 +1697,7 @@ def create_trial():
         """,
         (
             studio["id"], c["id"], target_date, name, phone,
-            str(data.get("memo", "")).strip(), price,
+            memo, price,
             1 if data.get("privacy_agreed") else 0,
             1 if data.get("liability_agreed") else 0,
             now_iso,
@@ -1720,7 +1776,7 @@ def trial_status(trial_id):
 @verify_guarded
 def lookup_trial():
     data = json_body()
-    digits = only_digits(data.get("phone"))
+    digits = normalize_mobile(data.get("phone"))
     studio = g.studio
     conn = get_conn()
     expire_unpaid_trials(conn, studio["id"])
@@ -1945,18 +2001,19 @@ def convert_trial_to_member(trial_id):
 @write_limited("register")
 @verify_guarded
 def self_register():
-    data = request.get_json(force=True)
-    name = str(data.get("name", "")).strip()
-    phone = str(data.get("phone", "")).strip()
-    digits = re.sub(r"\D", "", phone)
-    if not name or len(digits) < 9:
-        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
-    if not data.get("privacy_agreed") or not data.get("liability_agreed"):
+    data = json_body()
+    name, phone, memo, error = person_fields(data)
+    emergency = clean_text(data.get("emergency_contact", ""), EMERGENCY_MAX)
+    if error:
+        return error_response(error, 400)
+    if emergency is None:
+        return error_response(EMERGENCY_MESSAGE, 400)
+    if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
 
     conn = get_conn()
     studio = g.studio
-    last4 = digits[-4:]
+    last4 = phone[-4:]
     product = None
     if data.get("product_id") is not None:
         product = find_active_product(conn, studio["id"], data["product_id"])
@@ -1976,8 +2033,8 @@ def self_register():
         """,
         (
             studio["id"], name, phone, last4,
-            str(data.get("memo", "")).strip(),
-            str(data.get("emergency_contact", "")).strip(),
+            memo,
+            emergency,
             preferred,
             product["id"] if product else None,
             1 if data.get("privacy_agreed") else 0,
@@ -2009,7 +2066,8 @@ def report_register_paid(member_id):
     data = json_body()
     conn = get_conn()
     m = get_owned(conn, "members", member_id, g.studio["id"])
-    if not m or not only_digits(data.get("phone")) or only_digits(m["phone"]) != only_digits(data.get("phone")):
+    phone = normalize_mobile(data.get("phone"))
+    if not m or not phone or only_digits(m["phone"]) != phone:
         conn.close()
         note_verify_failure()
         return jsonify({"error": "등록 카드를 찾을 수 없어요."}), 404
@@ -2057,15 +2115,10 @@ def members_endpoint():
         return jsonify(res)
 
     data = json_body()
-    name, phone, memo = data.get("name", ""), data.get("phone", ""), data.get("memo", "")
-    if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or len(re.sub(r"\D", "", phone)) < 9:
+    name, phone, memo, error = person_fields(data)
+    if error:
         conn.close()
-        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
-    if not isinstance(memo, str):
-        conn.close()
-        return jsonify({"error": MEMO_TYPE_MESSAGE}), 400
-    name, phone, memo = name.strip(), phone.strip(), memo.strip()
-    digits = re.sub(r"\D", "", phone)
+        return error_response(error, 400)
 
     end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
     try:
@@ -2094,7 +2147,7 @@ def members_endpoint():
         used_cnt = total_cnt - data["remaining_count"]
     cur = conn.execute(
         "INSERT INTO members (studio_id, name, phone, phone_last4, memo, registered_via) VALUES (?, ?, ?, ?, ?, 'INSTRUCTOR')",
-        (studio["id"], name, phone, digits[-4:], memo),
+        (studio["id"], name, phone, phone[-4:], memo),
     )
     mid = cur.lastrowid
     today_s = date.today().isoformat()
@@ -2181,15 +2234,10 @@ def member_detail(member_id):
     if not m:
         conn.close()
         return jsonify({"error": "not_found"}), 404
-    name, phone, memo = data.get("name", m["name"]), data.get("phone", m["phone"]), data.get("memo", m["memo"])
-    if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or ("phone" in data and len(re.sub(r"\D", "", phone)) < 9):
+    name, phone, memo, error = person_fields(data, m)
+    if error:
         conn.close()
-        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
-    if not isinstance(memo, str):
-        conn.close()
-        return jsonify({"error": MEMO_TYPE_MESSAGE}), 400
-    name, phone, memo = name.strip(), phone.strip(), memo.strip()
-    digits = re.sub(r"\D", "", phone)
+        return error_response(error, 400)
     if "pass_status" in data and data["pass_status"] not in ("ACTIVE", "PAUSED"):
         conn.close()
         return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
@@ -2224,7 +2272,7 @@ def member_detail(member_id):
     if "memo" in data or "name" in data or "phone" in data:
         conn.execute(
             "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
-            (name, phone, digits[-4:], memo, member_id),
+            (name, phone, phone[-4:], memo, member_id),
         )
     if "end_date" in data or "remaining_count" in data:
         conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))
@@ -2413,7 +2461,7 @@ def create_renewal_request():
     add_days = product["days"]
     amount = product["price"]
     payment_method = data.get("payment_method") or "TRANSFER"
-    if payment_method not in PAYMENT_METHODS:
+    if not isinstance(payment_method, str) or payment_method not in PAYMENT_METHODS:
         conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     depositor_name = depositor_name_from(data, m["name"])
@@ -2720,7 +2768,7 @@ def templates_endpoint():
         conn.close()
         return jsonify([dict(r) for r in rows])
 
-    data = request.get_json(force=True)
+    data = json_body()
     title = str(data.get("title", "")).strip()
     body = str(data.get("body", "")).strip()
     tone = "plain" if data.get("tone") == "plain" else "soft"
@@ -2757,7 +2805,7 @@ def template_detail(tpl_id):
         conn.close()
         return jsonify({"ok": True})
 
-    data = request.get_json(force=True)
+    data = json_body()
     new_title = str(data.get("title", tp["title"])).strip() or tp["title"]
     new_body = str(data.get("body", tp["body"])).strip()
     if not new_body:
@@ -2804,7 +2852,7 @@ def reset_template(tpl_id):
 @app.route("/api/contact", methods=["POST"])
 @studio_api(instructor=True)
 def log_contact():
-    data = request.get_json(force=True)
+    data = json_body()
     member_id = data.get("member_id")
     if member_id:
         conn = get_conn()

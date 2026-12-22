@@ -447,7 +447,7 @@ def request_limit_check(ca, cb):
 
     malformed = [call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "12a4"})[0] for _ in range(12)]
     many_ok = [lookup() for _ in range(12)]
-    wrong = [guess("0001") for _ in range(10)]
+    wrong = [guess("0000") for _ in range(10)]
     locked = [guess("8484"), lookup(), call(anon, "POST", "/api/checkin", "studio-a", {"member_id": m["id"], "phone_last4": "0002"})[0]]
     other_studio = call(anon, "POST", "/api/pass/lookup", "studio-b", {"phone_last4": "8484"})[0]
     before = used()
@@ -544,7 +544,7 @@ def trial_lookup_check(ca):
     before = fails()
     wrong, blank = lookup("010-0000-0000")[0], lookup("")[0]
     counted = fails() - before
-    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((date.today() - timedelta(days=15)).isoformat(), "010-6161-7171")); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((date.today() - timedelta(days=15)).isoformat(), "01061617171")); conn.commit(); conn.close()
     stale = lookup("010-6161-7171")[0]
     bad_bodies = [call(new_client(), "POST", "/api/trials/lookup", "studio-a", body)[0] for body in ([1], "x")]
     check("체험 조회: 연락처가 맞으면 그 신청이 오고 개인 정보 키는 없으며, 틀리면 404와 실패 횟수, 15일 지난 신청은 404",
@@ -678,7 +678,7 @@ def member_edit_check(ca):
     manual = call(ca, "POST", "/api/attendance/manual", "studio-a", {"member_id": m["id"], "date": today.isoformat(), "class_id": cls})
     check("회원 수정: 잔여 횟수를 고치면 그 값에서 출석 때 1 줄어들고 이름·연락처·메모도 저장된다",
           saved[0] == 200 and saved[1]["status"]["remain"] == 7 and manual[0] == 200 and row()["status"]["remain"] == 6
-          and (row()["name"], row()["phone"], row()["memo"]) == ("수정 완료", "010-7373-9999", "메모"), (saved, manual, row()["status"]))
+          and (row()["name"], row()["phone"], row()["memo"]) == ("수정 완료", "01073739999", "메모"), (saved, manual, row()["status"]))
 
     conn = database.get_conn(); conn.execute("UPDATE passes SET start_date=? WHERE member_id=?", ((today - timedelta(days=100)).isoformat(), m["id"])); conn.commit(); conn.close()
     expired = put({"end_date": (today - timedelta(days=60)).isoformat()})
@@ -717,6 +717,46 @@ def checkin_identity_check(ca):
     wrong = punch(first["id"] + 10**6)[0]
     check("회원을 고르지 않은 출석은 400이고 기록이 없으며 실패로 세지 않는다(없는 회원은 404로 센다)",
           [a[0] for a in anonymous] == [400, 400] and "먼저 선택" in anonymous[0][1]["error"] and logs() == logs_before and wrong == 404 and fails() - fails_before == 1, (anonymous, logs_before, wrong))
+
+
+def input_rules_check(ca):
+    anon = new_client()
+    ok_card = {"name": "입력 검사", "phone": "010-5555-0000", "privacy_agreed": True, "liability_agreed": True}
+    cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "입력 검사반", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})[1]["id"]
+    target = (date.today() + timedelta(days=3)).isoformat()
+    ok_trial = {"name": "입력 검사", "phone": "010-5555-0000", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True}
+    counts = lambda: (len(call(ca, "GET", "/api/members", "studio-a")[1]), len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]))
+    fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
+    before, fails_before = counts(), fails()
+    bad_card = [{"name": "가" * 31}, {"name": "줄\n바꿈"}, {"memo": "가" * 301}, {"phone": "010-123"}, {"phone": 1012345678}, {"emergency_contact": "가" * 61}, {"privacy_agreed": "true"}]
+    bad = [call(anon, "POST", "/api/register", "studio-a", {**ok_card, **x})[0] for x in bad_card]
+    bad += [call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, **x})[0] for x in bad_card[:5]]
+    objects = [call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": {"a": 1}, "class_id_explicit": True})[0],
+               call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id_explicit": "yes"})[0],
+               call(anon, "POST", "/api/attendance/1/class", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": ["x"]})[0]]
+    check("로그인 없는 입력의 긴 글·줄바꿈·틀린 연락처·객체 값은 400이고 저장되지 않으며 실패로 세지 않는다",
+          bad == [400] * 12 and objects == [400] * 3 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
+
+    card = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "+82 10-5555-0001"})
+    dup = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "010-5555-0001"})
+    trial = call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, "phone": "+82 10-5555-0002"})
+    found = call(anon, "POST", "/api/trials/lookup", "studio-a", {"phone": "010-5555-0002"})
+    added = call(ca, "POST", "/api/members", "studio-a", {"name": "강사 추가", "phone": "010 5555 0003", "pass_type": "BOTH", "total_count": 5})
+    dash = {x["id"]: x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"]}
+    phones = (dash[card[1]["member"]["id"]]["phone"], dash[added[1]["id"]]["phone"], dash[added[1]["id"]]["phone_last4"])
+    check("연락처는 어떤 형식으로 보내도 숫자만 저장되고 +82 형식도 같은 번호로 중복 확인·조회된다",
+          card[0] == 201 and dup[0] == 409 and trial[0] == 201 and found[0] == 200 and found[1]["booking"]["id"] == trial[1]["booking"]["id"]
+          and phones == ("01055550001", "01055550003", "0003"), (card[0], dup, trial[0], found[0], phones))
+
+    headers = {"X-Studio-Code": "studio-a"}
+    not_json = anon.post("/api/register", data="x", content_type="text/plain", headers=headers)
+    missing, wrong_method = anon.get("/api/없는경로"), anon.post("/api/health")
+    static_missing = anon.get("/없는파일.js")
+    check("JSON이 아닌 본문·없는 경로·허용하지 않는 메서드는 JSON 한국어 오류이고 정적 경로의 404는 그대로다",
+          (not_json.status_code, missing.status_code, wrong_method.status_code) == (400, 404, 405)
+          and all("error" in (r.get_json(silent=True) or {}) for r in (not_json, missing, wrong_method))
+          and static_missing.status_code == 404 and static_missing.get_json(silent=True) is None,
+          (not_json.data, missing.data, wrong_method.data, static_missing.data[:60]))
 
 
 def hold_check(ca):
@@ -1022,6 +1062,7 @@ def main():
     class_edit_check(ca)
     member_edit_check(ca)
     checkin_identity_check(ca)
+    input_rules_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()
