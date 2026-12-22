@@ -1111,7 +1111,7 @@ def classes_endpoint():
         conn.close()
         return jsonify([dict(r) for r in rows])
 
-    data = request.get_json(force=True)
+    data = json_body()
     title = str(data.get("title", "")).strip()
     weekdays = ",".join(sorted({x.strip() for x in str(data.get("weekdays", "")).split(",") if x.strip() in set("1234567")}))
     one_off_date = str(data.get("one_off_date") or "").strip() or None
@@ -1178,7 +1178,7 @@ def class_detail(class_id):
         conn.close()
         return jsonify({"ok": True})
 
-    data = request.get_json(force=True)
+    data = json_body()
     numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
     if not numbers:
         conn.close()

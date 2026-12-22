@@ -636,7 +636,8 @@ def class_edit_check(ca):
     put = lambda body: call(ca, "PUT", f"/api/classes/{cid}", "studio-a", body)
     original = get()
     bad = [put(body)[0] for body in ({"duration_min": "abc"}, {"capacity": 0}, {"trial_price": -1}, {"duration_min": 5}, {"capacity": 10**30})]
-    check("수업 수정: 숫자가 아니거나 범위를 벗어난 값은 400이고 저장되지 않는다", bad == [400] * 5 and get() == original, (bad, get()))
+    bad_bodies = [call(ca, method, path, "studio-a", body)[0] for method, path in (("PUT", f"/api/classes/{cid}"), ("POST", "/api/classes")) for body in ([1], "x")]
+    check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않는다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original, (bad, bad_bodies, get()))
 
     closed = put({"closed_dates": "2030-01-01"})
     check("수업 수정: 휴강일만 보내도 다른 값은 그대로다", closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and get()["closed_dates"] == "2030-01-01", (closed, get()))
