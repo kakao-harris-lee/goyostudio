@@ -302,7 +302,8 @@ def scenario(label, c, code, demo):
     tpl = next(t for t in tpls if t["code"] == "TRIAL_ACCEPT" and t["tone"] == "soft")
     _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
-    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"], (len(tpls), edited, restored))
+    flipped = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "본문 \u202e뒤집기"})[0]
+    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped == 400, (len(tpls), edited, restored, flipped))
 
     return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
@@ -644,7 +645,9 @@ def class_edit_check(ca):
     original = get()
     bad = [put(body)[0] for body in ({"duration_min": "abc"}, {"capacity": 0}, {"trial_price": -1}, {"duration_min": 5}, {"capacity": 10**30})]
     bad_bodies = [call(ca, method, path, "studio-a", body)[0] for method, path in (("PUT", f"/api/classes/{cid}"), ("POST", "/api/classes")) for body in ([1], "x")]
-    emoji = call(ca, "POST", "/api/classes", "studio-a", {"title": "아침 요가 \U0001F9D8\u200d\u2640\ufe0f", "weekdays": "2", "start_time": "05:10"})[0]
+    emoji_class = call(ca, "POST", "/api/classes", "studio-a", {"title": "아침 요가 \U0001F9D8\u200d\u2640\ufe0f", "weekdays": "2", "start_time": "05:10"})
+    emoji = emoji_class[0]
+    call(ca, "DELETE", f"/api/classes/{emoji_class[1]['id']}", "studio-a")
     zero_width = call(ca, "POST", "/api/classes", "studio-a", {"title": "가\u200b나", "weekdays": "2", "start_time": "05:20"})[0]
     check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않으며 결합 이모지가 든 수업명만 만들어진다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original and emoji == 201 and zero_width == 400, (bad, bad_bodies, emoji, zero_width))
 

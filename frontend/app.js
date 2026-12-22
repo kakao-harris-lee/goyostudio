@@ -1020,11 +1020,12 @@ async function submitTrialBooking() {
   const problems = [
     !name && ['trName', '이름을 입력해 주세요.'],
     !isMobile(phone) && ['trPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요.'],
-    !state.selectedTrialSlot && ['trSubmit', '날짜와 수업을 먼저 골라 주세요.', true],
-    !(privacy_agreed && liability_agreed) && ['trSubmit', '필수 동의 항목에 모두 체크해 주세요.', true],
+    (!state.selectedTrialSlot && ['trSubmit', '날짜와 수업을 먼저 골라 주세요.', true])
+      || (!(privacy_agreed && liability_agreed) && ['trSubmit', '필수 동의 항목에 모두 체크해 주세요.', true]),
   ].filter(Boolean);
   if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.trialSymptoms);
+  // 메모 칸 maxlength 240은 증상 칩 문구(최대 약 60자)와 합쳐서 서버 상한 300자 안에 들게 잡은 값이다
   const memo = [syms.length ? `[통증/주의] ${syms.join(', ')}` : '', freeMemo].filter(Boolean).join(' / ');
   try {
     const res = await api('/api/trials', {
@@ -1190,7 +1191,7 @@ function renderTrialView() {
     <div class="card">
       <div class="tiny">이미 신청하셨나요?</div>
       <div id="trLookupRow" class="row" style="gap:8px; margin-top:6px;">
-        <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" onkeydown="if(event.key==='Enter')lookupTrial()" />
+        <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" type="tel" inputmode="numeric" oninput="phoneInput(this,event)" onkeydown="if(event.key==='Enter')lookupTrial()" />
         <button class="btn sm" style="flex-shrink:0; white-space:nowrap;" onclick="lookupTrial()">신청 내역 찾기</button>
       </div>
     </div>
@@ -1207,7 +1208,7 @@ function renderTrialView() {
       <label>이름 *</label>
       <input id="trName" maxlength="30" placeholder="예: 김체험" />
       <label>연락처 *</label>
-      <input id="trPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" />
+      <input id="trPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" oninput="phoneInput(this,event)" />
       <label>주의 부위 / 경험 여부</label>
       <div class="chip-row">
         ${syms.map(sym => `<button type="button" class="chip ${state.trialSymptoms.has(sym) ? 'active' : ''}" onclick="toggleTrialSym('${sym}')">${sym}</button>`).join('')}
@@ -1321,7 +1322,7 @@ function renderRegisterView() {
       <div class="tiny">안전한 수업을 위해 아래 정보를 1분만 입력해 주세요.</div>
       ${trial ? '<div class="notice-box" style="margin-top:8px;">체험 때 남기신 정보로 채웠어요</div>' : ''}
       <label>이름 *</label><input id="regName" maxlength="30" placeholder="예: 홍길동" value="${esc(trial?.booking.name ?? '')}" />
-      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" value="${esc(fmtPhone(trial?.phone))}" />
+      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" oninput="phoneInput(this,event)" value="${esc(fmtPhone(trial?.phone))}" />
       <label>희망 수강권</label>
       <div class="chip-row">
         ${state.products.map(p => `<button type="button" class="chip ${state.regProductId === p.id ? 'active' : ''}" onclick="state.regProductId=${p.id};render()">${esc(p.title)}</button>`).join('')}
@@ -1333,7 +1334,7 @@ function renderRegisterView() {
       <label>비상 연락처 (선택)</label>
       <div id="regEmergencyRow" class="row" style="gap:8px;">
         <input id="regEmergencyRelation" maxlength="20" placeholder="관계 (예: 어머니)" style="flex:1;" />
-        <input id="regEmergency" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" style="flex:2;" />
+        <input id="regEmergency" placeholder="010-0000-0000" type="tel" inputmode="numeric" oninput="phoneInput(this,event)" style="flex:2;" />
       </div>
       <label class="chk"><input id="regPrivacy" type="checkbox" />[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="regLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>

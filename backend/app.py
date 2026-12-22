@@ -277,9 +277,9 @@ def normalize_account(value):
     return digits if 7 <= len(digits) <= 16 else None
 
 
-def has_hidden_chars(text):
+def has_hidden_chars(text, allowed=""):
     # U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰이므로 허용한다
-    return any(ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
+    return any(ch not in allowed and ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
 
 
 def clean_text(value, limit, single_line=True):
@@ -288,9 +288,7 @@ def clean_text(value, limit, single_line=True):
     text = value.strip()
     if len(text) > limit:
         return None
-    if single_line:
-        return None if has_hidden_chars(text) else text
-    return None if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text) else text
+    return None if has_hidden_chars(text, "" if single_line else "\n\r\t") else text
 
 
 def person_fields(data, current=None):
