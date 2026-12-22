@@ -1675,7 +1675,7 @@ function renderStarterChecklist() {
   const steps = [
     ['수업 개설', classes.length > 0, [['수업 개설', "openFlow('class')"]]],
     ['출석 QR 인쇄', !!storeGet(studioKey('goyo_qr_opened')), [['QR 열기', "openQr('qr')"]]],
-    ['회원 추가 또는 등록 링크 공유', members.length > 0, [['회원 추가', "openFlow('member')"], ['등록 링크', "setAdminTab('members')"]]],
+    ['첫 회원 받기', members.length > 0, [['회원 추가', "openFlow('member')"], ['등록 링크', "setAdminTab('members')"]]],
   ];
   const next = steps.findIndex(([, done]) => !done);
   return `
@@ -1684,7 +1684,7 @@ function renderStarterChecklist() {
       <div class="tiny">세 가지만 하면 수강생이 바로 출석할 수 있어요.</div>
       ${steps.map(([label, done, actions], i) => `
         <div class="row" style="margin-top:8px;">
-          <span><span class="badge ${done ? 'b-ok' : 'b-muted'}">${done ? '완료' : `${i + 1}단계`}</span> ${esc(label)}</span>
+          <span style="font-size:14px;"><span class="badge ${done ? 'b-ok' : 'b-muted'}">${done ? '완료' : `${i + 1}단계`}</span> ${esc(label)}</span>
           <span class="btn-row" style="margin:0;">${actions.map(([text, onclick]) => `<button class="btn ${i === next ? 'primary' : ''} xs" onclick="${onclick}">${esc(text)}</button>`).join('')}</span>
         </div>`).join('')}
     </div>`;
@@ -3083,7 +3083,7 @@ function renderModal() {
         <div class="qr-box">${qrSvg(link) || '<div class="muted">QR을 만들 수 없는 링크예요.</div>'}</div>
         <p style="margin:14px 0 6px; font-size:15px;">${guide}</p>
         <div class="tiny" style="word-break:break-all;">${esc(link)}</div>
-        <button class="btn block no-print" style="margin-top:18px; max-width:320px;" onclick="state.modal=null;renderModal()">닫기</button>
+        <button class="btn block no-print" style="margin-top:18px; max-width:320px;" onclick="state.modal=null;renderModal();render()">닫기</button>
       </div>`;
     return;
   }
