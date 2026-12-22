@@ -2060,7 +2060,7 @@ def members_endpoint():
         conn.close()
         return jsonify(res)
 
-    data = request.get_json(force=True)
+    data = json_body()
     name, phone, memo = data.get("name", ""), data.get("phone", ""), data.get("memo", "")
     if not isinstance(name, str) or not isinstance(phone, str) or not name.strip() or len(re.sub(r"\D", "", phone)) < 9:
         conn.close()

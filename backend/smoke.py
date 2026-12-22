@@ -660,12 +660,13 @@ def member_edit_check(ca):
     far = (today + timedelta(days=365 * 5 + 1)).isoformat()
     created_remain = row()["status"]["remain"]
     before = row()
-    bad = [put(body)[0] for body in ({"name": "  "}, {"phone": "모름"}, {"phone": "0101234"}, {"end_date": far}, {"end_date": "garbage"}, {"remaining_count": 11}, {"remaining_count": -1}, {"remaining_count": "3"}, {"name": None}, {"phone": 1234567890}, {"memo": ["a"]})]
+    bad = [put(body)[0] for body in ({"name": "  "}, {"phone": "모름"}, {"phone": "0101234"}, {"end_date": far}, {"end_date": "garbage"}, {"remaining_count": 11}, {"remaining_count": -1}, {"remaining_count": "3"}, {"name": None}, {"phone": 1234567890}, {"memo": ["a"]}, {"name": "저장되면 안 되는 이름", "remaining_count": 11})]
     too_far = call(ca, "POST", "/api/members", "studio-a", {"name": "먼 만료", "phone": "010-7373-0002", "end_date": far})[0]
     short = call(ca, "POST", "/api/members", "studio-a", {"name": "짧은 번호", "phone": "010-123"})[0]
+    bad_bodies = [call(ca, "POST", "/api/members", "studio-a", body)[0] for body in ([1], "x")]
     typed = [call(ca, "POST", "/api/members", "studio-a", {"name": "타입", "phone": "010-7373-0003", **body})[0] for body in ({"name": None}, {"phone": 1234567890}, {"memo": ["a"]})]
     check("회원 추가·수정: 잘못된 이름·연락처·만료일·잔여 횟수는 400이고 저장되지 않으며, 추가 때 준 잔여 횟수가 반영된다",
-          created_remain == 4 and bad == [400] * 11 and too_far == 400 and short == 400 and typed == [400] * 3 and row() == before, (created_remain, bad, too_far, short))
+          created_remain == 4 and bad == [400] * 12 and too_far == 400 and short == 400 and bad_bodies == [400, 400] and typed == [400] * 3 and row() == before, (created_remain, bad, too_far, short))
 
     saved = put({"name": "수정 완료", "phone": "010-7373-9999", "memo": "메모", "remaining_count": 7})
     manual = call(ca, "POST", "/api/attendance/manual", "studio-a", {"member_id": m["id"], "date": today.isoformat(), "class_id": cls})
@@ -676,8 +677,13 @@ def member_edit_check(ca):
     conn = database.get_conn(); conn.execute("UPDATE passes SET start_date=? WHERE member_id=?", ((today - timedelta(days=100)).isoformat(), m["id"])); conn.commit(); conn.close()
     expired = put({"end_date": (today - timedelta(days=60)).isoformat()})
     before_start = put({"end_date": (today - timedelta(days=400)).isoformat()})[0]
+    put({"pass_status": "PAUSED"})
+    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((today - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
+    new_end = today + timedelta(days=30)
+    released = put({"pass_status": "ACTIVE", "end_date": new_end.isoformat()})
     check("회원 수정: 만료일을 고치면 만료 판정에 반영되고 시작일보다 앞서면 400이다",
-          expired[0] == 200 and expired[1]["status"]["state"] == "OVERDUE" and before_start == 400, (expired[0], expired[1]["status"], before_start))
+          expired[0] == 200 and expired[1]["status"]["state"] == "OVERDUE" and before_start == 400
+          and released[1]["held_days"] == 10 and released[1]["status"]["end_date"] == (new_end + timedelta(days=10)).isoformat(), (expired[0], expired[1]["status"], before_start, released))
 
 
 def hold_check(ca):

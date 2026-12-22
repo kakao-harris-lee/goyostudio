@@ -416,6 +416,10 @@ async function doCheckin(last4, memberId = null, opts = {}) {
     render();
   } catch (e) {
     toast(e.message);
+    if (memberId && e.status === 404) {
+      storeSet(studioKey('goyo_last_member'), null);
+      render();
+    }
   }
 }
 
