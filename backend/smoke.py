@@ -1055,6 +1055,46 @@ def payments_summary_check(ca, cb):
     call(ca, "DELETE", f"/api/products/{cheap}", "studio-a")
 
 
+def history_kinds_check(ca, cb):
+    anon = new_client()
+    day = (date.today() + timedelta(days=1)).isoformat()
+    month = day[:7]
+    made = {}
+
+    def seed(client, code, member_name, trial_name, phone):
+        cls = call(client, "POST", "/api/classes", code, {"title": f"{trial_name}반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
+        mid = call(client, "POST", "/api/members", code, {"name": member_name, "phone": phone, "pass_type": "BOTH", "total_count": 5})[1]["id"]
+        call(client, "POST", "/api/contact", code, {"member_id": mid, "channel": "SMS", "reason": "GUIDE"})
+        tid = call(anon, "POST", "/api/trials", code, {"name": trial_name, "phone": "010-7474-8999", "memo": "통증 메모", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+        call(anon, "POST", f"/api/trials/{tid}/paid", code, {"phone": "01074748999", "depositor_name": "비밀 입금자"})
+        made[code] = (cls, mid)
+
+    seed(ca, "studio-a", "기록 회원", "기록 체험", "010-7474-8501")
+    seed(cb, "studio-b", "타처 기록", "타처 체험", "010-7474-8502")
+    fetch = lambda client, code, kind, m=month: call(client, "GET", f"/api/history?month={m}&kind={kind}", code)
+    conn = database.get_conn()
+    expected_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id=(SELECT id FROM studios WHERE code='studio-a') AND substr(paid_at, 1, 7)=?", (date.today().strftime("%Y-%m"),)).fetchone()[0]
+    conn.close()
+    pay_status, pay = fetch(ca, "studio-a", "payments", date.today().strftime("%Y-%m"))
+    contacts, trials = fetch(ca, "studio-a", "contacts", date.today().strftime("%Y-%m"))[1], fetch(ca, "studio-a", "trials")[1]
+    own_text = json.dumps([pay, contacts, trials], ensure_ascii=False)
+    check("기록 종류: 결제는 그 달의 결제 줄만, 메시지·체험에는 다른 스튜디오 이름이 없고 체험 줄에는 연락처·메모·입금자명이 없으며, 모르는 종류는 400이고 종류가 없으면 출석 응답 그대로다",
+          pay_status == 200 and len(pay["items"]) == expected_payments and fetch(ca, "studio-a", "payments", "2020-01")[1]["items"] == []
+          and [i["member_name"] for i in contacts["items"]] == ["기록 회원"] and "기록 체험" in [i["name"] for i in trials["items"]] and "타처" not in own_text
+          and all(not {"phone", "memo", "depositor_name", "decision_note"} & set(i) for i in trials["items"]) and "비밀" not in own_text and "통증" not in own_text
+          and fetch(ca, "studio-a", "bogus")[0] == 400 and set(fetch(ca, "studio-a", "attendance")[1]) == {"month", "kpi", "logs"} and set(call(ca, "GET", "/api/history", "studio-a")[1]) == {"month", "kpi", "logs"}
+          and "타처 체험" in [i["name"] for i in fetch(cb, "studio-b", "trials")[1]["items"]], (pay_status, contacts, trials))
+
+    conn = database.get_conn()
+    for cls, _ in made.values():
+        conn.execute("DELETE FROM trial_bookings WHERE class_id=?", (cls,))
+    conn.commit(); conn.close()
+    for code, (cls, mid) in made.items():
+        client = ca if code == "studio-a" else cb
+        call(client, "DELETE", f"/api/members/{mid}", code)
+        call(client, "DELETE", f"/api/classes/{cls}", code)
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -1364,6 +1404,7 @@ def main():
     renewal_reject_check(ca)
     pass_cancel_check(ca)
     payments_summary_check(ca, cb)
+    history_kinds_check(ca, cb)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

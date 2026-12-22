@@ -2930,12 +2930,38 @@ def mark_renewal_refunded(renewal_id):
 
 
 # ---------- 월별 출석 기록 ----------
+HISTORY_ITEMS_SQL = {
+    "payments": """
+        SELECT member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status
+        FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ? ORDER BY paid_at DESC, id DESC
+    """,
+    "trials": """
+        SELECT t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
+        FROM trial_bookings t JOIN classes c ON c.id = t.class_id
+        WHERE t.studio_id = ? AND substr(t.target_date, 1, 7) = ? ORDER BY t.target_date DESC, c.start_time DESC, t.id DESC
+    """,
+    "contacts": """
+        SELECT m.name AS member_name, l.channel, l.reason, l.sent_at
+        FROM contact_logs l JOIN members m ON m.id = l.member_id
+        WHERE m.studio_id = ? AND substr(l.sent_at, 1, 7) = ? ORDER BY l.sent_at DESC, l.id DESC
+    """,
+}
+
+
 @app.route("/api/history")
 @studio_api(instructor=True)
 def history():
     month = request.args.get("month", date.today().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
         return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
+    kind = request.args.get("kind", "attendance")
+    if kind != "attendance":
+        if kind not in HISTORY_ITEMS_SQL:
+            return error_response("기록 종류는 attendance, payments, trials, contacts 중에서 골라 주세요.", 400)
+        conn = get_conn()
+        items = [dict(r) for r in conn.execute(HISTORY_ITEMS_SQL[kind], (g.studio["id"], month))]
+        conn.close()
+        return jsonify({"month": month, "kind": kind, "items": items})
     status_filter = request.args.get("status", "ALL")
     q = request.args.get("q", "").strip()
     conn = get_conn()

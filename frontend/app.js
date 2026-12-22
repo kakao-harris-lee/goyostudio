@@ -119,6 +119,7 @@ const state = {
   historyMonth: localMonth(),
   paySummaryOpen: false,
   historyFilter: 'ALL',
+  historyKind: 'attendance',
   historyQuery: '',
   // templates
   tplToneFilter: 'soft',
@@ -1816,7 +1817,7 @@ function renderCareTab() {
       : t.payment_status === 'CONFIRMED' ? '<span class="badge b-ok">입금 확인</span>'
       : t.payment_status === 'REFUND_NEEDED' ? '<span class="badge b-over">환불 필요</span>'
       : '<span class="badge b-muted">미입금</span>';
-    const stLabel = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소', CANCELLED: '수강생 취소' }[t.status] || t.status;
+    const stLabel = TRIAL_STATUS_LABELS[t.status] || t.status;
     const tone = state.toneByKey[`tr_${t.id}`] || 'soft';
     const tplCode = ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status) ? 'TRIAL_REJECT' : t.status === 'ATTENDED' ? 'TRIAL_CONVERT' : 'TRIAL_ACCEPT';
     const previewMsg = renderTpl(tplCode, tone, trialTplVars(t));
@@ -2292,7 +2293,38 @@ function shiftHistoryMonth(delta) {
   render();
 }
 
-const PAID_KIND_LABELS = { REGISTER: '등록', RENEWAL: '재등록', EXTEND: '연장', TRIAL: '체험', REFUND: '환불' };
+const PAID_KIND_LABELS = { REGISTER: '등록', RENEWAL: '재등록', EXTEND: '연장', TRIAL: '체험', REFUND: '환불', REFUND_REVERSAL: '환불 취소' };
+const TRIAL_STATUS_LABELS = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소', CANCELLED: '수강생 취소', NO_SHOW: '노쇼', CONVERTED: '본 등록' };
+const TRIAL_PAY_LABELS = { UNPAID: '미입금', PAID_REPORTED: '입금 알림', CONFIRMED: '입금 확인', REFUND_NEEDED: '환불 필요', REFUNDED: '환불 완료' };
+const CASH_RECEIPT_LABELS = { NEEDED: '현금영수증 발급 필요', ISSUED: '현금영수증 발급 완료' };
+const CONTACT_CHANNEL_LABELS = { SMS: '문자', SHARE: '카톡 공유', COPY: '복사' };
+const CONTACT_REASON_LABELS = { MESSAGE: '메시지', GUIDE: '안내' };
+const HISTORY_KINDS = [['attendance', '출석'], ['payments', '결제'], ['trials', '체험'], ['contacts', '메시지']];
+const HISTORY_ROWS = {
+  payments: i => `
+    <div class="card row">
+      <div>
+        <strong>${esc(i.member_name)}</strong> <span class="tiny">${esc(i.paid_at.slice(0, 16).replace('T', ' '))}</span>
+        <div class="tiny" style="margin-top:2px;">${esc(`${PAID_KIND_LABELS[i.kind] || i.kind} · ${i.product_title} · ${PAY_LABELS[i.payment_method] || i.payment_method}${CASH_RECEIPT_LABELS[i.cash_receipt_status] ? ` · ${CASH_RECEIPT_LABELS[i.cash_receipt_status]}` : ''}`)}</div>
+      </div>
+      <strong>${won(i.amount)}</strong>
+    </div>`,
+  trials: i => `
+    <div class="card row">
+      <div>
+        <strong>${esc(i.name)}</strong> <span class="tiny">${esc(`${i.target_date} ${i.start_time}`)}</span>
+        <div class="tiny" style="margin-top:2px;">${esc(`${i.class_title} · ${won(i.price)} · ${TRIAL_PAY_LABELS[i.payment_status] || i.payment_status}`)}</div>
+      </div>
+      <span class="badge b-info">${esc(TRIAL_STATUS_LABELS[i.status] || i.status)}</span>
+    </div>`,
+  contacts: i => `
+    <div class="card row">
+      <div>
+        <strong>${esc(i.member_name)}</strong> <span class="tiny">${esc(i.sent_at.slice(0, 16).replace('T', ' '))}</span>
+        <div class="tiny" style="margin-top:2px;">${esc(`${CONTACT_CHANNEL_LABELS[i.channel] || i.channel} · ${CONTACT_REASON_LABELS[i.reason] || new Map(MEMBER_FILTERS).get(i.reason) || i.reason}`)}</div>
+      </div>
+    </div>`,
+};
 const RECEIVABLE_LABELS = { REGISTER: '등록 카드', RENEWAL: '재등록', TRIAL: '체험' };
 
 function paySummaryHtml(pay) {
@@ -2322,10 +2354,27 @@ function paySummaryHtml(pay) {
 }
 
 async function historyTabHtml() {
+  const kind = state.historyKind;
   const [data, pay] = await Promise.all([
-    api(`/api/history?month=${state.historyMonth}&status=${state.historyFilter}&q=${encodeURIComponent(state.historyQuery)}`),
+    api(kind === 'attendance'
+      ? `/api/history?month=${state.historyMonth}&status=${state.historyFilter}&q=${encodeURIComponent(state.historyQuery)}`
+      : `/api/history?month=${state.historyMonth}&kind=${kind}`),
     api(`/api/payments/summary?month=${state.historyMonth}`),
   ]);
+  const kindLabel = HISTORY_KINDS.find(([k]) => k === kind)[1];
+  const head = `
+    <div class="card row wide">
+      <button class="btn xs" onclick="shiftHistoryMonth(-1)">◀</button>
+      <strong>${data.month} ${kind === 'attendance' ? '출결' : kindLabel} 기록</strong>
+      <button class="btn xs" onclick="shiftHistoryMonth(1)">▶</button>
+    </div>
+    ${paySummaryHtml(pay)}
+    <div class="chip-row">
+      ${HISTORY_KINDS.map(([k, label]) => `<button class="chip ${kind === k ? 'active' : ''}" onclick="state.historyKind='${k}';render()">${label}</button>`).join('')}
+    </div>`;
+  if (kind !== 'attendance') {
+    return `${head}${data.items.map(HISTORY_ROWS[kind]).join('') || `<div class="card muted" style="text-align:center;">이 달의 ${kindLabel} 기록이 없어요.</div>`}`;
+  }
   const summaryText = `[${state.dashboard.studio.name} ${data.month} 출결 요약]\n전체 ${data.kpi.total}건 / 정상 ${data.kpi.normal} / 만료·초과방문 ${data.kpi.overdue} / 보강인정 ${data.kpi.makeup}`;
   const rows = data.logs.map(l => {
     const cls = l.check_status === 'NORMAL' ? 'b-ok' : l.check_status === 'EXPIRING' ? 'b-warn' : l.check_status === 'MAKEUP_APPROVED' ? 'b-muted' : 'b-over';
@@ -2343,12 +2392,7 @@ async function historyTabHtml() {
   }).join('');
 
   return `
-    <div class="card row wide">
-      <button class="btn xs" onclick="shiftHistoryMonth(-1)">◀</button>
-      <strong>${data.month} 출결 기록</strong>
-      <button class="btn xs" onclick="shiftHistoryMonth(1)">▶</button>
-    </div>
-    ${paySummaryHtml(pay)}
+    ${head}
     <div class="kpi-grid cols-4">
       <div class="kpi"><div class="num">${data.kpi.total}</div><div class="lbl">전체</div></div>
       <div class="kpi"><div class="num">${data.kpi.normal}</div><div class="lbl">정상</div></div>
