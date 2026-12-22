@@ -1,4 +1,8 @@
 __pycache__/
 backend/goyo.db
 backend/goyo.db.bak-*
+backend/goyo.db-*
 .playwright-mcp/
+.env
+.env.*
+!.env.example

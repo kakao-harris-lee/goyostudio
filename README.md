@@ -8,6 +8,10 @@
 goyo-studio-mvp-v4/
 ├── AGENTS.md                  # 목표, 로드맵, Python 컨벤션, Slop 회피·테스트 원칙
 ├── README.md                  # 실행 가이드, 샘플 테스트 시나리오, API 요약
+├── Dockerfile                 # 앱 이미지(gunicorn, worker 1개 + 스레드)
+├── compose.yaml               # `docker compose up` 구성(앱 1개, DB 볼륨)
+├── .dockerignore              # 이미지 빌드에서 뺄 파일
+├── .env.example               # compose 환경 변수 예시
 ├── docs/
 │   ├── 01_plan_and_goals.md   # 최종 MVP 목표 및 기획안 (배경·전략·범위·KPI)
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
@@ -15,7 +19,7 @@ goyo-studio-mvp-v4/
 ├── db/
 │   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (13개 테이블)
 ├── backend/
-│   ├── requirements.txt       # Flask
+│   ├── requirements.txt       # Flask, gunicorn
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
 │   ├── database.py            # SQLite 연결 및 초기화
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
@@ -35,11 +39,26 @@ pip install -r requirements.txt
 python app.py
 ```
 
+### Docker Compose로 실행
+
+```bash
+docker compose up -d --build        # http://localhost:8000/
+docker compose exec app python manage.py list
+docker compose down                 # DB 볼륨은 남음
+```
+- 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
+- 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. HTTPS 프록시와 접속 IP 설정을 넣기 전에는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오갑니다.
+- DB는 named volume `data`(실제 이름은 `<프로젝트 이름>_data`)의 `/data/goyo.db`에 있습니다.
+- 스키마가 바뀌면 `docker compose down -v`로 볼륨을 지우고 다시 띄웁니다. **컨테이너 DB의 데이터가 모두 사라집니다.**
+- 리버스 프록시는 포함하지 않습니다. 앞에 두면 접속 IP로 세는 요청 제한이 프록시 IP 하나로 묶입니다.
+
 ### 환경 변수
 | 변수 | 설명 |
 | :--- | :--- |
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
 | `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`가 없으면 기동을 거부합니다. HTTPS 배포용. |
+| `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
+| `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`

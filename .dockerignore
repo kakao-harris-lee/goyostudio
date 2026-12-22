@@ -1,0 +1,14 @@
+.git
+.github
+.claude
+.omc
+**/.omc
+.playwright-mcp
+**/.playwright-mcp
+**/__pycache__
+**/.env
+**/.env.*
+.mcp.json
+docs
+backend/goyo.db*
+**/.DS_Store

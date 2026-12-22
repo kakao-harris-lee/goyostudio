@@ -22,13 +22,14 @@
 - **v4.1 (멀티 스튜디오):** 스튜디오 개설·코드+비밀번호 로그인·이름 검색 선택, 스튜디오별 데이터 격리, `goyo-jeju` 공개 데모 유지
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
-- **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
+- **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 서비스는 docker compose로 띄움(`compose.yaml`), 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) — 빌드 도구 없이 정적 서빙
 - **DB:** `db/schema_sqlite.sql` (13개 테이블)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. 프론트엔드 동적 문자열은 `esc()`로 이스케이프.
+- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 로컬 개발은 `python app.py` 그대로.
 - **환경 분리:** 스키마 변경 시 `README.md`에 기존 `goyo.db` 재생성/마이그레이션 방법을 명시한다.
 
 ## 4. Slop 회피 규칙 (필수)
@@ -51,6 +52,8 @@ pip install -r requirements.txt
 python app.py
 # 문법 검증
 python -m py_compile app.py database.py seed.py
+# 컨테이너로 띄우기 (저장소 루트에서)
+docker compose up -d --build
 ```
 
 ## 7. Kimi 개발 위임 및 품질 통제 프로토콜

@@ -5,7 +5,7 @@ import zlib
 from datetime import datetime, timedelta, timezone
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = os.path.join(BASE_DIR, "backend", "goyo.db")
+DB_PATH = os.environ.get("GOYO_DB_PATH") or os.path.join(BASE_DIR, "backend", "goyo.db")
 SCHEMA_PATH = os.path.join(BASE_DIR, "db", "schema_sqlite.sql")
 
 
