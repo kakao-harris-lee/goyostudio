@@ -2754,6 +2754,8 @@ def reject_renewal(renewal_id):
     note = clean_text(data.get("note", ""), TRIAL_NOTE_MAX)
     if note is None:
         return error_response(f"사유는 {TRIAL_NOTE_MAX}자 이하의 한 줄 글로 입력해 주세요.", 400)
+    if not note:
+        return error_response("반려 사유를 입력해 주세요.", 400)
     refund_needed = data.get("refund_needed", False)
     if type(refund_needed) is not bool:
         return error_response("요청 형식이 올바르지 않아요.", 400)

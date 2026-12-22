@@ -865,11 +865,12 @@ def renewal_reject_check(ca):
     remain = shown()["status"]["remain"]
     ask()
     rid = next(iter(queue()))
-    bad = [post(rid, "reject", {"refund_needed": v}) for v in ("yes", 1, None)] + [post(rid, "reject", {"note": "가" * 51}), post(rid, "reject", {"note": "두\n줄"})]
+    bad = [post(rid, "reject", {"refund_needed": v}) for v in ("yes", 1, None)] + [post(rid, "reject", {"note": "가" * 51}), post(rid, "reject", {"note": "두\n줄"}), post(rid, "reject", {}), post(rid, "reject", {"note": " "})]
     still_waiting = queue()[rid]["status"]
     rejected = post(rid, "reject", {"note": "금액이 맞지 않아요", "refund_needed": True})
     seen = shown()
     needed = queue()[rid]["refund_status"]
+    candidates = json.dumps([call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", **extra})[1] for extra in ({}, {"include_trials": True})], ensure_ascii=False)
     conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=?", (rid,)).fetchone()[0]; conn.close()
     again = ask()
     age = lambda request_id: (lambda c: (c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), request_id)), c.commit(), c.close()))(database.get_conn())
@@ -877,7 +878,7 @@ def renewal_reject_check(ca):
     waiting = shown()
     refunded = post(rid, "refunded")
     check("재등록 반려: 사유·환불 필요를 남기고 수강권과 결제 이력은 그대로이며, 다시 요청해도, 15일이 지나도 환불 필요 안내가 남고, 환불 완료를 누르면 할 일에서 내려가고 안내도 사라진다",
-          bad == [400] * 5 and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"pass_title": seen["rejected_renewal"]["pass_title"], "decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
+          bad == [400] * 7 and not any(leak in candidates for leak in ("rejected_renewal", "decision_note", "refund_status", "금액이 맞지 않아요")) and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"pass_title": seen["rejected_renewal"]["pass_title"], "decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
           and seen["status"]["remain"] == remain and seen["pending_renewal"] is None and needed == "NEEDED" and paid == 0
           and again[0] == 201 and waiting["pending_renewal"] and waiting["rejected_renewal"] == seen["rejected_renewal"]
           and refunded == 200 and rid not in queue() and shown()["rejected_renewal"] is None, (bad, still_waiting, rejected, seen, needed, paid, refunded))
@@ -1128,7 +1129,7 @@ def main():
         ("POST", f"/api/trials/{ids['trial']}/decision", {"decision": "REJECTED"}), ("POST", f"/api/trials/{ids['trial']}/refunded", None),
         ("POST", f"/api/trials/{ids['trial']}/convert", {}), ("POST", f"/api/trials/{ids['trial']}/paid", {"phone": "010-9999-1020"}),
         ("POST", f"/api/trials/{ids['trial']}/status", {"phone": "010-9999-1020"}),
-        ("POST", f"/api/renewals/{ids['renewal']}/approve", None), ("POST", f"/api/renewals/{ids['renewal']}/reject", {}),
+        ("POST", f"/api/renewals/{ids['renewal']}/approve", None), ("POST", f"/api/renewals/{ids['renewal']}/reject", {"note": "사유"}),
         ("POST", f"/api/attendance/{ids['log']}/makeup", None), ("POST", f"/api/attendance/{ids['log']}/class", {"class_id": ids["class"], "member_id": ids["member"], "phone_last4": "1234"}),
         ("PUT", f"/api/templates/{ids['template']}", {"body": "해킹"}), ("DELETE", f"/api/templates/{ids['template']}", None),
         ("POST", f"/api/templates/{ids['template']}/reset", None),
