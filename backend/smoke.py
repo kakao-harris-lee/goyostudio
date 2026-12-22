@@ -158,14 +158,15 @@ def scenario(label, c, code, demo):
     bad_paid, _ = call(c, "POST", f"/api/trials/{t1id}/paid", code, {"phone": "010-0000-0000"})
     _, paid = call(c, "POST", f"/api/trials/{t1id}/paid", code, {"phone": "01099991020", "depositor_name": "체험러"})
     call(c, "POST", f"/api/trials/{t2id}/paid", code, {"phone": "010-9999-1020"})
-    call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "CONFIRMED"})
+    waiting_depositor = next(t for t in call(c, "GET", "/api/dashboard", code)[1]["trial_bookings"] if t["id"] == t1id)["depositor_name"]
+    _, confirmed = call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "CONFIRMED"})
     _, rej = call(c, "POST", f"/api/trials/{t2id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t2id}/refunded", code)
     _, stat = call(c, "POST", f"/api/trials/{t2id}/status", code, {"phone": "010-9999-1020"})
     call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
     _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "payment_method": "TRANSFER"})
     check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
-          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and conv["ok"] and [x["cash_receipt_status"] for x in payments() if x["trial_booking_id"] == t1id and x["kind"] == "REGISTER"] == ["NEEDED"]
+          st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and waiting_depositor == "체험러" and confirmed["booking"]["depositor_name"] == "" and conv["ok"] and [x["cash_receipt_status"] for x in payments() if x["trial_booking_id"] == t1id and x["kind"] == "REGISTER"] == ["NEEDED"]
           and (conv["member"]["pass"]["pass_type"], conv["member"]["pass"]["weekly_limit"]) == ("WEEKLY", 2), (bad_paid, paid, conv))
     check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
@@ -188,9 +189,11 @@ def scenario(label, c, code, demo):
           and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unconfirmed_lines == [("REGISTER", 220000)], (trial_lines, unconfirmed_lines))
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
-    ren_id = latest_renewal(c, code, mid)["id"]
+    waiting_ren = latest_renewal(c, code, mid)
+    ren_id = waiting_ren["id"]
     _, appr = call(c, "POST", f"/api/renewals/{ren_id}/approve", code)
-    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", [x["cash_receipt_status"] for x in payments() if x["renewal_request_id"] == ren_id] == ["NEEDED"] and appr["member"]["pass"]["total_count"] == 20, appr)
+    check(f"[{label}] 재등록 요청 → 승인 + 10만 원 이상 현금영수증 배지", [x["cash_receipt_status"] for x in payments() if x["renewal_request_id"] == ren_id] == ["NEEDED"] and appr["member"]["pass"]["total_count"] == 20
+          and waiting_ren["depositor_name"] and latest_renewal(c, code, mid)["depositor_name"] == "", appr)
     ren_line = [x for x in payments() if x["renewal_request_id"] == ren_id]
     receipt_ids = [x["id"] for x in call(c, "GET", "/api/dashboard", code)[1]["cash_receipts"]]
     issued = call(c, "POST", f"/api/payments/{ren_line[0]['id']}/cash-receipt-issued", code)[0]

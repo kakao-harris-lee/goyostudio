@@ -2086,6 +2086,8 @@ def decide_trial(trial_id):
             "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
             (decision, pay_status, note, datetime.now().isoformat(timespec="seconds"), trial_id),
         )
+    if decision == "CONFIRMED":
+        conn.execute("UPDATE trial_bookings SET depositor_name='' WHERE id=?", (trial_id,))
     if pay_status == "CONFIRMED" and t["payment_status"] != "CONFIRMED" and t["price"] > 0:
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
@@ -2794,7 +2796,7 @@ def approve_renewal(renewal_id):
     apply_pass_extension(conn, studio, r["member_id"], r["pass_title"], r["pass_type"] or "BOTH", r["add_count"], r["weekly_limit"], r["add_days"])
 
     now_iso = datetime.now().isoformat(timespec="seconds")
-    conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=? WHERE id=?", (now_iso, renewal_id))
+    conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=?, depositor_name='' WHERE id=?", (now_iso, renewal_id))
     member_row = conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone()
     record_payment(conn, studio["id"], r["member_id"], member_row["name"], "RENEWAL", r["pass_title"], int(r["amount"] or 0), r["payment_method"], renewal_request_id=renewal_id)
     conn.commit()
