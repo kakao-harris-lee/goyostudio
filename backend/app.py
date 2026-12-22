@@ -113,6 +113,7 @@ EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청�
 DORMANT_AFTER_DAYS = 30
 TRIAL_KEEP_DAYS = 14
 TRIAL_NOTE_MAX = 50
+REJECTED_RENEWAL_NOTICE_DAYS = 14
 HOLD_VISIT_NOTE = "홀딩 중 방문 (확인 필요)"
 
 LOGIN_MAX_FAILS = 5
@@ -713,6 +714,7 @@ def row_to_member_dict(conn, m, studio):
     ).fetchone()
     latest_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     rejected_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'REJECTED' ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    notice_open = bool(rejected_renewal) and datetime.fromisoformat(rejected_renewal["confirmed_at"]) > datetime.now() - timedelta(days=REJECTED_RENEWAL_NOTICE_DAYS)
     m_dict = dict(m)
     return {
         "id": m["id"],
@@ -735,7 +737,7 @@ def row_to_member_dict(conn, m, studio):
         "contacted_today": dict(contacted_today) if contacted_today else None,
         "pending_renewal": dict(pending_renewal) if pending_renewal else None,
         "last_renewal": dict(last_renewal) if last_renewal else None,
-        "rejected_renewal": dict(rejected_renewal) if rejected_renewal and (rejected_renewal["id"] == latest_renewal["id"] or rejected_renewal["refund_status"] == "NEEDED") else None,
+        "rejected_renewal": dict(rejected_renewal) if rejected_renewal and (rejected_renewal["refund_status"] == "NEEDED" or (rejected_renewal["id"] == latest_renewal["id"] and notice_open)) else None,
     }
 
 
