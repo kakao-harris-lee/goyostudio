@@ -22,7 +22,7 @@
 - **v4.1 (멀티 스튜디오):** 스튜디오 개설·코드+비밀번호 로그인·이름 검색 선택, 스튜디오별 데이터 격리, `goyo-jeju` 공개 데모 유지
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
-- **v5 (출시 준비):** `goyostudio.app` 배포(HTTPS 필수), SQLite 유지, 작업 범위와 순서는 `docs/04_launch_readiness.md`
+- **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 작업 범위와 순서는 `docs/04_launch_readiness.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)

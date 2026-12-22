@@ -6,7 +6,7 @@
 
 **Architecture:** 04 문서가 이미 다루는 항목(A·P·T·C·V 번호)은 다시 설계하지 않고 번호로만 가리킨다. 04에 없는 갭은 U1~U19로 번호를 붙이고, 의존하는 04 항목 바로 뒤에 붙는 Task 17개로 묶는다. 새 테이블은 만들지 않고 04의 `pass_products`·`payments`와 컬럼 몇 개 추가로 끝낸다.
 
-**Tech Stack:** Flask 3.x + SQLite3 (`backend/app.py`), Vanilla JS (`frontend/app.js`), 검증은 `backend/smoke.py` 한 곳. 새 의존성 없음(`csv`, `datetime`만 사용).
+**Tech Stack:** Flask 3.x + SQLite3 (`backend/app.py`), Vanilla JS (`frontend/app.js`), 검증은 `backend/smoke.py` 한 곳. 새 의존성 없음.
 
 ---
 
@@ -491,26 +491,22 @@ P5·P6(`payments`, 현금영수증 상태)와 Task 13 뒤에 한다.
 - 체험비 환불은 기존대로 `체험` 종류의 음수 줄이라 `체험` 소계에서 빠진다(받고 돌려준 체험비는 0원이 되어 줄이 생략된다). `환불` 줄은 수강권 취소 환불과 그 상쇄만 모은다.
 - 스키마는 바뀌지 않는다.
 
-### Task 17: 기록 종류 확장과 CSV (U16)
+### Task 17: 기록 종류 확장 (U16)
 
 Task 16 뒤에 한다.
 
 **Files:**
-- Modify: `backend/app.py` `history()` (1718행) — `kind` 인자, `GET /api/history.csv`
+- Modify: `backend/app.py` `history()` — `kind` 인자
 - Modify: `frontend/app.js` `historyTabHtml()`
 - Test: `backend/smoke.py`
 
 **요구사항:**
 1. `history()`에 `kind`를 받는다: `attendance`(기본, 지금 동작) · `payments` · `trials` · `contacts`. 종류마다 그 달의 목록을 준다. `contacts`는 `contact_logs`를 회원과 조인하고 스튜디오로 거른다(`contact_logs`에는 `studio_id`가 없다).
 2. 기록 탭 위에 종류 칩 4개를 둔다. KPI 줄은 출석일 때만 보인다.
-3. `GET /api/history.csv?kind=&month=`는 같은 조회를 표준 `csv` 모듈로 내보낸다.
-   - UTF-8 BOM을 붙인다(엑셀에서 한글이 깨지지 않게)
-   - `Content-Disposition: attachment; filename="goyo-<kind>-<month>.csv"`
-   - 머리글은 한국어, 전화번호는 하이픈 넣은 표시 형식
-   - `=`, `+`, `-`, `@`로 시작하는 칸은 앞에 `'`를 붙인다. 이름·메모는 수강생이 로그인 없이 넣는 값이라 엑셀 수식으로 실행될 수 있다
-4. 설정 탭의 "백업(클립보드 JSON)"은 04 4장의 파일 내려받기 전환을 따른다. 여기서는 건드리지 않는다.
+3. 설정 탭의 "백업(클립보드 JSON)"은 04 4장의 파일 내려받기 전환을 따른다. 여기서는 건드리지 않는다.
+4. CSV 내려받기는 만들지 않는다(2026-12-22 제외). 내보내기는 강사 백업이 맡는다.
 
-**스모크 (1줄):** `GET /api/history.csv?kind=attendance` → 200, `text/csv`, 첫 줄이 한국어 머리글이고 다른 스튜디오의 회원 이름이 없다.
+**스모크 (1줄):** `GET /api/history?kind=payments` → 그 달의 결제 줄만 나오고 다른 스튜디오의 이름이 없다.
 
 ---
 
@@ -520,6 +516,7 @@ Task 16 뒤에 한다.
 - 홀딩 요청·출석 요청을 저장하는 테이블. 문자 문의와 강사 처리로 끝낸다(Task 9, 11).
 - 재등록 링크의 회원별 토큰(D5).
 - 매출 그래프·정산·세금 계산(Task 16).
+- 기록의 CSV 내려받기(2026-12-22 제외, Task 17).
 - 강사의 외부 출강 관리(use_cases.md "범위 밖").
 - 알림톡·SMS 발송 API(04 0장 확정).
 

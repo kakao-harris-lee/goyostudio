@@ -124,5 +124,5 @@ cd backend && python smoke.py
 - 로그인은 코드+IP 기준 5회 실패 시 5분 잠금(429), 개설은 IP당 시간당 5건(429)이며 프로세스 메모리로 관리합니다.
 
 ## 배포 메모 (v5 참고)
-- `.app` 도메인은 모든 브라우저에서 HTTPS가 필수입니다. Render/Railway/Cloudflare 등 무료 SSL 지원 플랫폼에 배포하세요.
-- `goyo.app`은 이미 기존 서비스에 등록되어 있으므로 `goyostudio.app` 등 대안 도메인 등록이 필요합니다.
+- 도메인은 `goyostudio.kr`입니다. 스튜디오 주소는 `https://goyostudio.kr/<스튜디오 코드>/` 형태로 정했고 아직 구현 전입니다(`docs/04_launch_readiness.md` 3.6).
+- `.kr`은 브라우저가 HTTPS를 강제하지 않으므로 배포할 때 HTTP 요청을 HTTPS로 넘기도록 설정합니다.
