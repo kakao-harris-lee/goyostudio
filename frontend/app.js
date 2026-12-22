@@ -1669,6 +1669,27 @@ function renderApprovalBanner() {
     </div>` : '';
 }
 
+function renderStarterChecklist() {
+  const { classes, members } = state.dashboard;
+  if (state.studio.is_demo || (classes.length && members.length)) return '';
+  const steps = [
+    ['수업 개설', classes.length > 0, [['수업 개설', "openFlow('class')"]]],
+    ['출석 QR 인쇄', !!storeGet(studioKey('goyo_qr_opened')), [['QR 열기', "openQr('qr')"]]],
+    ['회원 추가 또는 등록 링크 공유', members.length > 0, [['회원 추가', "openFlow('member')"], ['등록 링크', "setAdminTab('members')"]]],
+  ];
+  const next = steps.findIndex(([, done]) => !done);
+  return `
+    <div class="card accent">
+      <strong style="color:var(--sage);">시작하기</strong>
+      <div class="tiny">세 가지만 하면 수강생이 바로 출석할 수 있어요.</div>
+      ${steps.map(([label, done, actions], i) => `
+        <div class="row" style="margin-top:8px;">
+          <span><span class="badge ${done ? 'b-ok' : 'b-muted'}">${done ? '완료' : `${i + 1}단계`}</span> ${esc(label)}</span>
+          <span class="btn-row" style="margin:0;">${actions.map(([text, onclick]) => `<button class="btn ${i === next ? 'primary' : ''} xs" onclick="${onclick}">${esc(text)}</button>`).join('')}</span>
+        </div>`).join('')}
+    </div>`;
+}
+
 function renderCareTab() {
   const { counts, care_list, pending_list, paused_visits, renewal_requests, trial_bookings } = state.dashboard;
   const banner = renderApprovalBanner();
@@ -1826,6 +1847,7 @@ function renderCareTab() {
       </div>`).join('');
 
   return `
+    ${renderStarterChecklist()}
     <div class="btn-row" style="margin:0 0 8px;"><button class="btn xs" onclick="openQr('qr')">출석 QR</button></div>
     ${renderRosterCard()}
     ${banner}
@@ -2201,6 +2223,7 @@ const QR_TEXT = {
 };
 
 function openQr(mode, print = false) {
+  if (mode === 'qr') storeSet(studioKey('goyo_qr_opened'), true);
   state.modal = { type: 'qr', mode };
   renderModal();
   if (print) window.print();
