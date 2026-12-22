@@ -217,6 +217,13 @@ def only_digits(value):
     return re.sub(r"\D", "", str(value or ""))
 
 
+LAST4_MESSAGE = "연락처 뒤 4자리를 숫자로 입력해 주세요."
+
+
+def valid_last4(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9]{4}", value) is not None
+
+
 def normalize_mobile(value):
     if not isinstance(value, str):
         return None
@@ -306,12 +313,12 @@ def member_with_phone(conn, studio_id, phone):
 
 
 def guest_member(conn, studio, data):
-    last4 = str(data.get("phone_last4", "")).strip()
+    last4 = data.get("phone_last4")
     member_id = data.get("member_id")
     if not is_sql_int(member_id):
         return None
     m = conn.execute("SELECT * FROM members WHERE id=? AND studio_id=?", (member_id, studio["id"])).fetchone()
-    if not m or not last4 or m["phone_last4"] != last4:
+    if not m or m["phone_last4"] != last4:
         return None
     return m
 
@@ -1397,6 +1404,8 @@ def checkin():
     debug_time = str(data.get("debug_time", "")).strip()
     class_id_explicit = data.get("class_id_explicit", False)
     requested_class_id = data.get("class_id")
+    if not valid_last4(data.get("phone_last4")):
+        return error_response(LAST4_MESSAGE, 400)
     if type(class_id_explicit) is not bool or (requested_class_id is not None and not is_sql_int(requested_class_id)):
         return error_response("수업 선택 값이 올바르지 않아요.", 400)
 
@@ -1543,8 +1552,8 @@ def checkin():
 def lookup_pass():
     data = json_body()
     last4 = data.get("phone_last4")
-    if not isinstance(last4, str) or not re.fullmatch(r"[0-9]{4}", last4):
-        return error_response("연락처 뒤 4자리를 숫자로 입력해 주세요.", 400)
+    if not valid_last4(last4):
+        return error_response(LAST4_MESSAGE, 400)
     conn = get_conn()
     studio = g.studio
     if "member_id" not in data:
@@ -1570,6 +1579,8 @@ def lookup_pass():
 def update_attendance_class(log_id):
     data = json_body()
     new_cid = data.get("class_id")
+    if not valid_last4(data.get("phone_last4")):
+        return error_response(LAST4_MESSAGE, 400)
     if new_cid is not None and not is_sql_int(new_cid):
         return error_response("수업 선택 값이 올바르지 않아요.", 400)
     conn = get_conn()
@@ -2431,6 +2442,8 @@ def create_renewal_request():
     member_id = data.get("member_id")
     if not member_id:
         return jsonify({"error": "회원 정보가 필요해요."}), 400
+    if not valid_last4(data.get("phone_last4")):
+        return error_response(LAST4_MESSAGE, 400)
 
     conn = get_conn()
     studio = g.studio

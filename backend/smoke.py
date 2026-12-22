@@ -733,9 +733,10 @@ def input_rules_check(ca):
     bad += [call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, **x})[0] for x in bad_card[:5]]
     objects = [call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": {"a": 1}, "class_id_explicit": True})[0],
                call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id_explicit": "yes"})[0],
+               call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": 1234})[0],
                call(anon, "POST", "/api/attendance/1/class", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": ["x"]})[0]]
     check("로그인 없는 입력의 긴 글·줄바꿈·틀린 연락처·객체 값은 400이고 저장되지 않으며 실패로 세지 않는다",
-          bad == [400] * 12 and objects == [400] * 3 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
+          bad == [400] * 12 and objects == [400] * 4 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
 
     card = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "+82 10-5555-0001"})
     dup = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "010-5555-0001"})
