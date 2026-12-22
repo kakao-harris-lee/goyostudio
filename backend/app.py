@@ -2838,9 +2838,9 @@ def payments_summary():
         expires = trial_expires_at(t, t["start_time"])
         if not expires or expires > now:
             items.append({"kind": "TRIAL", "name": t["name"], "amount": t["price"], "payment_status": t["payment_status"]})
-    items += [{"kind": "REGISTER", "name": r["name"], "amount": r["amount"]} for r in conn.execute(
+    items += [{"kind": "REGISTER", "name": r["name"], "amount": r["amount"], "payment_status": "PAID_REPORTED" if r["register_paid_at"] else "UNPAID"} for r in conn.execute(
         """
-        SELECT m.name, p.price AS amount FROM members m JOIN pass_products p ON p.id = m.preferred_product_id
+        SELECT m.name, m.register_paid_at, p.price AS amount FROM members m JOIN pass_products p ON p.id = m.preferred_product_id
         WHERE m.studio_id = ? AND p.price > 0
           AND COALESCE((SELECT status FROM passes WHERE member_id = m.id ORDER BY id DESC LIMIT 1), 'PENDING') = 'PENDING'
         ORDER BY m.id

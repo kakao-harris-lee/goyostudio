@@ -52,6 +52,12 @@ const urlParams = new URLSearchParams(location.search);
 const initialMode = urlParams.get('mode');
 const initialTab = urlParams.get('tab');
 
+// toISOString()은 UTC라 매달 1일 00~09시(한국 시각)에 지난달이 나온다
+function localMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 const state = {
   mode: ['qr', 'trial', 'register', 'about', 'pass', 'admin'].includes(initialMode) ? initialMode : 'qr',
   adminTab: ADMIN_TABS.includes(initialTab) ? initialTab : 'care',
@@ -98,7 +104,7 @@ const state = {
   renewalRejectReason: RENEWAL_REJECT_REASONS[0],
   renewalRefund: false,
   // schedule tab
-  scheduleMonth: new Date().toISOString().slice(0, 7),
+  scheduleMonth: localMonth(),
   scheduleSessions: [],
   // members tab
   memberQuery: '',
@@ -110,7 +116,7 @@ const state = {
   msgSelected: new Set(),
   msgSent: new Set(),
   // history tab
-  historyMonth: new Date().toISOString().slice(0, 7),
+  historyMonth: localMonth(),
   paySummaryOpen: false,
   historyFilter: 'ALL',
   historyQuery: '',
