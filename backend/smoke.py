@@ -811,7 +811,7 @@ def trial_door_check(ca):
     kinds = sorted((c["kind"], c["name"]) for c in door[1]["candidates"])
     check("출석 화면의 후보 조회에는 오늘 확정된 체험자가 체험 후보로 함께 나오고, 내 수강권 조회에는 나오지 않는다",
           kinds == [("member", "입구 회원"), ("trial", "입구 확정")] and [c["kind"] for c in plain[1]["candidates"]] == ["member"]
-          and lookup("8103", include_trials=True)[0] == 404 and lookup("8102", include_trials=True)[0] == 404 and lookup("8101", include_trials="yes")[0] == 400, (door, plain))
+          and lookup("8103", include_trials=True)[0] == 404 and lookup("8102", include_trials=True)[1]["candidates"] == [{"id": waiting, "name": "입구 대기", "kind": "trial"}] and lookup("8101", include_trials="yes")[0] == 400, (door, plain))
 
     ok = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": confirmed, "phone_last4": "8101"})
     again = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": confirmed, "phone_last4": "8101"})

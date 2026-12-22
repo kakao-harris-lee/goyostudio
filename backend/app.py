@@ -1627,6 +1627,13 @@ def checkin():
     })
 
 
+def mark_trial_attended(conn, trial_id, note=""):
+    conn.execute(
+        "UPDATE trial_bookings SET status='ATTENDED', decision_note=?, updated_at=? WHERE id=?",
+        (note, datetime.now().isoformat(timespec="seconds"), trial_id),
+    )
+
+
 @app.route("/api/checkin/trial", methods=["POST"])
 @studio_api()
 @verify_guarded
@@ -1654,7 +1661,7 @@ def checkin_trial():
         lock_for_write(conn)
         t = conn.execute(lookup, (trial_id, studio["id"])).fetchone()
         if t["status"] == "CONFIRMED":
-            conn.execute("UPDATE trial_bookings SET status='ATTENDED', updated_at=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), trial_id))
+            mark_trial_attended(conn, trial_id)
             conn.commit()
         elif t["status"] == "ATTENDED":
             already = True
@@ -1682,7 +1689,7 @@ def lookup_pass():
         rows = [{**r, "kind": "member"} for r in map(dict, conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)))]
         if include_trials:
             rows += [{**r, "kind": "trial"} for r in map(dict, conn.execute(
-                "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
+                "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
                 (studio["id"], date.today().isoformat(), last4),
             ))]
         conn.close()
@@ -2051,10 +2058,13 @@ def decide_trial(trial_id):
     elif decision in ("REJECTED", "CANCELLED") and pay_status in ("PAID_REPORTED", "CONFIRMED"):
         pay_status = "REFUND_NEEDED"
 
-    conn.execute(
-        "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
-        (decision, pay_status, note, datetime.now().isoformat(timespec="seconds"), trial_id),
-    )
+    if decision == "ATTENDED":
+        mark_trial_attended(conn, trial_id, note)
+    else:
+        conn.execute(
+            "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
+            (decision, pay_status, note, datetime.now().isoformat(timespec="seconds"), trial_id),
+        )
     if pay_status == "CONFIRMED" and t["payment_status"] != "CONFIRMED" and t["price"] > 0:
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
