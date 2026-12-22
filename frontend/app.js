@@ -495,7 +495,14 @@ async function lookupCheckin(last4) {
     state.showRenewalGuide = false;
     state.checkinCandidates = { last4, list: candidates };
   } catch (e) {
-    toast(e.message);
+    if (e.status === 404) {
+      state.lastCheckin = null;
+      state.needClassSel = null;
+      state.trialCheckin = null;
+      state.checkinCandidates = { last4, list: [] };
+    } else {
+      toast(e.message);
+    }
   }
   state.pin = '';
   render();
@@ -853,7 +860,14 @@ function renderQrView() {
     ${quickBanner}
     ${cand ? `
     <div class="card">
-      ${cand.list.length === 1 ? `
+      ${cand.list.length === 0 ? `
+        <h3 style="margin:0 0 8px;">이 번호로 등록된 회원을 찾지 못했어요</h3>
+        <div class="tiny">처음 오셨다면 체험이나 등록 카드로 시작할 수 있어요.</div>
+        <div class="btn-row">
+          <button class="btn primary sm" onclick="setMode('trial')">1회 체험 신청</button>
+          <button class="btn sm" onclick="setMode('register')">등록 카드 작성</button>
+          <button class="btn xs" onclick="state.checkinCandidates=null;render()">다시 입력</button>
+        </div>` : cand.list.length === 1 ? `
         <h3 style="margin:0 0 8px;">${esc(cand.list[0].name)}님 맞으세요?${cand.list[0].kind === 'trial' ? ' <span class="badge b-info">체험</span>' : ''}</h3>
         <div class="btn-row">
           <button class="btn primary sm" onclick="${checkinPick(cand.list[0])}">출석하기</button>
