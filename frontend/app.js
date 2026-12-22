@@ -628,7 +628,7 @@ function renderRenewalSection(member, canRenew) {
   const rejected = member.rejected_renewal;
   const refundLine = { NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요.', DONE: '환불이 완료됐어요.' }[rejected?.refund_status];
   let renewalSection = rejected ? `
-      <div class="msg-box" style="margin-top:10px; background:var(--over-bg); color:var(--over-tx);">
+      <div class="msg-box" style="margin-top:10px; background:var(--over-bg); color:var(--over-tx); white-space:normal;">
         <strong>재등록 요청이 반려됐어요</strong>${rejected.decision_note ? ` · ${esc(rejected.decision_note)}` : ''}${refundLine ? `<br/>${refundLine}` : ''}
         ${contactButtons(`[${member.name}] 재등록 반려 안내를 확인했어요.`, '강사님께 문자로 알리기')}
       </div>` : '';
@@ -1829,7 +1829,7 @@ function renderCareTab() {
           </div>
         </div>
         ${state.rejectTrialId === t.id ? `
-          <div class="msg-box" style="margin-top:8px;">
+          <div class="msg-box" style="margin-top:8px; white-space:normal;">
             <div class="tiny">거절 사유 선택 · 수강생 화면에 보여요</div>
             <div class="chip-row">
               ${['정원 마감', '일정 불가', '다른 시간 제안'].map(r => `<button class="chip ${state.rejectReason === r ? 'active' : ''}" onclick="state.rejectReason='${r}';render()">${r}</button>`).join('')}
@@ -1886,7 +1886,7 @@ function renderCareTab() {
         </div>
         ${isCashOver ? `<div class="tax-box">10만 원 이상 ${r.payment_method === 'CASH' ? '현금' : '계좌이체'} → 승인 후 5일 이내 현금영수증 발급 확인</div>` : ''}
         ${state.rejectRenewalId === r.id ? `
-          <div class="msg-box" style="margin-top:8px;">
+          <div class="msg-box" style="margin-top:8px; white-space:normal;">
             <div class="tiny">반려 사유 선택 · 수강생 화면에 보여요</div>
             <div class="chip-row">
               ${RENEWAL_REJECT_REASONS.map((reason, i) => `<button class="chip ${state.renewalRejectReason === reason ? 'active' : ''}" onclick="state.renewalRejectReason=RENEWAL_REJECT_REASONS[${i}];render()">${reason}</button>`).join('')}
