@@ -586,6 +586,7 @@ async function submitRenewalRequest(memberId) {
     toast(res.message);
     state.showRenewalGuide = false;
     member.pending_renewal = res.renewal;
+    if (member.rejected_renewal?.refund_status !== 'NEEDED') member.rejected_renewal = null;
     render();
   } catch (e) {
     failForm(e, 'renSubmit');
@@ -629,7 +630,7 @@ function renderRenewalSection(member, canRenew) {
   const refundLine = { NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요.', DONE: '환불이 완료됐어요.' }[rejected?.refund_status];
   let renewalSection = rejected ? `
       <div class="msg-box" style="margin-top:10px; background:var(--over-bg); color:var(--over-tx); white-space:normal;">
-        <strong>재등록 요청이 반려됐어요</strong>${rejected.decision_note ? ` · ${esc(rejected.decision_note)}` : ''}${refundLine ? `<br/>${refundLine}` : ''}
+        <strong>${pendingRen ? '이전 ' : ''}재등록 요청이 반려됐어요</strong>${rejected.decision_note ? ` · ${esc(rejected.decision_note)}` : ''}${refundLine ? `<br/>${refundLine}` : ''}
         ${contactButtons(`[${member.name}] 재등록 반려 안내를 확인했어요.`, '강사님께 문자로 알리기')}
       </div>` : '';
   if (pendingRen) {

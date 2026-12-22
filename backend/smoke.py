@@ -871,13 +871,15 @@ def renewal_reject_check(ca):
     seen = shown()
     needed = queue()[rid]["refund_status"]
     conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=?", (rid,)).fetchone()[0]; conn.close()
+    again = ask()
+    waiting = shown()
     refunded = post(rid, "refunded")
-    check("재등록 반려: 사유·환불 필요를 남기고 수강권과 결제 이력은 그대로이며, 환불 완료를 누르면 할 일에서 내려가고 수강생에게는 환불 완료로 보인다",
+    check("재등록 반려: 사유·환불 필요를 남기고 수강권과 결제 이력은 그대로이며, 다시 요청해도 환불 필요 안내가 남고, 환불 완료를 누르면 할 일에서 내려가고 안내도 사라진다",
           bad == [400] * 5 and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"pass_title": seen["rejected_renewal"]["pass_title"], "decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
           and seen["status"]["remain"] == remain and seen["pending_renewal"] is None and needed == "NEEDED" and paid == 0
-          and refunded == 200 and rid not in queue() and shown()["rejected_renewal"]["refund_status"] == "DONE", (bad, still_waiting, rejected, seen, needed, paid, refunded))
+          and again[0] == 201 and waiting["pending_renewal"] and waiting["rejected_renewal"] == seen["rejected_renewal"]
+          and refunded == 200 and rid not in queue() and shown()["rejected_renewal"] is None, (bad, still_waiting, rejected, seen, needed, paid, refunded))
 
-    again = ask()
     renewed = shown()
     second = next(iter(queue()))
     approved = post(second, "approve")

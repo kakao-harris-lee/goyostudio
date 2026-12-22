@@ -712,6 +712,7 @@ def row_to_member_dict(conn, m, studio):
         (m["id"],),
     ).fetchone()
     latest_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    rejected_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'REJECTED' ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     m_dict = dict(m)
     return {
         "id": m["id"],
@@ -734,7 +735,7 @@ def row_to_member_dict(conn, m, studio):
         "contacted_today": dict(contacted_today) if contacted_today else None,
         "pending_renewal": dict(pending_renewal) if pending_renewal else None,
         "last_renewal": dict(last_renewal) if last_renewal else None,
-        "rejected_renewal": dict(latest_renewal) if latest_renewal and latest_renewal["status"] == "REJECTED" else None,
+        "rejected_renewal": dict(rejected_renewal) if rejected_renewal and (rejected_renewal["id"] == latest_renewal["id"] or rejected_renewal["refund_status"] == "NEEDED") else None,
     }
 
 
