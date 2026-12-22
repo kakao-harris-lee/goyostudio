@@ -2384,13 +2384,13 @@ def activate_member(member_id):
             "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
             (member_id, title, ptype, total_cnt, wlim, today_d.isoformat(), end_s),
         )
+    conn.execute("UPDATE members SET register_depositor='' WHERE id=?", (member_id,))
     member = conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone()
     record_payment(conn, studio["id"], member_id, member["name"], "REGISTER", title, product["price"], pay_method)
     digits = only_digits(member["phone"])
     for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
         if only_digits(trial["phone"]) == digits:
             conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, datetime.now().isoformat(timespec="seconds"), trial["id"]))
-    conn.execute("UPDATE members SET register_depositor='' WHERE id=?", (member_id,))
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
     conn.close()
