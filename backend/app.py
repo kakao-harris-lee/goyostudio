@@ -2484,7 +2484,7 @@ def member_detail(member_id):
 @studio_api(instructor=True)
 def cancel_pass(member_id):
     data = json_body()
-    refund = data.get("refund_amount", 0)
+    refund = data.get("refund_amount")
     if not is_int_in(refund, 0, REFUND_MAX):
         return error_response(f"환불 금액은 0원 이상 {REFUND_MAX:,}원 이하의 숫자로 입력해 주세요.", 400)
     method = data.get("payment_method")

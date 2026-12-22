@@ -746,7 +746,7 @@ function renderPassView() {
           ${st.paused_at ? `<div style="margin-top:4px;">${esc(koMonthDay(st.paused_at))}부터 홀딩 중 · 해제하면 쉰 날만큼 만료일이 늘어나요</div>` : ''}
           ${state.studio.hold_guide ? `<div class="tiny" style="margin-top:4px;">${esc(state.studio.hold_guide)}</div>` : ''}
           ${contactButtons(`[${m.name}] 홀딩 문의드려요. 기간: `, '홀딩 문의하기')}
-        </div>` : contactButtons()}
+        </div>` : cancelled ? '' : contactButtons()}
         <div class="btn-row">
           <button class="btn xs" onclick="forgetPassMember()">다른 사람이에요</button>
           <button class="btn xs" onclick="setMode('qr')">출석하러 가기</button>

@@ -951,7 +951,7 @@ def pass_cancel_check(ca):
     b = member("취소 홀딩", "010-7474-8302")
     call(ca, "PUT", f"/api/members/{b}", "studio-a", {"pass_status": "PAUSED"})
     held = row(b)["pass"]["paused_at"]
-    bad = [cancel(b, {"refund_amount": v}) for v in (-1, 10_000_000, "5", 1.5, True)] + [cancel(b, {"refund_amount": 1000}), cancel(b, {"refund_amount": 1000, "payment_method": "BITCOIN"})]
+    bad = [cancel(b, {"refund_amount": v}) for v in (-1, 10_000_000, "5", 1.5, True)] + [cancel(b, {}), cancel(b, {"refund_amount": 1000}), cancel(b, {"refund_amount": 1000, "payment_method": "BITCOIN"})]
     still_held = row(b)["status"]["state"]
     no_line = cancel(b, {"refund_amount": 0})
     cancelled = row(b)
@@ -963,7 +963,7 @@ def pass_cancel_check(ca):
     waiting = call(anon, "POST", "/api/register", "studio-a", {"name": "취소 대기", "phone": "010-7474-8303", "privacy_agreed": True, "liability_agreed": True})[1]["member"]["id"]
     made.append(waiting)
     check("수강권 취소: 홀딩 중 취소는 복원하면 홀딩으로 돌아오고, 취소 상태의 홀딩·수정·이중 취소와 대기 회원 취소는 409, 금액·수단 형식 오류는 400이며 환불 0원은 결제 줄을 만들지 않는다",
-          bad == [400] * 7 and still_held == "PAUSED" and no_line == 200 and lines(b) == [] and cancelled["status"]["state"] == "CANCELLED"
+          bad == [400] * 8 and still_held == "PAUSED" and no_line == 200 and lines(b) == [] and cancelled["status"]["state"] == "CANCELLED"
           and blocked == [409] * 4 and twice == 409 and back == 200 and restored_b["status"]["state"] == "PAUSED" and restored_b["pass"]["paused_at"] == held and twice_restore == 409
           and cancel(waiting, {"refund_amount": 0}) == 409, (bad, still_held, no_line, blocked, twice, back, restored_b, twice_restore))
 
