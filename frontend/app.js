@@ -2568,7 +2568,7 @@ async function sendMessage(key, channel) {
 }
 
 function renderMessageTab() {
-  const templates = (state.dashboard.templates || []).filter(t => t.tone === state.tplToneFilter);
+  const templates = (state.dashboard.templates || []).filter(t => t.tone === state.tplToneFilter && t.code !== 'RENEWAL_REJECT');
   return `
     <div class="sec-title">메시지 보내기</div>
     <div class="card">
