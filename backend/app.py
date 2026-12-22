@@ -82,6 +82,20 @@ DEPOSITOR_MAX = 30
 NAME_MAX = 30
 MEMO_MAX = 300
 EMERGENCY_MAX = 60
+STUDIO_TEXT_RULES = {
+    "name": ("스튜디오 이름", 60, True, True),
+    "instructor_name": ("강사 호칭", 30, True, True),
+    "categories": ("종목", 60, True, False),
+    "studio_guide": ("위치·주차·복장 안내", 500, False, False),
+    "renewal_guide": ("연장 기준 안내", 300, False, False),
+    "bank_name": ("은행", 20, True, False),
+    "bank_holder": ("예금주", 30, True, False),
+    "bank_info": ("계좌 안내", 100, True, False),
+    "msg_soft": ("부드러운 안내 문구", 1000, False, True),
+    "msg_plain": ("담백한 안내 문구", 1000, False, True),
+}
+STUDIO_NUMBER_RULES = {"remind_days": ("만료 임박 기준 일수", 60), "remind_count": ("잔여 임박 기준 횟수", 50), "grace_days": ("재등록 유예 기간", 365)}
+KAKAOPAY_RE = re.compile(r"^https://(qr|link)\.kakaopay\.com/[^\s\x00-\x1f\x7f]*$")
 NAME_MESSAGE = "이름은 줄바꿈 없이 1~30자로 입력해 주세요."
 PHONE_MESSAGE = "연락처는 휴대폰 번호(010-1234-5678)로 입력해 주세요."
 MEMO_MESSAGE = "메모는 300자 이하로 입력해 주세요."
@@ -217,6 +231,12 @@ def only_digits(value):
     return re.sub(r"\D", "", str(value or ""))
 
 
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+CONTACT_CHANNELS = ("SMS", "SHARE", "COPY")
+TEMPLATE_TONES = ("soft", "plain")
+TEMPLATE_TITLE_MAX = 40
+TEMPLATE_BODY_MAX = 1000
+TEMPLATE_MESSAGE = f"템플릿 이름은 줄바꿈 없이 1~{TEMPLATE_TITLE_MAX}자, 내용은 1~{TEMPLATE_BODY_MAX}자로 입력해 주세요."
 LAST4_MESSAGE = "연락처 뒤 4자리를 숫자로 입력해 주세요."
 
 
@@ -231,6 +251,22 @@ def normalize_mobile(value):
     if digits.startswith("82") and digits[2:3] == "1":
         digits = "0" + digits[2:]
     return digits if re.fullmatch(r"01[0-9]{8,9}", digits) else None
+
+
+def normalize_phone(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9 ()+-]*", value):
+        return None
+    digits = only_digits(value)
+    if digits.startswith("82"):
+        digits = "0" + digits[2:]
+    return digits if not digits and not value.strip() or re.fullmatch(r"0[0-9]{8,10}", digits) else None
+
+
+def normalize_account(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9 -]*", value):
+        return None
+    digits = only_digits(value)
+    return digits if not digits and not value.strip() or 7 <= len(digits) <= 16 else None
 
 
 def clean_text(value, limit, single_line=True):
@@ -741,11 +777,11 @@ def search_studios():
 
 @app.route("/api/studios", methods=["POST"])
 def create_studio():
-    data = request.get_json(silent=True) or {}
-    name = str(data.get("name", "")).strip()
-    code = str(data.get("code", "")).strip()
-    password = str(data.get("password", ""))
-    instructor_name = str(data.get("instructor_name", "")).strip() or "원장님"
+    data = json_body()
+    name = clean_text(data.get("name", ""), 60)
+    code = data.get("code", "")
+    password = data.get("password", "")
+    instructor_name = clean_text(data.get("instructor_name", "원장님"), 30)
 
     now = time.time()
     recent = [t for t in SIGNUP_LOG.get(client_ip(), []) if now - t < 3600]
@@ -753,13 +789,16 @@ def create_studio():
     if len(recent) >= SIGNUP_MAX_PER_HOUR:
         return error_response("스튜디오 개설 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.", 429)
 
-    if not name or len(name) > 60:
-        return error_response("스튜디오 이름을 1~60자로 입력해 주세요.", 400)
-    if not STUDIO_CODE_RE.match(code):
+    if not name:
+        return error_response("스튜디오 이름을 줄바꿈 없이 1~60자로 입력해 주세요.", 400)
+    if not instructor_name:
+        return error_response("강사 호칭은 줄바꿈 없이 1~30자로 입력해 주세요.", 400)
+    if not isinstance(code, str) or not STUDIO_CODE_RE.match(code.strip()):
         return error_response("스튜디오 코드는 영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.", 400)
+    code = code.strip()
     if code in RESERVED_CODES:
         return error_response("사용할 수 없는 스튜디오 코드예요.", 400)
-    if len(password) < MIN_PASSWORD_LEN or len(password) > 128:
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LEN or len(password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
 
     conn = get_conn()
@@ -788,7 +827,7 @@ def create_studio():
 
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     code = str(data.get("code", "")).strip()
     password = str(data.get("password", ""))
 
@@ -830,7 +869,7 @@ def auth_password():
     studio = g.studio
     if studio["is_demo"]:
         return error_response("데모 스튜디오는 비밀번호를 바꿀 수 없어요.", 403)
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     new_password = str(data.get("new_password", ""))
     if not check_password_hash(studio["password_hash"], str(data.get("current_password", ""))):
         return error_response("현재 비밀번호가 맞지 않아요.", 400)
@@ -951,58 +990,75 @@ def studio_endpoint():
         return jsonify(studio_dict(s))
 
     data = json_body()
-    conn = get_conn()
-    try:
-        remind_days = int(data.get("remind_days", s["remind_days"]))
-        remind_count = int(data.get("remind_count", s["remind_count"]))
-        grace_days = int(data.get("grace_days", s["grace_days"]))
-    except (TypeError, ValueError):
-        conn.close()
-        return jsonify({"error": "기준 일수/횟수는 숫자로 입력해 주세요."}), 400
+    text = {}
+    for key, (label, limit, single_line, required) in STUDIO_TEXT_RULES.items():
+        if key not in data:
+            continue
+        value = clean_text(data[key], limit, single_line)
+        if value is None or (required and not value):
+            size = f"1~{limit}자로" if required else f"{limit}자 이하로"
+            return error_response(f"{label}: {'줄바꿈 없이 ' if single_line else ''}{size} 입력해 주세요.", 400)
+        text[key] = value
+    numbers = {}
+    for key, (label, high) in STUDIO_NUMBER_RULES.items():
+        if key in data and not is_int_in(data[key], 0, high):
+            return error_response(f"{label}: 0~{high} 사이의 정수로 입력해 주세요.", 400)
+        numbers[key] = data.get(key, s[key])
 
-    bank_name = str(data.get("bank_name", s["bank_name"])).strip()
-    bank_account = str(data.get("bank_account", s["bank_account"])).strip()
-    bank_holder = str(data.get("bank_holder", s["bank_holder"])).strip()
-    raw_bank_info = str(data.get("bank_info", s["bank_info"])).strip()
-    bank_info = format_bank_info(bank_name, bank_account, bank_holder, raw_bank_info)
-    toss_enabled = 1 if data.get("toss_link_enabled", bool(s["toss_link_enabled"])) else 0
-    kakaopay_url = str(data.get("kakaopay_url", s["kakaopay_url"])).strip()
-    if kakaopay_url and not (kakaopay_url.startswith("https://") or kakaopay_url.startswith("http://")):
-        conn.close()
-        return jsonify({"error": "카카오페이 링크는 https:// 로 시작하는 주소를 입력해 주세요."}), 400
+    phone = normalize_phone(data["phone"]) if "phone" in data else s["phone"]
+    if phone is None:
+        return error_response("스튜디오 연락처는 전화번호(02-123-4567, 010-1234-5678)로 입력해 주세요.", 400)
+    bank_account = normalize_account(data["bank_account"]) if "bank_account" in data else s["bank_account"]
+    if bank_account is None:
+        return error_response("계좌번호는 숫자 7~16자리로 입력해 주세요.", 400)
+    kakaopay_url = data.get("kakaopay_url", s["kakaopay_url"])
+    if not isinstance(kakaopay_url, str) or (kakaopay_url.strip() and not KAKAOPAY_RE.match(kakaopay_url.strip())):
+        return error_response("카카오페이 링크는 https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요.", 400)
+    kakaopay_url = kakaopay_url.strip()
+    toss_enabled = data.get("toss_link_enabled", bool(s["toss_link_enabled"]))
+    if not isinstance(toss_enabled, bool):
+        return error_response("토스 송금 버튼은 켜기 또는 끄기로 보내 주세요.", 400)
 
-    intro = {k: str(data.get(k, s[k])).strip() for k in INTRO_LIMITS}
+    bank_name = text.get("bank_name", s["bank_name"])
+    bank_holder = text.get("bank_holder", s["bank_holder"])
+    bank_info = format_bank_info(bank_name, bank_account, bank_holder, text.get("bank_info", s["bank_info"]))
+
+    intro = {}
+    for key in INTRO_LIMITS:
+        value = data.get(key, s[key])
+        if not isinstance(value, str):
+            return error_response(f"{INTRO_LABELS[key]}: 글로 입력해 주세요.", 400)
+        intro[key] = value.strip()
     for key, value in intro.items():
         if len(value) > INTRO_LIMITS[key]:
-            conn.close()
             return error_response(f"{INTRO_LABELS[key]}은(는) {INTRO_LIMITS[key]}자 이하로 입력해 주세요.", 400)
         if key in INTRO_LINK_KEYS and value and not INTRO_LINK_RE.match(value):
-            conn.close()
             return error_response(f"{INTRO_LABELS[key]}는 https:// 로 시작하는 주소를 입력해 주세요.", 400)
     if s["is_demo"] and any(intro[k] != s[k] for k in INTRO_LINK_KEYS):
-        conn.close()
         return error_response("데모 스튜디오에서는 외부 링크를 저장할 수 없어요.", 403)
 
     phone_public = data.get("phone_public", bool(s["phone_public"]))
     if not isinstance(phone_public, bool):
-        conn.close()
         return error_response("연락처 공개 여부는 켜기 또는 끄기로 보내 주세요.", 400)
     hold_guide = data.get("hold_guide", s["hold_guide"])
     if not isinstance(hold_guide, str):
-        conn.close()
         return error_response("홀딩 규칙은 글로 입력해 주세요.", 400)
     hold_guide = hold_guide.strip()
     if len(hold_guide) > HOLD_GUIDE_MAX:
-        conn.close()
         return error_response(f"홀딩 규칙은 {HOLD_GUIDE_MAX}자 이하로 입력해 주세요.", 400)
 
-    studio_closed = {x.strip() for x in str(data.get("closed_dates", s["closed_dates"])).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}
+    closed_raw = data.get("closed_dates", s["closed_dates"])
+    if not isinstance(closed_raw, str):
+        return error_response("휴무일은 날짜를 쉼표로 이어 보내 주세요.", 400)
+    closed_days = {x.strip() for x in closed_raw.split(",") if x.strip()}
+    if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in closed_days):
+        return error_response("휴무일은 YYYY-MM-DD 형식의 날짜로 입력해 주세요.", 400)
     try:
-        closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in studio_closed}))
+        closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in closed_days}))
     except ValueError:
-        conn.close()
-        return jsonify({"error": "날짜를 확인해 주세요."}), 400
+        return error_response("휴무일 날짜를 확인해 주세요.", 400)
 
+    conn = get_conn()
     sid = s["id"]
     conn.execute(
         """
@@ -1015,19 +1071,19 @@ def studio_endpoint():
         WHERE id=?
         """,
         (
-            str(data.get("name", s["name"])).strip() or s["name"],
-            str(data.get("instructor_name", s["instructor_name"])).strip() or "원장님",
-            str(data.get("categories", s["categories"])).strip(),
-            str(data.get("phone", s["phone"])).strip(),
+            text.get("name", s["name"]),
+            text.get("instructor_name", s["instructor_name"]),
+            text.get("categories", s["categories"]),
+            phone,
             int(phone_public),
             hold_guide,
-            str(data.get("studio_guide", s["studio_guide"])).strip(),
+            text.get("studio_guide", s["studio_guide"]),
             *(intro[k] for k in INTRO_LIMITS),
-            grace_days, remind_days, remind_count,
-            bank_info, bank_name, bank_account, bank_holder, toss_enabled, kakaopay_url,
-            str(data.get("renewal_guide", s["renewal_guide"])).strip(),
-            str(data.get("msg_soft", s["msg_soft"])),
-            str(data.get("msg_plain", s["msg_plain"])),
+            numbers["grace_days"], numbers["remind_days"], numbers["remind_count"],
+            bank_info, bank_name, bank_account, bank_holder, int(toss_enabled), kakaopay_url,
+            text.get("renewal_guide", s["renewal_guide"]),
+            text.get("msg_soft", s["msg_soft"]),
+            text.get("msg_plain", s["msg_plain"]),
             closed_dates,
             sid,
         ),
@@ -1036,12 +1092,12 @@ def studio_endpoint():
     if "msg_soft" in data:
         conn.execute(
             "UPDATE message_templates SET body=?, updated_at=CURRENT_TIMESTAMP WHERE studio_id=? AND code='CARE_OVERDUE' AND tone='soft'",
-            (data["msg_soft"], sid),
+            (text["msg_soft"], sid),
         )
     if "msg_plain" in data:
         conn.execute(
             "UPDATE message_templates SET body=?, updated_at=CURRENT_TIMESTAMP WHERE studio_id=? AND code='CARE_OVERDUE' AND tone='plain'",
-            (data["msg_plain"], sid),
+            (text["msg_plain"], sid),
         )
 
     conn.commit()
@@ -1155,13 +1211,14 @@ def dashboard():
 
 
 # ---------- 수업 시간표 관리 ----------
+CLASS_TITLE_MAX = 40
+CLASS_TITLE_MESSAGE = f"수업명은 줄바꿈 없이 1~{CLASS_TITLE_MAX}자로 입력해 주세요."
+
+
 def class_numbers(data, duration, capacity, price):
-    try:
-        numbers = (int(data.get("duration_min", duration)), int(data.get("capacity", capacity)), int(data.get("trial_price", price)))
-    except (TypeError, ValueError):
-        return None
+    numbers = (data.get("duration_min", duration), data.get("capacity", capacity), data.get("trial_price", price))
     limits = ((10, 600), (1, 1000), (0, 10_000_000))
-    return numbers if all(low <= n <= high for n, (low, high) in zip(numbers, limits)) else None
+    return numbers if all(is_int_in(n, low, high) for n, (low, high) in zip(numbers, limits)) else None
 
 
 @app.route("/api/classes", methods=["GET", "POST"])
@@ -1178,7 +1235,7 @@ def classes_endpoint():
         return jsonify([dict(r) for r in rows])
 
     data = json_body()
-    title = str(data.get("title", "")).strip()
+    title = clean_text(data.get("title", ""), CLASS_TITLE_MAX)
     weekdays = ",".join(sorted({x.strip() for x in str(data.get("weekdays", "")).split(",") if x.strip() in set("1234567")}))
     one_off_date = str(data.get("one_off_date") or "").strip() or None
     if one_off_date:
@@ -1194,7 +1251,10 @@ def classes_endpoint():
             return jsonify({"error": "오늘 이후 날짜를 골라 주세요."}), 400
         one_off_date, weekdays = one_off.isoformat(), str(one_off.isoweekday())
     start_time = str(data.get("start_time", "10:00")).strip()
-    if not title or not weekdays or not valid_start_time(start_time):
+    if not title:
+        conn.close()
+        return error_response(CLASS_TITLE_MESSAGE, 400)
+    if not weekdays or not valid_start_time(start_time):
         conn.close()
         return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
     numbers = class_numbers(data, 50, 4, 25000)
@@ -1250,6 +1310,10 @@ def class_detail(class_id):
     if not c:
         conn.close()
         return jsonify({"error": "수업을 찾을 수 없어요."}), 404
+    title = clean_text(data["title"], CLASS_TITLE_MAX) if "title" in data else c["title"]
+    if not title:
+        conn.close()
+        return error_response(CLASS_TITLE_MESSAGE, 400)
     numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
     if not numbers:
         conn.close()
@@ -1278,7 +1342,7 @@ def class_detail(class_id):
         WHERE id=?
         """,
         (
-            str(data.get("title", c["title"])).strip() or c["title"],
+            title,
             weekdays,
             start_time,
             numbers[0],
@@ -1300,7 +1364,7 @@ def class_detail(class_id):
 @studio_api(instructor=True)
 def monthly_schedule():
     month = request.args.get("month", date.today().strftime("%Y-%m"))
-    if not re.match(r"^\d{4}-\d{2}$", month):
+    if not MONTH_RE.match(month):
         return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
     y, m = map(int, month.split("-"))
     last_day = calendar.monthrange(y, m)[1]
@@ -2231,7 +2295,7 @@ def member_detail(member_id):
     m = get_owned(conn, "members", member_id, studio["id"])
     if not m:
         conn.close()
-        return jsonify({"error": "not_found"}), 404
+        return error_response("찾을 수 없어요.", 404)
 
     if request.method == "DELETE":
         conn.execute("DELETE FROM members WHERE id=?", (member_id,))
@@ -2244,7 +2308,7 @@ def member_detail(member_id):
     m = get_owned(conn, "members", member_id, studio["id"])
     if not m:
         conn.close()
-        return jsonify({"error": "not_found"}), 404
+        return error_response("찾을 수 없어요.", 404)
     name, phone, memo, error = person_fields(data, m)
     if error:
         conn.close()
@@ -2607,6 +2671,8 @@ def reject_renewal(renewal_id):
 @studio_api(instructor=True)
 def history():
     month = request.args.get("month", date.today().strftime("%Y-%m"))
+    if not MONTH_RE.match(month):
+        return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
     status_filter = request.args.get("status", "ALL")
     q = request.args.get("q", "").strip()
     conn = get_conn()
@@ -2782,12 +2848,15 @@ def templates_endpoint():
         return jsonify([dict(r) for r in rows])
 
     data = json_body()
-    title = str(data.get("title", "")).strip()
-    body = str(data.get("body", "")).strip()
-    tone = "plain" if data.get("tone") == "plain" else "soft"
+    title = clean_text(data.get("title", ""), TEMPLATE_TITLE_MAX)
+    body = clean_text(data.get("body", ""), TEMPLATE_BODY_MAX, single_line=False)
+    tone = data.get("tone", "soft")
     if not title or not body:
         conn.close()
-        return jsonify({"error": "템플릿 이름과 내용을 입력해 주세요."}), 400
+        return error_response(TEMPLATE_MESSAGE, 400)
+    if tone not in TEMPLATE_TONES:
+        conn.close()
+        return error_response("말투는 부드럽게 또는 담백하게 중에서 골라 주세요.", 400)
     code = f"CUSTOM_{int(datetime.now().timestamp())}"
     cur = conn.execute(
         "INSERT INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin) VALUES (?, ?, ?, ?, ?, 1, 0)",
@@ -2819,11 +2888,11 @@ def template_detail(tpl_id):
         return jsonify({"ok": True})
 
     data = json_body()
-    new_title = str(data.get("title", tp["title"])).strip() or tp["title"]
-    new_body = str(data.get("body", tp["body"])).strip()
-    if not new_body:
+    new_title = clean_text(data["title"], TEMPLATE_TITLE_MAX) if "title" in data else tp["title"]
+    new_body = clean_text(data["body"], TEMPLATE_BODY_MAX, single_line=False) if "body" in data else tp["body"]
+    if not new_title or not new_body:
         conn.close()
-        return jsonify({"error": "문구 내용을 입력해 주세요."}), 400
+        return error_response(TEMPLATE_MESSAGE, 400)
     conn.execute(
         "UPDATE message_templates SET title=?, body=?, is_custom=1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
         (new_title, new_body, tpl_id),
@@ -2867,6 +2936,14 @@ def reset_template(tpl_id):
 def log_contact():
     data = json_body()
     member_id = data.get("member_id")
+    channel = data.get("channel", "COPY")
+    reason = clean_text(data.get("reason", "EXPIRING"), 30)
+    if member_id is not None and not is_sql_int(member_id):
+        return error_response("회원 정보가 올바르지 않아요.", 400)
+    if channel not in CONTACT_CHANNELS:
+        return error_response("연락 방법이 올바르지 않아요.", 400)
+    if not reason:
+        return error_response("연락 사유는 줄바꿈 없이 1~30자로 보내 주세요.", 400)
     if member_id:
         conn = get_conn()
         if not get_owned(conn, "members", member_id, g.studio["id"]):
@@ -2874,7 +2951,7 @@ def log_contact():
             return jsonify({"error": "회원을 찾을 수 없어요."}), 404
         conn.execute(
             "INSERT INTO contact_logs (member_id, channel, reason, sent_at) VALUES (?, ?, ?, ?)",
-            (member_id, data.get("channel", "COPY"), data.get("reason", "EXPIRING"), datetime.now().isoformat(timespec="seconds")),
+            (member_id, channel, reason, datetime.now().isoformat(timespec="seconds")),
         )
         conn.commit()
         conn.close()

@@ -760,6 +760,26 @@ def input_rules_check(ca):
           (not_json.data, missing.data, wrong_method.data, static_missing.data[:60]))
 
 
+def studio_input_check(ca):
+    studio = lambda: call(ca, "GET", "/api/studio", "studio-a")[1]
+    before = studio()
+    sets = [{"bank_account": "계좌는 문의 <b>"}, {"kakaopay_url": "http://qr.kakaopay.com/x"}, {"kakaopay_url": "https://evil.example/pay"},
+            {"remind_days": 99}, {"remind_days": True}, {"remind_count": -1}, {"phone": "전화는 카톡으로"}, {"name": "가" * 61}, {"closed_dates": "내일"}]
+    bad = [call(ca, "POST", "/api/studio", "studio-a", body)[0] for body in sets]
+    bad += [call(ca, "POST", "/api/contact", "studio-a", {"member_id": 1, "channel": {"a": 1}})[0],
+            call(ca, "GET", "/api/schedule?month=2026-13", "studio-a")[0], call(ca, "GET", "/api/history?month=abc", "studio-a")[0]]
+    check("강사 입력의 글자 계좌번호·http 카카오페이 링크·범위 밖 임박 기준·객체 channel·잘못된 month는 400이고 저장되지 않는다",
+          bad == [400] * 12 and studio() == before, (bad, studio() == before))
+
+    ok = call(ca, "POST", "/api/studio", "studio-a", {"phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
+    seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})
+    got = studio()
+    call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "bank_name": "", "bank_account": "", "bank_holder": "", "kakaopay_url": ""})
+    check("대표 연락처·계좌번호는 어떤 형식으로 보내도 숫자만 저장되고 계좌 안내가 그 값으로 만들어진다",
+          ok[0] == 200 and ok[1]["phone"] == "01090902222" and ok[1]["bank_account"] == "110123456789" and ok[1]["bank_info"] == "카카오뱅크 110123456789 (김고요)"
+          and seoul[0] == 200 and got["phone"] == "021234567", (ok, seoul[0], got["phone"]))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -804,8 +824,8 @@ def studio_contact_check(ca):
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "phone_public": True})
     no_phone = public()
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "010-9090-1111", "phone_public": False, "hold_guide": ""})
-    check("스튜디오 연락처는 공개로 켠 뒤에만 공개 응답에 실린다", "phone" not in hidden and shown["phone"] == "010-9090-1111" and shown["hold_guide"] == "1회 최대 2주"
-          and too_long == 400 and bad_types == [400] * 4 and still_public == "010-9090-1111" and "phone" not in no_phone, (hidden, shown, too_long, bad_types, still_public, no_phone))
+    check("스튜디오 연락처는 공개로 켠 뒤에만 공개 응답에 실린다", "phone" not in hidden and shown["phone"] == "01090901111" and shown["hold_guide"] == "1회 최대 2주"
+          and too_long == 400 and bad_types == [400] * 4 and still_public == "01090901111" and "phone" not in no_phone, (hidden, shown, too_long, bad_types, still_public, no_phone))
 
 
 def concurrent_approval_check():
@@ -1064,6 +1084,7 @@ def main():
     member_edit_check(ca)
     checkin_identity_check(ca)
     input_rules_check(ca)
+    studio_input_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

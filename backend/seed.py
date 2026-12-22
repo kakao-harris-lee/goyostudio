@@ -100,7 +100,7 @@ def seed_demo_data(force=False):
     msg_soft = get_default_template_body("CARE_OVERDUE", "soft")
     msg_plain = get_default_template_body("CARE_OVERDUE", "plain")
     bank_name = "카카오뱅크"
-    bank_account = "3333-00-0000000"
+    bank_account = "3333000000000"
     bank_holder = "김고요"
     bank_info = f"{bank_name} {bank_account} ({bank_holder})"
     studio_guide = "제주시 고요로 12, 2층 (건물 뒤 무료 주차 3대) · 편한 운동복과 개인 물 챙겨 5분 전 도착 부탁드려요."
@@ -117,7 +117,7 @@ def seed_demo_data(force=False):
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         """,
         (
-            "goyo-jeju", "고요 필라테스", "원장님", "필라테스,요가,바레", "010-0000-0000", studio_guide,
+            "goyo-jeju", "고요 필라테스", "원장님", "필라테스,요가,바레", "01000000000", studio_guide,
             7, 7, 2,
             bank_info, bank_name, bank_account, bank_holder, 1, "",
             renewal_guide, msg_soft, msg_plain, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
