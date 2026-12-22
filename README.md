@@ -46,7 +46,7 @@ python app.py
 - 수강생 QR 출석: `http://localhost:8000/?mode=qr&studio=<스튜디오 코드>`
 - **1회 체험 신청:** `http://localhost:8000/?mode=trial&studio=<스튜디오 코드>`
 - 신규 회원 등록 카드: `http://localhost:8000/?mode=register&studio=<스튜디오 코드>`
-- 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 코드+비밀번호 로그인)
+- 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 이메일+비밀번호 로그인)
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
 ### 스키마 변경
@@ -58,7 +58,8 @@ python app.py
 - 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요.
 - 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
 - 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
-- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)·`verify_channel`(`https://` 300자 이하)을 필수로 받습니다.
+- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)을 필수로, `verify_channels`(`https://` 링크 배열, 링크마다 300자 이하, 최대 6개)를 선택으로 받아 `studios.verify_channel`에 줄바꿈으로 구분해 저장합니다.
+- 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.
 - 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
 - 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
 - 스키마 파일은 주석·공백만 바뀌어도 해시 값이 달라져 기존 DB로는 시작이 멈춥니다.
@@ -81,13 +82,14 @@ python app.py
 프로세스 메모리 방식이라 서버를 재시작하면 초기화되고, 프로세스를 여러 개 띄우면 프로세스마다 따로 셉니다.
 
 ### 운영자 명령
-강사가 개설 때 남긴 휴대폰·공개 채널로 본인임을 확인한 뒤 실행합니다. 관리 화면은 없습니다.
+강사가 개설 때 남긴 휴대폰과 공개 채널(없을 수 있음)로 본인임을 확인한 뒤 실행합니다. 관리 화면은 없습니다.
 ```bash
 cd backend
-python manage.py list [--status PENDING|VERIFIED|SUSPENDED]   # 코드·이름·상태·강사 휴대폰·공개 채널·개설일
+python manage.py list [--status PENDING|VERIFIED|SUSPENDED]   # 코드·이름·상태·로그인 이메일·강사 휴대폰·공개 채널(없으면 -)·개설일
 python manage.py approve <코드>          # VERIFIED로 승인(정지된 스튜디오 복구도 같은 명령)
 python manage.py suspend <코드>          # SUSPENDED로 공개 중지
 python manage.py reset-password <코드>   # 임시 비밀번호를 한 번 출력하고, 기존 로그인은 모두 풀림
+python manage.py set-email <코드> <이메일>  # 로그인 이메일을 바꿈(개설 때 잘못 넣은 경우). 다른 스튜디오가 쓰는 이메일은 거절
 python manage.py reports [<코드>]        # 기한 지난 신고를 먼저 지우고, 접수 시각·스튜디오 코드·처리 여부(처리 날짜 또는 미처리)·사유(최근 순)
 python manage.py resolve-reports <코드>  # 실행 시점의 그 스튜디오 미처리 신고 전부에 처리 시각을 찍고 건수를 출력(`reports`로 읽은 직후에 실행)
 python manage.py purge-reports           # 처리 90일 또는 접수 1년이 지난 신고를 지우고 건수를 출력(매일 실행용)
@@ -136,7 +138,7 @@ cd backend && python smoke.py
 - 입력 규칙: 회원·등록 카드·체험 신청의 연락처는 휴대폰 번호(`+82 10-…`도 받음)만 받아 숫자만 저장하고(`01012345678`), 중복·본인 확인 비교도 같은 형식으로 합니다. 보이지 않는 서식 문자(제로 너비 공백·방향 제어 등, 결합 이모지용 U+200D만 제외)는 거절하지 않고 저장 전에 지웁니다. 이름·입금자명은 줄바꿈 없이 1~30자, 메모는 300자, 등록 카드의 비상 연락처의 관계는 20자 이하, 번호는 전화번호(숫자 9~11자리, 유선 포함, 빈 값 허용)이며 넘거나 틀리면 자르지 않고 400과 어느 항목이 틀렸는지 알려 줍니다. `class_id`는 정수 또는 `null`, `class_id_explicit`는 불리언만 받습니다. 등록 카드 연락처에 글자가 섞이면(숫자·공백·`()+.-` 외) 400입니다. 스튜디오 개설에서 강사 호칭을 빈 값으로 보내면 400이고(안 보내면 `원장님`), 안내 문구(`msg_soft`·`msg_plain`)는 빈 값으로 저장할 수 없습니다. 본문이 JSON 객체가 아니거나 없는 경로·허용하지 않는 메서드·서버 오류는 `/api/` 아래에서 모두 `{"error": "한국어 메시지"}` JSON입니다. 형식 오류 400은 본인 확인 실패로 세지 않습니다.
 - 강사 입력 규칙(`POST /api/studio`·`/api/studios`, 보내지 않은 항목은 그대로 두고 틀리면 저장 없이 400): 스튜디오 이름 1~60자, 강사 호칭 1~30자(빈 값 불가), 종목 60자, 위치·주차·복장 안내 500자, 연장 기준 안내 300자, 은행 20자, 예금주 30자, 안내 문구(`msg_soft`·`msg_plain`) 1~1000자. 대표 연락처는 `0`으로 시작하는 9~11자리(`+82`는 국내 형식으로)로 숫자만, 계좌번호는 7~16자리로 숫자만 저장하며 비워 둘 수 있습니다. 카카오페이 링크는 비우거나 `https://qr.kakaopay.com/`·`https://link.kakaopay.com/`으로 시작해야 합니다. 임박 기준 일수 0~60, 임박 기준 횟수 0~50, 유예 일수 0~365는 정수만 받고, 토스 버튼·연락처 공개는 불리언만, 휴무일은 `YYYY-MM-DD`를 쉼표로 이어 보냅니다(틀린 항목이 있으면 400). 수업명 1~40자, 템플릿 제목 1~40자·본문 1~1000자·말투 `soft`/`plain`, 연락 기록 `channel`은 `SMS`/`SHARE`/`COPY`, `month`는 실제 `YYYY-MM`입니다.
 - 저장 형식이 바뀌었으므로 기존 `backend/goyo.db`는 지우고 새로 만드세요.
-- 로그인은 스튜디오 코드 기준 5회 실패 시 5분 잠금(429, IP를 바꿔도 같음)이며, 비밀번호가 맞은 브라우저는 기기 쿠키(`goyo_dev_<스튜디오 id>`, 180일, 비밀번호가 바뀌면 무효)로 자기만의 카운터를 써서 코드를 아는 다른 사람의 실패에 막히지 않습니다. 또한 계좌 변경·비밀번호 변경의 현재 비밀번호 실패도 같은 횟수에 더해지며 잠긴 동안 두 경로도 429입니다. 송금 받는 곳(은행·계좌·예금주·계좌 안내·카카오페이 링크)이 바뀌는 `POST /api/studio`는 본문의 `current_password`가 없거나 틀리면 403 `PASSWORD_REQUIRED`이고 계좌번호가 있으면 예금주가 필수입니다. 개설은 IP당 시간당 5건(429)이며 프로세스 메모리로 관리합니다.
+- 로그인은 이메일 기준 5회 실패 시 5분 잠금(429, IP를 바꿔도 같음)이며, 비밀번호가 맞은 브라우저는 기기 쿠키(`goyo_dev_<스튜디오 id>`, 180일, 비밀번호가 바뀌면 무효)로 자기만의 카운터를 써서 이메일을 아는 다른 사람의 실패에 막히지 않습니다. 또한 계좌 변경·비밀번호 변경의 현재 비밀번호 실패도 같은 횟수에 더해지며 잠긴 동안 두 경로도 429입니다. 송금 받는 곳(은행·계좌·예금주·계좌 안내·카카오페이 링크)이 바뀌는 `POST /api/studio`는 본문의 `current_password`가 없거나 틀리면 403 `PASSWORD_REQUIRED`이고 계좌번호가 있으면 예금주가 필수입니다. 개설은 IP당 시간당 5건(429, 이메일 중복으로 거절된 시도도 셈)이며 프로세스 메모리로 관리합니다.
 
 ## 배포 메모 (v5 참고)
 - 도메인은 `goyostudio.kr`입니다. 스튜디오 주소는 `https://goyostudio.kr/<스튜디오 코드>/` 형태로 정했고 아직 구현 전입니다(`docs/04_launch_readiness.md` 3.6).

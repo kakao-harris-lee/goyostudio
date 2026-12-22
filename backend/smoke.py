@@ -21,7 +21,7 @@ import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goy
 RESULTS = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
-OWNER = {"owner_phone": "010-1234-5678", "verify_channel": "https://www.instagram.com/goyo_studio"}
+OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"]}
 
 
 def check(name, ok, detail=""):
@@ -46,9 +46,13 @@ def new_client():
     return goyo.app.test_client()
 
 
+def email_of(code):
+    return f"{code}@example.com"
+
+
 def create_studio(code, name):
     client = new_client()
-    status, data = call(client, "POST", "/api/studios", body={"name": name, "code": code, "password": "pass-1234-ok", **OWNER})
+    status, data = call(client, "POST", "/api/studios", body={"name": name, "code": code, "password": "pass-1234-ok", "owner_email": email_of(code), **OWNER})
     return client, status, data
 
 
@@ -1222,7 +1226,7 @@ def studio_status_check():
             "in_search": bool(found), "verified": pub["verified"],
             "payee_in_public": bool(pub["bank_account"] or pub["bank_info"] or pub["kakaopay_url"]),
             "toss_in_renewal": bool(renewal.get("toss_deeplink")),
-            "private_fields": {"owner_phone", "verify_channel", "status"} & set(pub),
+            "private_fields": {"owner_email", "owner_phone", "verify_channel", "status"} & set(pub),
         }
 
     closed = dict(in_search=False, verified=False, payee_in_public=False, toss_in_renewal=False, private_fields=set())
@@ -1237,25 +1241,46 @@ def studio_status_check():
           (st, initial, before, opened, suspended, own.get("status")))
 
     goyo.SIGNUP_LOG.clear()
-    base = {"name": "검사", "password": "pass-1234-ok", **OWNER}
+    base = {"name": "검사", "password": "pass-1234-ok", "owner_email": email_of("chk"), **OWNER}
     bodies = [
         {**base, "code": "chk-a", "owner_phone": "02-123-4567"}, {**base, "code": "chk-b", "owner_phone": ""},
-        {**base, "code": "chk-c", "verify_channel": "http://instagram.com/x"}, {**base, "code": "chk-d", "verify_channel": "https://x.kr/" + "a" * 300},
+        {**base, "code": "chk-c", "verify_channels": ["http://instagram.com/x"]}, {**base, "code": "chk-d", "verify_channels": ["https://x.kr/" + "a" * 300]},
+        {**base, "code": "chk-e", "verify_channels": "https://x.kr/a"}, {**base, "code": "chk-f", "verify_channels": ["https://x.kr/a"] * 7},
+        {**base, "code": "chk-g", "verify_channels": ["https://x.kr/\u202egpj"]},
+        {**{k: v for k, v in base.items() if k != "owner_email"}, "code": "chk-h"}, {**base, "code": "chk-i", "owner_email": "no-at-sign.example.com"},
+        {**base, "code": "chk-k", "owner_email": "a@b.com."}, {**base, "code": "chk-l", "owner_email": "a\u3164@b.com"},
     ]
     bad = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in bodies]
     conn = database.get_conn(); made = conn.execute("SELECT COUNT(*) FROM studios WHERE code LIKE 'chk-%'").fetchone()[0]
     saved = conn.execute("SELECT owner_phone FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
-    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 휴대폰은 숫자만 저장",
-          bad == [400] * 4 and made == 0 and tuple(saved) == ("01012345678",), (bad, made, tuple(saved)))
+    links = ["https://www.instagram.com/goyo_studio", "https://naver.me/abc123"]
+    none_body = {k: v for k, v in base.items() if k != "verify_channels"}
+    good = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in ({**none_body, "code": "chk-none"}, {**base, "code": "chk-two", "verify_channels": links, "owner_email": " Chk-Two@Example.COM "})]
+    counted = lambda: sum(map(len, goyo.SIGNUP_LOG.values()))
+    n0 = counted()
+    taken = call(new_client(), "POST", "/api/studios", body={**base, "code": "chk-j", "owner_email": email_of("CHK-TWO")})[0]
+    n1 = counted()
+    used_code = [call(new_client(), "POST", "/api/studios", body={**base, "code": "chk-two", "owner_email": email_of(x)}) for x in ("chk-unused", "chk-two")]
+    added = n1 - n0, counted() - n1
+    conn = database.get_conn(); stored = [r[0] for r in conn.execute("SELECT verify_channel FROM studios WHERE code IN ('chk-none', 'chk-two') ORDER BY code")]
+    stored_email = conn.execute("SELECT owner_email FROM studios WHERE code='chk-two'").fetchone()[0]; conn.close()
+    check("개설 입력 검사: 휴대폰·공개 채널·이메일이 틀리면 400이고 스튜디오가 생기지 않으며, 채널은 없거나 여러 개여도 되고, 휴대폰은 숫자만·이메일은 소문자로 저장하며 이미 쓰는 이메일은 409, 이미 쓰는 코드는 이메일 가입 여부와 무관하게 같은 409, 개설 한도에는 이메일 409만 한 번 셈",
+          bad == [400] * 11 and made == 0 and tuple(saved) == ("01012345678",) and good == [201, 201] and stored == ["", "\n".join(links)]
+          and stored_email == email_of("chk-two") and taken == 409 and used_code[0] == used_code[1] and used_code[0][0] == 409 and added == (1, 0),
+          (bad, made, tuple(saved), good, stored, stored_email, taken, used_code, added))
 
-    login = lambda pw: call(new_client(), "POST", "/api/auth/login", body={"code": "pending-yoga", "password": pw})[0]
+    login = lambda pw, email=email_of("pending-yoga"): call(new_client(), "POST", "/api/auth/login", body={"email": email, "password": pw})[0]
     code, out = run_manage("reset-password", "pending-yoga")
     temp = out.rsplit(": ", 1)[-1].strip()
     demo = run_manage("reset-password", DEMO)[0], run_manage("suspend", DEMO)[0]
     missing = run_manage("approve", "no-such-code")[0]
-    check("reset-password: 옛 비밀번호 로그인 실패·옛 세션 401·임시 비밀번호 로그인 성공, 데모·없는 코드는 종료 코드 1",
-          code == 0 and login("pass-1234-ok") == 401 and call(cp, "GET", "/api/studio", "pending-yoga")[0] == 401 and login(temp) == 200 and demo == (1, 1) and missing == 1,
-          (code, demo, missing))
+    reset_logins = login("pass-1234-ok"), login(temp)
+    changed = run_manage("set-email", "pending-yoga", "Fixed@Example.com")[0]
+    email_logins = login(temp), login(temp, "fixed@example.com")
+    check("reset-password: 옛 비밀번호 로그인 실패·옛 세션 401·임시 비밀번호 로그인 성공, 데모·없는 코드는 종료 코드 1, set-email 뒤에는 새 이메일로만 로그인",
+          code == 0 and reset_logins == (401, 200) and call(cp, "GET", "/api/studio", "pending-yoga")[0] == 401 and demo == (1, 1) and missing == 1
+          and changed == 0 and email_logins == (401, 200),
+          (code, reset_logins, demo, missing, changed, email_logins))
 
 
 def closed_studio_check():
@@ -1305,7 +1330,7 @@ def owner_protection_check(demo_client):
           (none, wrong, unchanged, right, same, other, no_holder, demo, bank()))
 
     def login(code, password, n):
-        return new_client().post("/api/auth/login", json={"code": code, "password": password}, environ_overrides={"REMOTE_ADDR": f"10.1.0.{n}"}).status_code
+        return new_client().post("/api/auth/login", json={"email": email_of(code), "password": password}, environ_overrides={"REMOTE_ADDR": f"10.1.0.{n}"}).status_code
 
     goyo.SIGNUP_LOG.clear()
     create_studio("lock-a", "잠금에이"); create_studio("lock-b", "잠금비")
@@ -1322,7 +1347,7 @@ def owner_protection_check(demo_client):
     pw_wrong = call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": "nope-nope", "new_password": "brand-new-pass"})[0]
     paths = (login("lock-c", pw, 99), call(cc, "POST", "/api/studio", "lock-c", {**mine, "current_password": pw})[0],
              call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": pw, "new_password": "brand-new-pass"})[0], call(cc, "GET", "/api/dashboard", "lock-c")[0])
-    check("로그인 잠금은 스튜디오 코드 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
+    check("로그인 잠금은 이메일 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
           fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200), (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
     goyo.LOGIN_FAILS.clear()
 
@@ -1333,14 +1358,14 @@ def owner_protection_check(demo_client):
     goyo.LOGIN_FAILS.clear()
     def trusted(code):
         client = new_client()
-        call(client, "POST", "/api/auth/login", body={"code": code, "password": pw})
+        call(client, "POST", "/api/auth/login", body={"email": email_of(code), "password": pw})
         return client
-    wrong_login = lambda client, code, n: client.post("/api/auth/login", json={"code": code, "password": "wrong-password"}, environ_overrides={"REMOTE_ADDR": f"10.2.0.{n}"}).status_code
+    wrong_login = lambda client, code, n: client.post("/api/auth/login", json={"email": email_of(code), "password": "wrong-password"}, environ_overrides={"REMOTE_ADDR": f"10.2.0.{n}"}).status_code
     for n in range(5):
         wrong_login(new_client(), "dev-a", n)
     stranger = login("dev-a", pw, 90)
     ta = devs["dev-a"]
-    a_login = call(ta, "POST", "/api/auth/login", body={"code": "dev-a", "password": pw})[0]
+    a_login = call(ta, "POST", "/api/auth/login", body={"email": email_of("dev-a"), "password": pw})[0]
     a_bank = call(ta, "POST", "/api/studio", "dev-a", {**mine, "current_password": pw})[0]
     a_pw = call(ta, "POST", "/api/auth/password", "dev-a", {"current_password": pw, "new_password": "brand-new-pass"})[0]
     tb = trusted("dev-b")
@@ -1354,19 +1379,19 @@ def owner_protection_check(demo_client):
     for n in range(5):
         wrong_login(stale, "dev-c", n)
     c_stranger = login("dev-c", "brand-new-pass", 92)
-    c_keys = [k for k in goyo.LOGIN_FAILS if "dev-c" in k]
+    c_keys = [k for k in goyo.LOGIN_FAILS if "dev-c" in str(k)]
     forged = new_client(); forged.set_cookie(device_cookie("dev-d"), "forgednonce.0123456789abcdef")
     for n in range(3):
         wrong_login(forged, "dev-d", n)
-    d_keys = [k for k in goyo.LOGIN_FAILS if "dev-d" in k]
-    d_counted = goyo.LOGIN_FAILS["dev-d"][0]
+    d_keys = [k for k in goyo.LOGIN_FAILS if "dev-d" in str(k)]
+    d_counted = goyo.LOGIN_FAILS[email_of("dev-d")][0]
     odd = new_client(); odd.set_cookie(device_cookie("dev-d"), "nonce.서명")
     d_odd = wrong_login(odd, "dev-d", 4)
-    call(devs["dev-d"], "POST", "/api/auth/login", body={"code": "dev-d", "password": pw})
-    d_after_trusted = goyo.LOGIN_FAILS.get("dev-d", (0,))[0]
+    call(devs["dev-d"], "POST", "/api/auth/login", body={"email": email_of("dev-d"), "password": pw})
+    d_after_trusted = goyo.LOGIN_FAILS.get(email_of("dev-d"), (0,))[0]
     login("dev-d", pw, 93)
     te = devs["dev-e"]
-    e_key = ("dev-e", te.get_cookie(device_cookie("dev-e")).value.split(".")[0])
+    e_key = (email_of("dev-e"), te.get_cookie(device_cookie("dev-e")).value.split(".")[0])
     e_count = lambda: goyo.LOGIN_FAILS.get(e_key, (0,))[0]
     bad_bank = {**mine, "current_password": "nope-nope"}
     for _ in range(2):
@@ -1381,8 +1406,8 @@ def owner_protection_check(demo_client):
     e_pw_reset = e_key not in goyo.LOGIN_FAILS
     check("기기 쿠키: 쿠키 있는 브라우저는 낯선 브라우저가 잠가도 로그인·계좌 변경·비밀번호 변경이 되고, 자기가 5번 틀리면 그 브라우저만 잠김",
           (stranger, a_login, a_bank, a_pw) == (429, 200, 200, 200) and b_fails == [401] * 5 and b_locked == 429 and b_stranger == 200, (stranger, a_login, a_bank, a_pw, b_fails, b_locked, b_stranger))
-    check("기기 쿠키: 비밀번호를 바꾸면 예전 쿠키는 무효라 코드 카운터로 세고, 서명을 꾸민 쿠키도 코드 카운터로만 센다(새 키를 만들지 않음). 성공은 자기 카운터만 지우고, 계좌 변경·비밀번호 변경의 틀린 비밀번호도 쿠키 키로 세어졌다가 성공하면 지워진다",
-          c_stranger == 429 and c_keys == ["dev-c"] and d_keys == ["dev-d"] and d_counted == 3 and d_odd == 401 and d_after_trusted == 4 and "dev-d" not in goyo.LOGIN_FAILS
+    check("기기 쿠키: 비밀번호를 바꾸면 예전 쿠키는 무효라 이메일 카운터로 세고, 서명을 꾸민 쿠키도 이메일 카운터로만 센다(새 키를 만들지 않음). 성공은 자기 카운터만 지우고, 계좌 변경·비밀번호 변경의 틀린 비밀번호도 쿠키 키로 세어졌다가 성공하면 지워진다",
+          c_stranger == 429 and c_keys == [email_of("dev-c")] and d_keys == [email_of("dev-d")] and d_counted == 3 and d_odd == 401 and d_after_trusted == 4 and email_of("dev-d") not in goyo.LOGIN_FAILS
           and (e_wrong, e_bank_reset, e_pw_wrong, e_pw_reset) == (3, True, 1, True),
           (c_stranger, c_keys, d_keys, d_counted, d_odd, d_after_trusted, e_wrong, e_bank_reset, e_pw_wrong, e_pw_reset))
     goyo.LOGIN_FAILS.clear()
@@ -1447,7 +1472,7 @@ def main():
           [p["title"] for p in prods_a] == [p[0] for p in database.DEFAULT_PASS_PRODUCTS]
           and len(dash_a["products"]) == 5 and not ({p["id"] for p in prods_a} & {p["id"] for p in call(cb, "GET", "/api/public/products", "studio-b")[1]}), prods_a)
     check("개설 201 + 공개 스튜디오 응답에 password_hash 없음", st_a == 201 and data_a["ok"] and "password_hash" not in data_a["studio"], data_a)
-    dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok", **OWNER})
+    dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok", "owner_email": email_of("dup"), **OWNER})
     bad = [call(new_client(), "POST", "/api/studios", body={"name": "x", "code": cd, "password": pw})[0]
            for cd, pw in (("AB", "pass-1234-ok"), ("Has_Upper", "pass-1234-ok"), ("admin", "pass-1234-ok"), ("goyo-jeju", "pass-1234-ok"), ("short-pw", "1234567"))]
     check("개설 중복 코드 409, 형식·예약어·짧은 비밀번호 400", dup_status == 409 and bad == [400] * 5, (dup_status, bad))
@@ -1603,27 +1628,28 @@ def main():
 
     goyo.LOGIN_FAILS.clear()
     lock = new_client()
-    wrong = [call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "wrong-password"})[0] for _ in range(5)]
-    locked = call(lock, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})[0]
+    wrong = [call(lock, "POST", "/api/auth/login", body={"email": email_of("studio-a"), "password": "wrong-password"})[0] for _ in range(5)]
+    locked = call(lock, "POST", "/api/auth/login", body={"email": email_of("studio-a"), "password": "pass-1234-ok"})[0]
     goyo.LOGIN_FAILS.clear()
-    junk = [call(lock, "POST", "/api/auth/login", body={"code": "x" * 500, "password": "wrong-password"})[0] for _ in range(6)]
-    check("로그인 5회 실패 뒤 올바른 비밀번호도 429, 코드 형식이 아닌 문자열의 실패는 세지 않는다(6번 실패해도 401·기록 없음)",
+    junk = [call(lock, "POST", "/api/auth/login", body={"email": "x" * 500, "password": "wrong-password"})[0] for _ in range(6)]
+    check("로그인 5회 실패 뒤 올바른 비밀번호도 429, 이메일 형식이 아닌 문자열의 실패는 세지 않는다(6번 실패해도 401·기록 없음)",
           wrong == [401] * 5 and locked == 429 and junk == [401] * 6 and not goyo.LOGIN_FAILS, (wrong, locked, junk, goyo.LOGIN_FAILS))
     goyo.LOGIN_FAILS.clear()
 
     c2 = new_client()
-    ok_status, _ = call(c2, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})
+    by_code = call(c2, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})[0]
+    ok_status, _ = call(c2, "POST", "/api/auth/login", body={"email": "Studio-A@Example.COM", "password": "pass-1234-ok"})
     me1 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
     call(c2, "POST", "/api/auth/logout")
     me2 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
     demo_me = call(new_client(), "GET", "/api/auth/me", DEMO)[1]
-    check("로그인 → me 인증됨 → 로그아웃 → 미인증, 데모는 항상 인증", ok_status == 200 and me1["authenticated"] and not me2["authenticated"] and demo_me == {"authenticated": True, "is_demo": True}, (me1, me2, demo_me))
+    check("이메일(대소문자 무관)로 로그인 → me 인증됨 → 로그아웃 → 미인증, 스튜디오 코드로는 로그인 불가, 데모는 항상 인증", by_code == 401 and ok_status == 200 and me1["authenticated"] and not me2["authenticated"] and demo_me == {"authenticated": True, "is_demo": True}, (by_code, me1, me2, demo_me))
 
     pw_wrong = call(ca, "POST", "/api/auth/password", "studio-a", {"current_password": "nope", "new_password": "brand-new-pass"})[0]
     other = new_client()
-    call(other, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})
+    call(other, "POST", "/api/auth/login", body={"email": email_of("studio-a"), "password": "pass-1234-ok"})
     pw_ok = call(ca, "POST", "/api/auth/password", "studio-a", {"current_password": "pass-1234-ok", "new_password": "brand-new-pass"})[0]
-    relogin = call(new_client(), "POST", "/api/auth/login", body={"code": "studio-a", "password": "brand-new-pass"})[0]
+    relogin = call(new_client(), "POST", "/api/auth/login", body={"email": email_of("studio-a"), "password": "brand-new-pass"})[0]
     same_ok = call(ca, "GET", "/api/dashboard", "studio-a")[0]
     other_out = call(other, "GET", "/api/dashboard", "studio-a")[0]
     demo_pw = call(demo_client, "POST", "/api/auth/password", DEMO, {"current_password": "x", "new_password": "brand-new-pass"})[0]
@@ -1631,7 +1657,7 @@ def main():
           (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw) == (400, 200, 200, 200, 401, 403), (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw))
 
     goyo.SIGNUP_LOG.clear()
-    made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok", **OWNER})[0] for i in range(6)]
+    made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok", "owner_email": email_of(f"burst-{i}"), **OWNER})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
     pass_lookup_check(ca, cb)

@@ -1,10 +1,11 @@
 import argparse
 import secrets
+import sqlite3
 import sys
 
 from werkzeug.security import generate_password_hash
 
-from database import get_conn, now_kst, purge_expired_reports
+from database import get_conn, normalize_email, now_kst, purge_expired_reports
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
 
@@ -19,12 +20,12 @@ def find_studio(conn, code):
 def list_studios(status=None):
     conn = get_conn()
     rows = conn.execute(
-        "SELECT code, name, status, owner_phone, verify_channel, created_at FROM studios WHERE is_demo=0 AND (? IS NULL OR status=?) ORDER BY id",
+        "SELECT code, name, status, owner_email, owner_phone, verify_channel, created_at FROM studios WHERE is_demo=0 AND (? IS NULL OR status=?) ORDER BY id",
         (status, status),
     ).fetchall()
     conn.close()
     for r in rows:
-        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], r["verify_channel"], str(r["created_at"])[:10])))
+        print("\t".join((r["code"], r["name"], r["status"], r["owner_email"] or "-", r["owner_phone"], " ".join(r["verify_channel"].split()) or "-", str(r["created_at"])[:10])))
     return 0
 
 
@@ -101,6 +102,32 @@ def reset_password(code):
     return 0
 
 
+def set_email(code, email):
+    normalized = normalize_email(email)
+    if not normalized:
+        print("이메일은 name@example.com 형식의 영문 주소여야 해요.", file=sys.stderr)
+        return 1
+    conn = get_conn()
+    studio = find_studio(conn, code)
+    if not studio:
+        conn.close()
+        return 1
+    if studio["is_demo"]:
+        conn.close()
+        print("데모 스튜디오는 로그인이 없어요.", file=sys.stderr)
+        return 1
+    try:
+        conn.execute("UPDATE studios SET owner_email=? WHERE id=?", (normalized, studio["id"]))
+    except sqlite3.IntegrityError:
+        conn.close()
+        print("다른 스튜디오가 이미 쓰는 이메일이에요.", file=sys.stderr)
+        return 1
+    conn.commit()
+    conn.close()
+    print(f"{code} 로그인 이메일: {normalized}")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="고요 스튜디오 운영자 명령")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -108,6 +135,9 @@ def main(argv=None):
     p_list.add_argument("--status", choices=STATUSES)
     for name, help_text in (("approve", "승인(정지 복구 포함)"), ("suspend", "공개 중지"), ("reset-password", "임시 비밀번호 발급")):
         sub.add_parser(name, help=help_text).add_argument("code")
+    p_email = sub.add_parser("set-email", help="로그인 이메일 바꾸기(전화로 본인 확인 후)")
+    p_email.add_argument("code")
+    p_email.add_argument("email")
     sub.add_parser("reports", help="신고 목록(최근 순)").add_argument("code", nargs="?")
     sub.add_parser("resolve-reports", help="실행 시점의 미처리 신고를 모두 처리됨으로 표시(reports로 읽은 직후에 실행)").add_argument("code")
     sub.add_parser("purge-reports", help="기한 지난 신고 삭제(처리 90일·접수 1년)")
@@ -124,6 +154,8 @@ def main(argv=None):
         return set_status(args.code, "VERIFIED")
     if args.cmd == "suspend":
         return set_status(args.code, "SUSPENDED")
+    if args.cmd == "set-email":
+        return set_email(args.code, args.email)
     return reset_password(args.code)
 
 

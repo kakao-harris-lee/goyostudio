@@ -11,7 +11,7 @@ from functools import wraps
 from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_conn as open_conn, init_db, now_kst, seed_default_products, today_kst
+from database import get_conn as open_conn, init_db, normalize_email, now_kst, seed_default_products, today_kst
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -122,6 +122,8 @@ LOGIN_LOCK_SEC = 300
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
+# 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
+DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(16))
 INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
 INTRO_LINK_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f/?#]+[^\s\x00-\x1f\x7f]*$")
 INTRO_LINK_KEYS = ("link_instagram", "link_kakao", "link_map")
@@ -149,6 +151,7 @@ SEARCH_LIMIT = 30
 SEARCH_WINDOW_SEC = 60
 VERIFY_LOCK_MESSAGE = "확인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요."
 TOO_MANY_MESSAGE = "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
+SIGNUP_LIMIT_MESSAGE = "스튜디오 개설 요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
 
 OWNED_ROW_SQL = {
     "classes": "SELECT * FROM classes WHERE id=? AND studio_id=?",
@@ -423,9 +426,9 @@ def device_nonce(studio):
     return None
 
 
-def login_fail_key(studio, code):
+def login_fail_key(studio, email):
     nonce = device_nonce(studio)
-    return (code, nonce) if nonce else code
+    return (email, nonce) if nonce else email
 
 
 def issue_device_cookie(response, studio):
@@ -511,18 +514,18 @@ CLOSED_STUDIO_MESSAGE = "스튜디오 확인이 끝난 뒤에 신청할 수 있�
 LOGIN_LOCKED_MESSAGE = "로그인 시도가 너무 많아요. 5분 뒤에 다시 시도해 주세요."
 
 
-def login_locked(code):
-    return LOGIN_FAILS.get(code, (0, 0, 0))[1] > time.time()
+def login_locked(key):
+    return LOGIN_FAILS.get(key, (0, 0, 0))[1] > time.time()
 
 
-def note_login_failure(code):
+def note_login_failure(key):
     now = time.time()
     if len(LOGIN_FAILS) > 1000:
         for k in [k for k, (_, until, last) in list(LOGIN_FAILS.items()) if until <= now and now - last >= LOGIN_LOCK_SEC]:
             del LOGIN_FAILS[k]
-    fails, until, _ = LOGIN_FAILS.get(code, (0, 0, 0))
+    fails, until, _ = LOGIN_FAILS.get(key, (0, 0, 0))
     fails = 1 if until and until <= now else fails + 1
-    LOGIN_FAILS[code] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0, now)
+    LOGIN_FAILS[key] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0, now)
 
 
 def verified_studio_only(fn):
@@ -879,10 +882,8 @@ def create_studio():
     instructor_name = clean_text(data.get("instructor_name", "원장님"), 30)
 
     now = time.time()
-    recent = [t for t in SIGNUP_LOG.get(client_ip(), []) if now - t < 3600]
-    SIGNUP_LOG[client_ip()] = recent
-    if len(recent) >= SIGNUP_MAX_PER_HOUR:
-        return error_response("스튜디오 개설 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.", 429)
+    if len([t for t in SIGNUP_LOG.get(client_ip(), []) if now - t < 3600]) >= SIGNUP_MAX_PER_HOUR:
+        return error_response(SIGNUP_LIMIT_MESSAGE, 429)
 
     if not name:
         return error_response("스튜디오 이름을 줄바꿈 없이 1~60자로 입력해 주세요.", 400)
@@ -893,37 +894,55 @@ def create_studio():
     code = code.strip()
     if code in RESERVED_CODES:
         return error_response("사용할 수 없는 스튜디오 코드예요.", 400)
+    owner_email = normalize_email(data.get("owner_email"))
+    if not owner_email:
+        return error_response("로그인에 쓸 이메일을 name@example.com 형식의 영문 주소로 입력해 주세요.", 400)
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_LEN or len(password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
     owner_phone = normalize_mobile(data.get("owner_phone"))
     if not owner_phone:
         return error_response("강사 휴대폰 번호를 010으로 시작하는 번호로 입력해 주세요.", 400)
-    verify_channel = data.get("verify_channel")
-    verify_channel = verify_channel.strip() if isinstance(verify_channel, str) else ""
-    if len(verify_channel) > 300 or not INTRO_LINK_RE.match(verify_channel):
-        return error_response("스튜디오를 확인할 수 있는 공개 채널 주소를 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
+    verify_channels = data.get("verify_channels", [])
+    if not isinstance(verify_channels, list) or len(verify_channels) > 6:
+        return error_response("SNS·페이지 링크는 6개 이하의 목록으로 보내 주세요.", 400)
+    verify_channels = [v.strip() if isinstance(v, str) else "" for v in verify_channels]
+    # 운영자 터미널(manage.py list)에 그대로 출력되므로 제어·방향 전환 문자를 받지 않는다
+    if any(len(v) > 300 or not INTRO_LINK_RE.match(v) or not v.isprintable() for v in verify_channels):
+        return error_response("SNS·페이지 링크는 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
 
+    password_hash = generate_password_hash(password)
     conn = get_conn()
-    try:
-        cur = conn.execute(
-            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel,
-                get_default_template_body("CARE_OVERDUE", "soft"),
-                get_default_template_body("CARE_OVERDUE", "plain"),
-                now_kst().strftime("%Y-%m-%d %H:%M:%S"),
-            ),
-        )
-    except sqlite3.IntegrityError:
+    # 확인과 저장이 한 잠금 안에 있어야 동시에 들어온 요청도 같은 순서로 판정되고 요청 수 한도를 넘지 못한다
+    lock_for_write(conn)
+    recent = [t for t in SIGNUP_LOG.get(client_ip(), []) if now - t < 3600]
+    SIGNUP_LOG[client_ip()] = recent
+    if len(recent) >= SIGNUP_MAX_PER_HOUR:
+        conn.close()
+        return error_response(SIGNUP_LIMIT_MESSAGE, 429)
+    if conn.execute("SELECT 1 FROM studios WHERE code=?", (code,)).fetchone():
         conn.close()
         return error_response("이미 사용 중인 스튜디오 코드예요.", 409)
+    if conn.execute("SELECT 1 FROM studios WHERE owner_email=? AND owner_email <> ''", (owner_email,)).fetchone():
+        # 가입된 이메일인지 무제한으로 알아보지 못하도록 성공한 개설과 같은 한도에 센다
+        recent.append(now)
+        conn.close()
+        return error_response("이미 가입된 이메일이에요. 그 이메일로 로그인해 주세요.", 409)
+    cur = conn.execute(
+        "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            code, name, instructor_name, password_hash, owner_email, owner_phone, "\n".join(verify_channels),
+            get_default_template_body("CARE_OVERDUE", "soft"),
+            get_default_template_body("CARE_OVERDUE", "plain"),
+            now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+    )
     seed_templates(conn, cur.lastrowid)
     seed_default_products(conn, cur.lastrowid)
+    recent.append(now)
     conn.commit()
     studio = conn.execute("SELECT * FROM studios WHERE id=?", (cur.lastrowid,)).fetchone()
     conn.close()
 
-    recent.append(now)
     login_session(studio)
     return issue_device_cookie(jsonify({"ok": True, "studio": public_studio(studio)}), studio), 201
 
@@ -953,18 +972,22 @@ def report_studio():
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
     data = json_body()
-    code = str(data.get("code", "")).strip()
+    email = normalize_email(data.get("email"))
     password = str(data.get("password", ""))
 
-    studio = load_studio_by_code(code)
-    fail_key = login_fail_key(studio, code)
+    conn = get_conn()
+    studio = conn.execute("SELECT * FROM studios WHERE owner_email=? AND owner_email <> ''", (email,)).fetchone() if email else None
+    conn.close()
+    fail_key = login_fail_key(studio, email)
     if login_locked(fail_key):
         return error_response(LOGIN_LOCKED_MESSAGE, 429)
 
-    if not studio or not studio["password_hash"] or not check_password_hash(studio["password_hash"], password):
-        if STUDIO_CODE_RE.match(code):
+    known = bool(studio and studio["password_hash"])
+    matched = check_password_hash(studio["password_hash"] if known else DUMMY_PASSWORD_HASH, password)
+    if not (known and matched):
+        if email:
             note_login_failure(fail_key)
-        return error_response("스튜디오 코드 또는 비밀번호가 맞지 않아요.", 401)
+        return error_response("이메일 또는 비밀번호가 맞지 않아요.", 401)
 
     LOGIN_FAILS.pop(fail_key, None)
     login_session(studio)
@@ -992,7 +1015,7 @@ def auth_password():
         return error_response("데모 스튜디오는 비밀번호를 바꿀 수 없어요.", 403)
     data = json_body()
     new_password = str(data.get("new_password", ""))
-    fail_key = login_fail_key(studio, studio["code"])
+    fail_key = login_fail_key(studio, studio["owner_email"])
     if login_locked(fail_key):
         return error_response(LOGIN_LOCKED_MESSAGE, 429)
     if not check_password_hash(studio["password_hash"], str(data.get("current_password", ""))):
@@ -1153,7 +1176,7 @@ def studio_endpoint():
         return error_response("계좌번호를 입력하면 예금주도 입력해 주세요.", 400)
     payee_changed = (bank_name, bank_account, bank_holder, bank_info, kakaopay_url) != (s["bank_name"], s["bank_account"], s["bank_holder"], s["bank_info"], s["kakaopay_url"])
     if payee_changed and not s["is_demo"]:
-        fail_key = login_fail_key(s, s["code"])
+        fail_key = login_fail_key(s, s["owner_email"])
         if login_locked(fail_key):
             return error_response(LOGIN_LOCKED_MESSAGE, 429)
         current = data.get("current_password")
