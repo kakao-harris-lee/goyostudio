@@ -311,18 +311,24 @@ def studio_dict(studio):
     return d
 
 
+def is_verified(studio):
+    return studio["status"] == "VERIFIED"
+
+
 def public_studio(studio):
+    shown = is_verified(studio)
     public = {
         "code": studio["code"],
         "name": studio["name"],
         "instructor_name": studio["instructor_name"],
         "categories": studio["categories"],
-        "bank_info": studio["bank_info"],
-        "bank_name": studio["bank_name"],
-        "bank_account": studio["bank_account"],
-        "bank_holder": studio["bank_holder"],
+        "verified": shown,
+        "bank_info": studio["bank_info"] if shown else "",
+        "bank_name": studio["bank_name"] if shown else "",
+        "bank_account": studio["bank_account"] if shown else "",
+        "bank_holder": studio["bank_holder"] if shown else "",
         "toss_link_enabled": bool(studio["toss_link_enabled"]),
-        "kakaopay_url": studio["kakaopay_url"],
+        "kakaopay_url": studio["kakaopay_url"] if shown else "",
         "renewal_guide": studio["renewal_guide"],
         "hold_guide": studio["hold_guide"],
         "is_demo": bool(studio["is_demo"]),
@@ -496,14 +502,16 @@ def depositor_name_from(data, fallback):
 
 
 def build_payment_guide(studio, price):
+    shown = is_verified(studio)
     return {
         "price": price,
-        "bank_info": studio["bank_info"],
-        "bank_name": studio["bank_name"],
-        "bank_account": studio["bank_account"],
-        "bank_holder": studio["bank_holder"],
+        "verified": shown,
+        "bank_info": studio["bank_info"] if shown else "",
+        "bank_name": studio["bank_name"] if shown else "",
+        "bank_account": studio["bank_account"] if shown else "",
+        "bank_holder": studio["bank_holder"] if shown else "",
         "toss_deeplink": build_toss_deeplink(studio, price),
-        "kakaopay_url": studio["kakaopay_url"],
+        "kakaopay_url": studio["kakaopay_url"] if shown else "",
     }
 
 
@@ -523,7 +531,7 @@ def format_bank_info(bank_name, bank_account, bank_holder, fallback=""):
 
 
 def build_toss_deeplink(studio_row, amount):
-    if not studio_row["toss_link_enabled"]:
+    if not studio_row["toss_link_enabled"] or not is_verified(studio_row):
         return ""
     bank = (studio_row["bank_name"] or "").strip()
     acc_digits = re.sub(r"\D", "", studio_row["bank_account"] or "")
@@ -799,7 +807,7 @@ def search_studios():
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     conn = get_conn()
     rows = conn.execute(
-        "SELECT code, name, categories FROM studios WHERE name LIKE ? ESCAPE '\\' ORDER BY name ASC LIMIT 10",
+        "SELECT code, name, categories FROM studios WHERE status = 'VERIFIED' AND name LIKE ? ESCAPE '\\' ORDER BY name ASC LIMIT 10",
         (like,),
     ).fetchall()
     conn.close()
@@ -831,13 +839,26 @@ def create_studio():
         return error_response("사용할 수 없는 스튜디오 코드예요.", 400)
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_LEN or len(password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
+    owner_phone = normalize_mobile(data.get("owner_phone"))
+    if not owner_phone:
+        return error_response("강사 휴대폰 번호를 010으로 시작하는 번호로 입력해 주세요.", 400)
+    verify_channel = data.get("verify_channel")
+    verify_channel = verify_channel.strip() if isinstance(verify_channel, str) else ""
+    if len(verify_channel) > 300 or not INTRO_LINK_RE.match(verify_channel):
+        return error_response("스튜디오를 확인할 수 있는 공개 채널 주소를 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
+    business_no = data.get("business_no") or ""
+    if not isinstance(business_no, str) or not re.fullmatch(r"[0-9 -]*", business_no):
+        return error_response("사업자등록번호는 숫자 10자리로 입력해 주세요.", 400)
+    business_no = only_digits(business_no)
+    if business_no and len(business_no) != 10:
+        return error_response("사업자등록번호는 숫자 10자리로 입력해 주세요.", 400)
 
     conn = get_conn()
     try:
         cur = conn.execute(
-            "INSERT INTO studios (code, name, instructor_name, password_hash, msg_soft, msg_plain) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, business_no, msg_soft, msg_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                code, name, instructor_name, generate_password_hash(password),
+                code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel, business_no,
                 get_default_template_body("CARE_OVERDUE", "soft"),
                 get_default_template_body("CARE_OVERDUE", "plain"),
             ),

@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import database
+import manage
 from database import now_kst, today_kst
 
 TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
@@ -19,6 +21,7 @@ import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goy
 RESULTS = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
+OWNER = {"owner_phone": "010-1234-5678", "verify_channel": "https://www.instagram.com/goyo_studio", "business_no": "123-45-67890"}
 
 
 def check(name, ok, detail=""):
@@ -45,7 +48,7 @@ def new_client():
 
 def create_studio(code, name):
     client = new_client()
-    status, data = call(client, "POST", "/api/studios", body={"name": name, "code": code, "password": "pass-1234-ok"})
+    status, data = call(client, "POST", "/api/studios", body={"name": name, "code": code, "password": "pass-1234-ok", **OWNER})
     return client, status, data
 
 
@@ -1193,10 +1196,65 @@ def schema_mismatch_check():
         database.DB_PATH = scenario_db
 
 
+def run_manage(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = manage.main(list(argv))
+    return code, out.getvalue()
+
+
+def studio_status_check():
+    goyo.SIGNUP_LOG.clear()
+    cp, st, _ = create_studio("pending-yoga", "펜딩요가")
+    call(cp, "POST", "/api/studio", "pending-yoga", {"bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동", "kakaopay_url": "https://qr.kakaopay.com/abc"})
+    anon = new_client()
+
+    def exposure():
+        found = call(anon, "GET", "/api/studios/search?q=펜딩")[1]["studios"]
+        pub = call(anon, "GET", "/api/public/studio", "pending-yoga")[1]
+        conn = database.get_conn(); row = conn.execute("SELECT * FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
+        guide = goyo.build_payment_guide(row, 10000)
+        shown = bool(pub["bank_account"] or pub["bank_info"] or pub["kakaopay_url"] or guide["bank_account"] or guide["toss_deeplink"] or guide["kakaopay_url"])
+        leaked = {"owner_phone", "verify_channel", "business_no", "status"} & set(pub)
+        return bool(found), shown, pub["verified"], leaked
+
+    before = exposure()
+    run_manage("approve", "pending-yoga"); opened = exposure()
+    run_manage("suspend", "pending-yoga"); closed = exposure()
+    own = call(cp, "GET", "/api/studio", "pending-yoga")[1]
+    check("새 스튜디오는 검색·공개 응답 계좌가 닫히고 approve 뒤 열리며 suspend 뒤 다시 닫힌다(강사 응답엔 status, 공개엔 원문 없음)",
+          st == 201 and before == (False, False, False, set()) and opened == (True, True, True, set()) and closed == (False, False, False, set()) and own["status"] == "SUSPENDED",
+          (st, before, opened, closed, own.get("status")))
+
+    goyo.SIGNUP_LOG.clear()
+    base = {"name": "검사", "password": "pass-1234-ok", **OWNER}
+    bodies = [
+        {**base, "code": "chk-a", "owner_phone": "02-123-4567"}, {**base, "code": "chk-b", "owner_phone": ""},
+        {**base, "code": "chk-c", "verify_channel": "http://instagram.com/x"}, {**base, "code": "chk-d", "verify_channel": "https://x.kr/" + "a" * 300},
+        {**base, "code": "chk-e", "business_no": "123-45-678"},
+    ]
+    bad = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in bodies]
+    conn = database.get_conn(); made = conn.execute("SELECT COUNT(*) FROM studios WHERE code LIKE 'chk-%'").fetchone()[0]
+    saved = conn.execute("SELECT owner_phone, business_no, status FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
+    check("개설 입력 검사: 휴대폰·공개 채널·사업자번호가 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 숫자만 PENDING으로 저장",
+          bad == [400] * 5 and made == 0 and tuple(saved) == ("01012345678", "1234567890", "SUSPENDED"), (bad, made, tuple(saved)))
+
+    login = lambda pw: call(new_client(), "POST", "/api/auth/login", body={"code": "pending-yoga", "password": pw})[0]
+    code, out = run_manage("reset-password", "pending-yoga")
+    temp = out.rsplit(": ", 1)[-1].strip()
+    demo = run_manage("reset-password", DEMO)[0], run_manage("suspend", DEMO)[0]
+    missing = run_manage("approve", "no-such-code")[0]
+    check("reset-password: 옛 비밀번호 로그인 실패·옛 세션 401·임시 비밀번호 로그인 성공, 데모·없는 코드는 종료 코드 1",
+          code == 0 and login("pass-1234-ok") == 401 and call(cp, "GET", "/api/studio", "pending-yoga")[0] == 401 and login(temp) == 200 and demo == (1, 1) and missing == 1,
+          (code, demo, missing))
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
     cb, st_b, _ = create_studio("studio-b", "스튜디오 비")
+    run_manage("approve", "studio-a")
+    run_manage("approve", "studio-b")
 
     _, prods_a = call(ca, "GET", "/api/public/products", "studio-a")
     _, dash_a = call(ca, "GET", "/api/dashboard", "studio-a")
@@ -1204,7 +1262,7 @@ def main():
           [p["title"] for p in prods_a] == [p[0] for p in database.DEFAULT_PASS_PRODUCTS]
           and len(dash_a["products"]) == 5 and not ({p["id"] for p in prods_a} & {p["id"] for p in call(cb, "GET", "/api/public/products", "studio-b")[1]}), prods_a)
     check("개설 201 + 공개 스튜디오 응답에 password_hash 없음", st_a == 201 and data_a["ok"] and "password_hash" not in data_a["studio"], data_a)
-    dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok"})
+    dup_status, _ = call(new_client(), "POST", "/api/studios", body={"name": "중복", "code": "studio-a", "password": "pass-1234-ok", **OWNER})
     bad = [call(new_client(), "POST", "/api/studios", body={"name": "x", "code": cd, "password": pw})[0]
            for cd, pw in (("AB", "pass-1234-ok"), ("Has_Upper", "pass-1234-ok"), ("admin", "pass-1234-ok"), ("goyo-jeju", "pass-1234-ok"), ("short-pw", "1234567"))]
     check("개설 중복 코드 409, 형식·예약어·짧은 비밀번호 400", dup_status == 409 and bad == [400] * 5, (dup_status, bad))
@@ -1344,7 +1402,7 @@ def main():
     check("다른 스튜디오·틀린 뒤 4자리의 member_id는 404이고 연락처 노출 없음", cross == 404 and wrong_last4[0] == 404 and "010" not in raw and "phone\"" not in raw, (cross, wrong_last4))
 
     _, pub = call(new_client(), "GET", "/api/public/studio", "studio-a")
-    contract = {"code", "name", "instructor_name", "categories", "bank_info", "bank_name", "bank_account", "bank_holder", "toss_link_enabled", "kakaopay_url", "renewal_guide", "hold_guide", "is_demo"}
+    contract = {"code", "name", "instructor_name", "categories", "bank_info", "bank_name", "bank_account", "bank_holder", "toss_link_enabled", "kakaopay_url", "renewal_guide", "hold_guide", "is_demo", "verified"}
     check("GET /api/public/studio는 계약 필드만", set(pub) == contract, set(pub) ^ contract)
     _, found = call(new_client(), "GET", "/api/studios/search?q=스튜")
     _, one = call(new_client(), "GET", "/api/studios/search?q=스")
@@ -1385,7 +1443,7 @@ def main():
           (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw) == (400, 200, 200, 200, 401, 403), (pw_wrong, pw_ok, relogin, same_ok, other_out, demo_pw))
 
     goyo.SIGNUP_LOG.clear()
-    made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok"})[0] for i in range(6)]
+    made = [call(new_client(), "POST", "/api/studios", body={"name": f"연타{i}", "code": f"burst-{i}", "password": "pass-1234-ok", **OWNER})[0] for i in range(6)]
     check("개설은 IP당 시간당 5건, 6번째는 429", made == [201] * 5 + [429], made)
 
     pass_lookup_check(ca, cb)
@@ -1408,6 +1466,7 @@ def main():
     history_kinds_check(ca, cb)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
+    studio_status_check()
     concurrent_approval_check()
     schema_mismatch_check()
 

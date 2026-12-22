@@ -1,0 +1,84 @@
+import argparse
+import secrets
+import sys
+
+from werkzeug.security import generate_password_hash
+
+from database import get_conn
+
+STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
+
+
+def find_studio(conn, code):
+    studio = conn.execute("SELECT * FROM studios WHERE code=?", (code,)).fetchone()
+    if not studio:
+        print(f"스튜디오 코드 '{code}'를 찾을 수 없어요.", file=sys.stderr)
+    return studio
+
+
+def list_studios(status=None):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT code, name, status, owner_phone, verify_channel, business_no, created_at FROM studios WHERE is_demo=0 AND (? IS NULL OR status=?) ORDER BY id",
+        (status, status),
+    ).fetchall()
+    conn.close()
+    for r in rows:
+        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], r["verify_channel"], r["business_no"], str(r["created_at"])[:10])))
+    return 0
+
+
+def set_status(code, status):
+    conn = get_conn()
+    studio = find_studio(conn, code)
+    if not studio:
+        conn.close()
+        return 1
+    if studio["is_demo"] and status != "VERIFIED":
+        conn.close()
+        print("데모 스튜디오는 정지할 수 없어요.", file=sys.stderr)
+        return 1
+    conn.execute("UPDATE studios SET status=? WHERE id=?", (status, studio["id"]))
+    conn.commit()
+    conn.close()
+    print(f"{code}: {status}")
+    return 0
+
+
+def reset_password(code):
+    conn = get_conn()
+    studio = find_studio(conn, code)
+    if not studio:
+        conn.close()
+        return 1
+    if studio["is_demo"]:
+        conn.close()
+        print("데모 스튜디오는 비밀번호가 없어요.", file=sys.stderr)
+        return 1
+    temp = secrets.token_urlsafe(9)
+    conn.execute("UPDATE studios SET password_hash=? WHERE id=?", (generate_password_hash(temp), studio["id"]))
+    conn.commit()
+    conn.close()
+    print(f"{code} 임시 비밀번호(한 번만 표시): {temp}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="고요 스튜디오 운영자 명령")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_list = sub.add_parser("list", help="스튜디오 목록")
+    p_list.add_argument("--status", choices=STATUSES)
+    for name, help_text in (("approve", "승인(정지 복구 포함)"), ("suspend", "공개 중지"), ("reset-password", "임시 비밀번호 발급")):
+        sub.add_parser(name, help=help_text).add_argument("code")
+    args = parser.parse_args(argv)
+    if args.cmd == "list":
+        return list_studios(args.status)
+    if args.cmd == "approve":
+        return set_status(args.code, "VERIFIED")
+    if args.cmd == "suspend":
+        return set_status(args.code, "SUSPENDED")
+    return reset_password(args.code)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

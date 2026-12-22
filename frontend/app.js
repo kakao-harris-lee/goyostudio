@@ -255,7 +255,7 @@ async function loadRoster() {
 async function loadDashboard() {
   state.dashboard = await api('/api/dashboard');
   await loadRoster().catch(() => { state.roster = null; });
-  state.studio = { ...state.studio, ...state.dashboard.studio };
+  state.studio = { ...state.studio, ...state.dashboard.studio, verified: state.dashboard.studio.status === 'VERIFIED' };
   setBrand();
 }
 
@@ -604,8 +604,14 @@ async function submitRenewalRequest(memberId) {
   }
 }
 
+const STUDIO_STATUS_NOTES = {
+  PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색과 수강생 화면의 송금 안내가 열려요.',
+  SUSPENDED: '운영자가 스튜디오 공개를 멈췄어요. 검색과 수강생 화면의 송금 안내가 닫혀 있어요.',
+};
+
 function renderPaymentButtons(amount, bankInfoOverride = '') {
   const s = state.studio;
+  if (!s.verified) return '<div class="notice-box">송금 안내는 스튜디오 확인이 끝난 뒤에 열려요. 강사님께 직접 문의해 주세요.</div>';
   const bankInfo = bankInfoOverride || s.bank_info || '';
   const tossUrl = buildTossUrl(amount);
   const kpUrl = (s.kakaopay_url || '').trim();
@@ -3011,15 +3017,18 @@ function buildFlow(kind, arg) {
   const studio = state.dashboard?.studio;
   if (kind === 'create') {
     return {
-      key: 'create', draft: { name: '', code: '', password: '', password2: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
+      key: 'create', draft: { name: '', code: '', password: '', password2: '', owner_phone: '', verify_channel: '', business_no: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
       steps: [
         { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text', maxlength: 60 },
         { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', maxlength: 30, check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
         { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', maxlength: 128, check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
         { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', maxlength: 128, check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
+        { key: 'owner_phone', label: '강사 휴대폰', title: '강사님 휴대폰 번호를 알려 주세요', hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
+        { key: 'verify_channel', label: '확인 채널', title: '스튜디오를 확인할 수 있는 주소를 알려 주세요', hint: '인스타그램·네이버 플레이스처럼 스튜디오를 확인할 수 있는 주소예요.', kind: 'text', maxlength: 300, check: linkCheck },
+        { key: 'business_no', label: '사업자등록번호', title: '사업자등록번호가 있나요?', hint: '숫자 10자리예요. 없으면 건너뛰세요.', kind: 'text', digits: true, maxlength: 10, optional: true, check: v => (/^\d{10}$/.test(v) ? '' : '사업자등록번호는 숫자 10자리로 입력해 주세요.') },
       ],
       submit: async d => {
-        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password }) });
+        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_phone: d.owner_phone, verify_channel: d.verify_channel, business_no: d.business_no }) });
         state.flow = null;
         if (await enterStudio(res.studio.code, 'admin', res.studio) && state.dashboard) openFlow('settings');
       },
@@ -3532,7 +3541,8 @@ function render(keepForm = true) {
   if (!state.studio) return;
   const createBtn = state.mode === 'admin' ? ` <button class="btn xs" onclick="showHome(false);openFlow('create')">내 스튜디오 만들기</button>` : '';
   const demoNote = state.studio.is_demo ? `<div class="notice-box" style="margin-bottom:10px;">누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요.${createBtn}</div>` : '';
-  const paint = html => paintMain(demoNote + html, keepForm);
+  const statusNote = state.mode === 'admin' && STUDIO_STATUS_NOTES[state.studio.status] ? `<div class="notice-box" style="margin-bottom:10px;">${STUDIO_STATUS_NOTES[state.studio.status]}</div>` : '';
+  const paint = html => paintMain(demoNote + statusNote + html, keepForm);
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
   else if (state.mode === 'about') paint(renderAboutView());
