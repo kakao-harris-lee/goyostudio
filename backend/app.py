@@ -2857,7 +2857,7 @@ def templates_endpoint():
     if tone not in TEMPLATE_TONES:
         conn.close()
         return error_response("말투는 부드럽게 또는 담백하게 중에서 골라 주세요.", 400)
-    code = f"CUSTOM_{int(datetime.now().timestamp())}"
+    code = f"CUSTOM_{secrets.token_hex(6)}"
     cur = conn.execute(
         "INSERT INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin) VALUES (?, ?, ?, ?, ?, 1, 0)",
         (studio["id"], code, title, tone, body),
