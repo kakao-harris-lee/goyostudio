@@ -729,7 +729,7 @@ def input_rules_check(ca):
     counts = lambda: (len(call(ca, "GET", "/api/members", "studio-a")[1]), len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]))
     fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
     before, fails_before = counts(), fails()
-    bad_card = [{"name": "가" * 31}, {"name": "줄\n바꿈"}, {"memo": "가" * 301}, {"phone": "010-123"}, {"phone": 1012345678}, {"emergency_contact": "가족 010"}, {"emergency_relation": "가" * 21}, {"privacy_agreed": "true"}]
+    bad_card = [{"name": "가" * 31}, {"name": "줄\n바꿈"}, {"memo": "가" * 301}, {"phone": "010-123"}, {"phone": 1012345678}, {"emergency_contact": "가족 010"}, {"emergency_relation": "가" * 21}, {"phone": "전화 010-5555-0000 (엄마)"}, {"privacy_agreed": "true"}]
     bad = [call(anon, "POST", "/api/register", "studio-a", {**ok_card, **x})[0] for x in bad_card]
     bad += [call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, **x})[0] for x in bad_card[:5]]
     objects = [call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": {"a": 1}, "class_id_explicit": True})[0],
@@ -737,7 +737,7 @@ def input_rules_check(ca):
                call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": 1234})[0],
                call(anon, "POST", "/api/attendance/1/class", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": ["x"]})[0]]
     check("로그인 없는 입력의 긴 글·줄바꿈·틀린 연락처·객체 값은 400이고 저장되지 않으며 실패로 세지 않는다",
-          bad == [400] * 13 and objects == [400] * 4 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
+          bad == [400] * 14 and objects == [400] * 4 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
 
     card = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "+82 10-5555-0001", "emergency_relation": "어머니", "emergency_contact": "+82 10-5555-9999"})
     dup = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "010-5555-0001"})
@@ -766,7 +766,7 @@ def studio_input_check(ca):
     studio = lambda: call(ca, "GET", "/api/studio", "studio-a")[1]
     before = studio()
     goyo.SIGNUP_LOG.clear()
-    sets = [{"bank_account": "계좌는 문의 <b>"}, {"kakaopay_url": "http://qr.kakaopay.com/x"}, {"kakaopay_url": "https://evil.example/pay"},
+    sets = [{"bank_account": "계좌는 문의 <b>"}, {"kakaopay_url": "http://qr.kakaopay.com/x"}, {"kakaopay_url": "https://evil.example/pay"}, {"kakaopay_url": "https://qr.kakaopay.com/a\"onmouseover=\"x"}, {"kakaopay_url": "https://qr.kakaopay.com.evil.example/x"},
             {"remind_days": 99}, {"remind_days": True}, {"remind_count": -1}, {"phone": "전화는 카톡으로"}, {"name": "가" * 61}, {"closed_dates": "내일"}]
     bad = [call(ca, "POST", "/api/studio", "studio-a", body)[0] for body in sets]
     bad += [call(ca, "POST", "/api/contact", "studio-a", {"member_id": 1, "channel": {"a": 1}})[0],
@@ -774,7 +774,7 @@ def studio_input_check(ca):
             call(ca, "POST", "/api/members", "studio-a", {"name": "숫자검사", "phone": "010-7878-0001", "pass_type": "BOTH", "total_count": "x"})[0],
             call(ca, "GET", "/api/schedule?month=2026-13", "studio-a")[0], call(ca, "GET", "/api/history?month=abc", "studio-a")[0]]
     check("강사 입력의 글자 계좌번호·http 카카오페이 링크·범위 밖 임박 기준·객체 channel·잘못된 month는 400이고 저장되지 않는다",
-          bad == [400] * 14 and studio() == before, (bad, studio() == before))
+          bad == [400] * 16 and studio() == before, (bad, studio() == before))
 
     ok = call(ca, "POST", "/api/studio", "studio-a", {"phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})

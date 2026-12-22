@@ -95,7 +95,7 @@ STUDIO_TEXT_RULES = {
     "msg_plain": ("담백한 안내 문구", 1000, False, True),
 }
 STUDIO_NUMBER_RULES = {"remind_days": ("만료 임박 기준 일수", 60), "remind_count": ("잔여 임박 기준 횟수", 50), "grace_days": ("재등록 유예 기간", 365)}
-KAKAOPAY_RE = re.compile(r"^https://(qr|link)\.kakaopay\.com/[^\s\x00-\x1f\x7f]*$")
+KAKAOPAY_RE = re.compile(r"^https://(qr|link)\.kakaopay\.com/[A-Za-z0-9._~/?=&%-]*$")
 NAME_MESSAGE = "이름은 줄바꿈 없이 1~30자로 입력해 주세요."
 PHONE_MESSAGE = "연락처는 휴대폰 번호(010-1234-5678)로 입력해 주세요."
 MEMO_MESSAGE = "메모는 300자 이하로 입력해 주세요."
@@ -245,8 +245,11 @@ def valid_last4(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9]{4}", value) is not None
 
 
+PHONE_CHARS_RE = re.compile(r"[0-9 ()+.-]*")
+
+
 def normalize_mobile(value):
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not PHONE_CHARS_RE.fullmatch(value):
         return None
     digits = only_digits(value)
     if digits.startswith("82") and digits[2:3] == "1":
@@ -255,33 +258,44 @@ def normalize_mobile(value):
 
 
 def normalize_phone(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9 ()+-]*", value):
+    if not isinstance(value, str) or not PHONE_CHARS_RE.fullmatch(value):
         return None
+    if not value.strip():
+        return ""
     digits = only_digits(value)
     if digits.startswith("82"):
         digits = "0" + digits[2:]
-    return digits if not digits and not value.strip() or re.fullmatch(r"0[0-9]{8,10}", digits) else None
+    return digits if re.fullmatch(r"0[0-9]{8,10}", digits) else None
 
 
 def normalize_account(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9 -]*", value):
         return None
+    if not value.strip():
+        return ""
     digits = only_digits(value)
-    return digits if not digits and not value.strip() or 7 <= len(digits) <= 16 else None
+    return digits if 7 <= len(digits) <= 16 else None
+
+
+def has_hidden_chars(text):
+    return any(unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp") for ch in text)
 
 
 def clean_text(value, limit, single_line=True):
     if not isinstance(value, str):
         return None
     text = value.strip()
-    control = r"[\x00-\x1f\x7f]" if single_line else r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
-    return text if len(text) <= limit and not re.search(control, text) else None
+    if len(text) > limit:
+        return None
+    if single_line:
+        return None if has_hidden_chars(text) else text
+    return None if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text) else text
 
 
 def person_fields(data, current=None):
     name = clean_text(data.get("name", current["name"] if current else ""), NAME_MAX)
     phone = current["phone"] if current and "phone" not in data else normalize_mobile(data.get("phone"))
-    memo = clean_text(data.get("memo", current["memo"] or "" if current else ""), MEMO_MAX, single_line=False)
+    memo = clean_text(data.get("memo", (current["memo"] or "") if current else ""), MEMO_MAX, single_line=False)
     error = NAME_MESSAGE if not name else PHONE_MESSAGE if not phone else MEMO_MESSAGE if memo is None else None
     return name, phone, memo, error
 
@@ -497,8 +511,8 @@ def guest_trial(conn, trial_id, studio, data):
 
 def format_bank_info(bank_name, bank_account, bank_holder, fallback=""):
     if bank_name or bank_account:
-        holder_part = f" ({bank_holder})" if bank_holder else ""
-        return f"{bank_name} {bank_account}{holder_part}".strip()
+        holder_part = f"({bank_holder})" if bank_holder else ""
+        return " ".join(part for part in (bank_name, bank_account, holder_part) if part)
     return fallback
 
 
@@ -2427,7 +2441,7 @@ def is_int_in(value, low, high):
 def validate_product(conn, studio_id, data, own_id=None):
     title = data.get("title")
     title = unicodedata.normalize("NFC", title).strip() if isinstance(title, str) else ""
-    if not 1 <= len(title) <= 20 or any(unicodedata.category(ch).startswith("C") for ch in title):
+    if not 1 <= len(title) <= 20 or has_hidden_chars(title):
         return None, "수강권 이름을 1~20자로 입력해 주세요."
     if title == "상담 후 결정":
         return None, "다른 이름을 써 주세요."

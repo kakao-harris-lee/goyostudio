@@ -161,12 +161,14 @@ document.addEventListener('input', e => {
 });
 
 function isMobile(v) {
+  if (!/^[0-9 ()+.-]*$/.test(String(v || ''))) return false;
   let d = String(v || '').replace(/\D/g, '');
   if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
   return /^01\d{8,9}$/.test(d);
 }
 
 function isPhone(v) {
+  if (!/^[0-9 ()+.-]*$/.test(String(v || ''))) return false;
   const d = String(v || '').replace(/\D/g, '').replace(/^82/, '0');
   return /^0\d{8,10}$/.test(d);
 }
@@ -2611,7 +2613,7 @@ const STUDIO_STEPS = [
   { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', digits: true, maxlength: 16, check: v => (/^\d{7,16}$/.test(v) ? '' : '계좌번호는 숫자 7~16자리로 입력해 주세요'), optional: true },
   { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', maxlength: 30, optional: true },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
-  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/\S*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요'), optional: true },
+  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/[A-Za-z0-9._~/?=&%-]*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요'), optional: true },
   { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: intInRange(0, 365, '0~365 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: intInRange(0, 60, '0~60 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: intInRange(0, 50, '0~50 사이의 정수로 입력해 주세요.'), show: v => `${v}회` },
@@ -2717,7 +2719,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settings') {
     return {
-      key: 'settings', draft: { ...studio }, steps: STUDIO_STEPS.filter(st => !st.editOnly), submitLabel: '저장하고 완료',
+      key: 'settings', draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: STUDIO_STEPS.filter(st => !st.editOnly), submitLabel: '저장하고 완료',
       summaryExtra: d => `
         <label>만료 안내 말투 미리보기</label>
         ${[['soft', '부드럽게'], ['plain', '담백하게']].map(([tone, lbl]) => `
