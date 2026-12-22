@@ -2030,7 +2030,7 @@ def mark_trial_refunded(trial_id):
         conn.close()
         return jsonify({"error": "환불이 필요한 신청 건이 아니에요."}), 409
     conn.execute(
-        "UPDATE trial_bookings SET payment_status='REFUNDED', updated_at=? WHERE id=?",
+        "UPDATE trial_bookings SET payment_status='REFUNDED', depositor_name='', updated_at=? WHERE id=?",
         (datetime.now().isoformat(timespec="seconds"), trial_id),
     )
     if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL' AND amount > 0", (trial_id,)).fetchone():
@@ -2903,8 +2903,8 @@ def reject_renewal(renewal_id):
         conn.close()
         return error_response("이미 처리된 요청이에요. 화면을 새로 확인해 주세요.", 409)
     conn.execute(
-        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=?, decision_note=?, refund_status=? WHERE id=?",
-        (datetime.now().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", renewal_id),
+        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=?, decision_note=?, refund_status=?, depositor_name=? WHERE id=?",
+        (datetime.now().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", r["depositor_name"] if refund_needed else "", renewal_id),
     )
     conn.commit()
     conn.close()
@@ -2923,7 +2923,7 @@ def mark_renewal_refunded(renewal_id):
     if r["refund_status"] != "NEEDED":
         conn.close()
         return error_response("환불이 필요한 요청이 아니에요.", 409)
-    conn.execute("UPDATE renewal_requests SET refund_status='DONE' WHERE id=?", (renewal_id,))
+    conn.execute("UPDATE renewal_requests SET refund_status='DONE', depositor_name='' WHERE id=?", (renewal_id,))
     conn.commit()
     conn.close()
     return jsonify({"ok": True})

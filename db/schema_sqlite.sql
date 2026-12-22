@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS trial_bookings (
     memo                TEXT DEFAULT '',
     price               INTEGER NOT NULL DEFAULT 0, -- 신청 시점 체험비 스냅샷
     payment_status      TEXT NOT NULL DEFAULT 'UNPAID', -- 'UNPAID' | 'PAID_REPORTED' | 'CONFIRMED' | 'REFUND_NEEDED' | 'REFUNDED'
-    depositor_name      TEXT DEFAULT '',            -- 입금 보고 때 낸 입금자명. 강사가 입금을 확인하면 비운다
+    depositor_name      TEXT DEFAULT '',            -- 입금 보고 때 낸 입금자명. 입금을 확인하거나 환불을 마치면 비운다
     privacy_agreed      INTEGER NOT NULL DEFAULT 0,
     liability_agreed    INTEGER NOT NULL DEFAULT 0,
     status              TEXT NOT NULL DEFAULT 'REQUESTED',
@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS renewal_requests (
     add_days        INTEGER NOT NULL DEFAULT 30,
     amount          INTEGER NOT NULL DEFAULT 0,     -- 결제/이체 금액 (10만원 이상 현금영수증 체크)
     payment_method  TEXT NOT NULL DEFAULT 'TRANSFER', -- 'TRANSFER' | 'CARD' | 'CASH'
-    depositor_name  TEXT DEFAULT '',                -- 요청 때 낸 입금자명. 강사가 승인하면 비운다
+    depositor_name  TEXT DEFAULT '',                -- 요청 때 낸 입금자명. 승인하거나, 환불 없이 반려하거나, 환불을 마치면 비운다
     status          TEXT NOT NULL DEFAULT 'REQUESTED', -- 'REQUESTED' | 'APPROVED' | 'REJECTED'
     decision_note   TEXT NOT NULL DEFAULT '',       -- 반려 사유 (수강생 화면에 보임)
     refund_status   TEXT NOT NULL DEFAULT 'NONE',   -- 'NONE' | 'NEEDED' | 'DONE' (입금을 받은 채 반려한 요청)

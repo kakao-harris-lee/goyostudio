@@ -161,14 +161,15 @@ def scenario(label, c, code, demo):
     waiting_depositor = next(t for t in call(c, "GET", "/api/dashboard", code)[1]["trial_bookings"] if t["id"] == t1id)["depositor_name"]
     _, confirmed = call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "CONFIRMED"})
     _, rej = call(c, "POST", f"/api/trials/{t2id}/decision", code, {"decision": "REJECTED"})
-    call(c, "POST", f"/api/trials/{t2id}/refunded", code)
+    _, refunded_trial = call(c, "POST", f"/api/trials/{t2id}/refunded", code)
     _, stat = call(c, "POST", f"/api/trials/{t2id}/status", code, {"phone": "010-9999-1020"})
     call(c, "POST", f"/api/trials/{t1id}/decision", code, {"decision": "ATTENDED"})
     _, conv = call(c, "POST", f"/api/trials/{t1id}/convert", code, {"product_id": pid["주 2회 정기권"], "payment_method": "TRANSFER"})
     check(f"[{label}] 체험 신청 → 입금 보고(타인 연락처는 404) → 수락 → 본등록 전환",
           st1 == 201 and st2 == 201 and bad_paid == 404 and paid["booking"]["payment_status"] == "PAID_REPORTED" and waiting_depositor == "체험러" and confirmed["booking"]["depositor_name"] == "" and conv["ok"] and [x["cash_receipt_status"] for x in payments() if x["trial_booking_id"] == t1id and x["kind"] == "REGISTER"] == ["NEEDED"]
           and (conv["member"]["pass"]["pass_type"], conv["member"]["pass"]["weekly_limit"]) == ("WEEKLY", 2), (bad_paid, paid, conv))
-    check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED", (rej, stat))
+    check(f"[{label}] 체험 거절 → 환불 필요 → 환불 완료", rej["booking"]["payment_status"] == "REFUND_NEEDED" and stat["booking"]["payment_status"] == "REFUNDED"
+          and rej["booking"]["depositor_name"] == "체험거절" and refunded_trial["booking"]["depositor_name"] == "", (rej, stat, refunded_trial))
     _, t3 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "대기체험"})
     _, t4 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "환불체험"})
     t4id = t4["booking"]["id"]
@@ -866,12 +867,20 @@ def renewal_reject_check(ca):
     shown = lambda: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", "member_id": member["id"]})[1]["member"]
     queue = lambda: {r["id"]: r for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] == member["id"]}
     post = lambda rid, action, body=None: call(ca, "POST", f"/api/renewals/{rid}/{action}", "studio-a", body)[0]
+    def depositor(request_id):
+        c = database.get_conn()
+        found = c.execute("SELECT depositor_name FROM renewal_requests WHERE id=?", (request_id,)).fetchone()[0]
+        c.close()
+        return found
+
     remain = shown()["status"]["remain"]
     ask()
     rid = next(iter(queue()))
     bad = [post(rid, "reject", {"refund_needed": v}) for v in ("yes", 1, None)] + [post(rid, "reject", {"note": "가" * 51}), post(rid, "reject", {"note": "두\n줄"}), post(rid, "reject", {}), post(rid, "reject", {"note": " "})]
     still_waiting = queue()[rid]["status"]
+    waiting_depositor = depositor(rid)
     rejected = post(rid, "reject", {"note": "금액이 맞지 않아요", "refund_needed": True})
+    kept_depositor = depositor(rid)
     seen = shown()
     needed = queue()[rid]["refund_status"]
     candidates = json.dumps([call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", **extra})[1] for extra in ({}, {"include_trials": True})], ensure_ascii=False)
@@ -889,10 +898,12 @@ def renewal_reject_check(ca):
           bad == [400] * 7 and not any(leak in candidates for leak in ("rejected_renewal", "decision_note", "refund_status", "금액이 맞지 않아요")) and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
           and seen["status"]["remain"] == remain and seen["pending_renewal"] is None and needed == "NEEDED" and paid == 0
           and again[0] == 201 and waiting["pending_renewal"] and waiting["rejected_renewal"] == seen["rejected_renewal"]
-          and refunded == 200 and rid not in queue() and shown()["rejected_renewal"] is None, (bad, still_waiting, rejected, seen, needed, paid, refunded))
+          and refunded == 200 and rid not in queue() and shown()["rejected_renewal"] is None
+          and waiting_depositor and kept_depositor == waiting_depositor and depositor(rid) == "", (bad, still_waiting, rejected, seen, needed, paid, refunded))
 
     renewed = shown()
     second = next(iter(queue()))
+    second_depositor = depositor(second)
     plain_reject = post(second, "reject", {"note": "늦음"})
     fresh = shown()["rejected_renewal"]
     age(second)
@@ -902,7 +913,7 @@ def renewal_reject_check(ca):
     closed = [post(rid, "reject", {"note": "또"}), post(rid, "refunded"), post(third, "reject", {"note": "늦음"}), post(third, "refunded")]
     check("재등록 반려 뒤 다시 요청할 수 있고(반려 표시는 사라짐), 환불이 필요 없는 반려 안내는 14일 뒤 사라지고, 이미 처리된 요청의 반려·환불 완료는 409다",
           again[0] == 201 and renewed["rejected_renewal"] is None and renewed["pending_renewal"] and approved == 200 and closed == [409] * 4
-          and plain_reject == 200 and fresh and fresh["refund_status"] == "NONE" and expired_notice is None, (again, renewed, approved, closed, plain_reject, fresh, expired_notice))
+          and plain_reject == 200 and fresh and fresh["refund_status"] == "NONE" and expired_notice is None and second_depositor and depositor(second) == "", (again, renewed, approved, closed, plain_reject, fresh, expired_notice))
     conn = database.get_conn()
     conn.execute("DELETE FROM payments WHERE member_id=?", (member["id"],))
     conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (member["id"],))
