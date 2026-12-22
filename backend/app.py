@@ -330,10 +330,11 @@ def public_studio(studio):
 
 PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until", "paused_at")
 PUBLIC_RENEWAL_KEYS = ("pass_title", "amount", "payment_method")
+PUBLIC_REJECTED_RENEWAL_KEYS = ("pass_title", "decision_note", "refund_status")
 
 
-def public_renewal(renewal):
-    return {k: renewal[k] for k in PUBLIC_RENEWAL_KEYS} if renewal else None
+def public_renewal(renewal, keys=PUBLIC_RENEWAL_KEYS):
+    return {k: renewal[k] for k in keys} if renewal else None
 
 
 def public_member(member):
@@ -344,6 +345,7 @@ def public_member(member):
         "pass": {"title": member["pass"]["title"]} if member["pass"] else None,
         "status": {k: member["status"][k] for k in PUBLIC_STATUS_KEYS if k in member["status"]},
         "pending_renewal": public_renewal(member["pending_renewal"]),
+        "rejected_renewal": public_renewal(member["rejected_renewal"], PUBLIC_REJECTED_RENEWAL_KEYS),
     }
 
 
@@ -709,6 +711,7 @@ def row_to_member_dict(conn, m, studio):
         "SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'APPROVED' ORDER BY id DESC LIMIT 1",
         (m["id"],),
     ).fetchone()
+    latest_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     m_dict = dict(m)
     return {
         "id": m["id"],
@@ -731,6 +734,7 @@ def row_to_member_dict(conn, m, studio):
         "contacted_today": dict(contacted_today) if contacted_today else None,
         "pending_renewal": dict(pending_renewal) if pending_renewal else None,
         "last_renewal": dict(last_renewal) if last_renewal else None,
+        "rejected_renewal": dict(latest_renewal) if latest_renewal and latest_renewal["status"] == "REJECTED" else None,
     }
 
 
@@ -1148,7 +1152,7 @@ def dashboard():
         SELECT r.*, m.name AS member_name, m.phone, m.phone_last4
         FROM renewal_requests r
         JOIN members m ON m.id = r.member_id
-        WHERE r.studio_id = ? AND r.status = 'REQUESTED'
+        WHERE r.studio_id = ? AND (r.status = 'REQUESTED' OR r.refund_status = 'NEEDED')
         ORDER BY r.requested_at DESC
         """,
         (studio["id"],),
@@ -2743,14 +2747,44 @@ def mark_cash_receipt_issued(payment_id):
 @app.route("/api/renewals/<int:renewal_id>/reject", methods=["POST"])
 @studio_api(instructor=True)
 def reject_renewal(renewal_id):
+    data = json_body()
+    note = clean_text(data.get("note", ""), TRIAL_NOTE_MAX)
+    if note is None:
+        return error_response(f"사유는 {TRIAL_NOTE_MAX}자 이하의 한 줄 글로 입력해 주세요.", 400)
+    refund_needed = data.get("refund_needed", False)
+    if type(refund_needed) is not bool:
+        return error_response("요청 형식이 올바르지 않아요.", 400)
     conn = get_conn()
-    if not get_owned(conn, "renewal_requests", renewal_id, g.studio["id"]):
+    lock_for_write(conn)
+    r = get_owned(conn, "renewal_requests", renewal_id, g.studio["id"])
+    if not r:
         conn.close()
         return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
+    if r["status"] != "REQUESTED":
+        conn.close()
+        return error_response("이미 처리된 요청이에요. 화면을 새로 확인해 주세요.", 409)
     conn.execute(
-        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=? WHERE id=? AND status='REQUESTED'",
-        (datetime.now().isoformat(timespec="seconds"), renewal_id),
+        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=?, decision_note=?, refund_status=? WHERE id=?",
+        (datetime.now().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", renewal_id),
     )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/renewals/<int:renewal_id>/refunded", methods=["POST"])
+@studio_api(instructor=True)
+def mark_renewal_refunded(renewal_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    r = get_owned(conn, "renewal_requests", renewal_id, g.studio["id"])
+    if not r:
+        conn.close()
+        return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
+    if r["refund_status"] != "NEEDED":
+        conn.close()
+        return error_response("환불이 필요한 요청이 아니에요.", 409)
+    conn.execute("UPDATE renewal_requests SET refund_status='DONE' WHERE id=?", (renewal_id,))
     conn.commit()
     conn.close()
     return jsonify({"ok": True})

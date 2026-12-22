@@ -3,8 +3,9 @@ const TPL_VARS = [
   ['{name}', '회원명'], ['{studio}', '스튜디오'], ['{end_date}', '만료일'],
   ['{remain}', '잔여'], ['{status_label}', '상태'], ['{bank_info}', '계좌'],
   ['{studio_guide}', '위치·주차'], ['{target_date}', '날짜'], ['{start_time}', '시간'],
-  ['{class_title}', '수업명'], ['{link}', '링크'], ['{pass_link}', '내 수강권 링크'], ['{price}', '체험비'],
+  ['{class_title}', '수업명'], ['{reason}', '사유'], ['{link}', '링크'], ['{pass_link}', '내 수강권 링크'], ['{price}', '체험비'],
 ];
+const RENEWAL_REJECT_REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아요', '수강권을 다시 골라 주세요', '직접 입력'];
 const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 const CHECK_LABELS = { NORMAL: '정상', EXPIRING: '만료 임박', OVERDUE_VISIT: '만료·초과', MAKEUP_APPROVED: '보강 인정' };
 const TRIAL_DECISION_TPL = { CONFIRMED: 'TRIAL_ACCEPT', REJECTED: 'TRIAL_REJECT', NO_SHOW: 'TRIAL_NOSHOW', ATTENDED: 'TRIAL_CONVERT' };
@@ -92,6 +93,9 @@ const state = {
   toneByKey: {},
   rejectTrialId: null,
   rejectReason: '정원 마감',
+  rejectRenewalId: null,
+  renewalRejectReason: RENEWAL_REJECT_REASONS[0],
+  renewalRefund: false,
   // schedule tab
   scheduleMonth: new Date().toISOString().slice(0, 7),
   scheduleSessions: [],
@@ -621,9 +625,15 @@ const koMonthDay = iso => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 1
 function renderRenewalSection(member, canRenew) {
   const s = state.studio;
   const pendingRen = member.pending_renewal;
-  let renewalSection = '';
+  const rejected = member.rejected_renewal;
+  const refundLine = { NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요.', DONE: '환불이 완료됐어요.' }[rejected?.refund_status];
+  let renewalSection = rejected ? `
+      <div class="msg-box" style="margin-top:10px; background:var(--over-bg); color:var(--over-tx);">
+        <strong>재등록 요청이 반려됐어요</strong>${rejected.decision_note ? ` · ${esc(rejected.decision_note)}` : ''}${refundLine ? `<br/>${refundLine}` : ''}
+        ${contactButtons(`[${member.name}] 재등록 반려 안내를 확인했어요.`, '강사님께 문자로 알리기')}
+      </div>` : '';
   if (pendingRen) {
-    renewalSection = `
+    renewalSection += `
       <div class="msg-box" style="margin-top:10px; background:var(--warn-bg); color:var(--warn-tx);">
         <strong>재등록 확인 대기 중</strong> · ${esc(pendingRen.pass_title)} (${won(pendingRen.amount)} / ${esc(PAY_LABELS[pendingRen.payment_method] || pendingRen.payment_method)})<br/>
         ${esc(s.instructor_name)} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.
@@ -632,7 +642,7 @@ function renderRenewalSection(member, canRenew) {
   } else if (canRenew && state.showRenewalGuide) {
     const selOpt = selectedRenewalProduct();
     const methods = [['TRANSFER', '계좌이체'], ['CARD', '현장 카드'], ['CASH', '현금']];
-    renewalSection = !selOpt ? `
+    renewalSection += !selOpt ? `
       <div class="msg-box" style="margin-top:10px; white-space:normal;">등록된 수강권이 없어요. 강사님께 문의해 주세요.${contactButtons()}</div>` : `
       <div class="msg-box" style="margin-top:10px; border:1px solid var(--sage); white-space:normal;">
         <strong style="color:var(--sage);">재등록 안내 & 확인 요청</strong>
@@ -654,7 +664,7 @@ function renderRenewalSection(member, canRenew) {
         </div>
       </div>`;
   } else if (canRenew) {
-    renewalSection = `<button class="btn primary sm block" style="margin-top:10px;" onclick="state.showRenewalGuide=true;render()">재등록 안내 보기</button>`;
+    renewalSection += `<button class="btn primary sm block" style="margin-top:10px;" onclick="state.showRenewalGuide=true;render()">재등록 안내 보기</button>`;
   }
   return renewalSection;
 }
@@ -1551,11 +1561,52 @@ async function approveRenewal(renewalId, memberName, phone) {
   }
 }
 
-async function rejectRenewal(renewalId) {
-  await api(`/api/renewals/${renewalId}/reject`, { method: 'POST' });
-  toast('재등록 요청을 반려했어요.');
-  await loadDashboard();
-  render();
+async function rejectRenewal(renewalId, memberName, phone) {
+  const key = `reject:${renewalId}`;
+  if (pendingActions.has(key)) return;
+  const note = state.renewalRejectReason === RENEWAL_REJECT_REASONS.at(-1) ? document.getElementById('renRejectNote').value.trim() : state.renewalRejectReason;
+  if (!note) {
+    showError('renRejectNote', '반려 사유를 입력해 주세요.');
+    return;
+  }
+  pendingActions.add(key);
+  try {
+    await api(`/api/renewals/${renewalId}/reject`, { method: 'POST', body: JSON.stringify({ note, refund_needed: state.renewalRefund }) });
+    toast(state.renewalRefund ? '반려 처리됨 (환불 필요 표기)' : '재등록 요청을 반려했어요.');
+    state.lastApprovalBanner = {
+      title: `${memberName}님 재등록 반려`,
+      name: memberName,
+      phone,
+      msg: renderTpl('RENEWAL_REJECT', 'soft', { name: memberName, reason: note }),
+    };
+    Object.assign(state, { rejectRenewalId: null, renewalRejectReason: RENEWAL_REJECT_REASONS[0], renewalRefund: false });
+    await loadDashboard();
+    render();
+  } catch (e) {
+    toast(e.message);
+    if (e.status === 409) {
+      await loadDashboard();
+      render();
+    }
+  } finally {
+    pendingActions.delete(key);
+  }
+}
+
+async function markRenewalRefunded(renewalId) {
+  const key = `refund:${renewalId}`;
+  if (pendingActions.has(key)) return;
+  pendingActions.add(key);
+  try {
+    await api(`/api/renewals/${renewalId}/refunded`, { method: 'POST' });
+    toast('환불 완료로 처리했어요.');
+    await loadDashboard();
+    render();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    pendingActions.delete(key);
+  }
 }
 
 function isActiveTrial(t) {
@@ -1808,6 +1859,20 @@ function renderCareTab() {
   }).join('');
 
   const renewalCards = (renewal_requests || []).map(r => {
+    if (r.status === 'REJECTED') return `
+      <div class="card warn-card">
+        <div class="row">
+          <div>
+            <strong>재등록 반려 · ${esc(r.member_name)}</strong>
+            <div style="font-size:12px; margin-top:2px;">${esc(r.pass_title)} · ${won(r.amount)} · ${esc(PAY_LABELS[r.payment_method] || r.payment_method)}</div>
+            <div class="tiny">입금자: ${esc(r.depositor_name || r.member_name)} · 사유: ${esc(r.decision_note)}</div>
+          </div>
+          <span class="badge b-over">환불 필요</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary sm" onclick="markRenewalRefunded(${r.id})">환불 완료</button>
+        </div>
+      </div>`;
     const isCashOver = ['TRANSFER', 'CASH'].includes(r.payment_method) && Number(r.amount || 0) >= 100000;
     return `
       <div class="card accent">
@@ -1820,10 +1885,23 @@ function renderCareTab() {
           <span class="badge b-warn">확인 대기</span>
         </div>
         ${isCashOver ? `<div class="tax-box">10만 원 이상 ${r.payment_method === 'CASH' ? '현금' : '계좌이체'} → 승인 후 5일 이내 현금영수증 발급 확인</div>` : ''}
-        <div class="btn-row">
-          <button class="btn primary sm" onclick='approveRenewal(${r.id}, ${jsArg(r.member_name)}, ${jsArg(r.phone)})'>입금 확인 · 연장 승인</button>
-          <button class="btn sm" onclick="rejectRenewal(${r.id})">반려</button>
-        </div>
+        ${state.rejectRenewalId === r.id ? `
+          <div class="msg-box" style="margin-top:8px;">
+            <div class="tiny">반려 사유 선택 · 수강생 화면에 보여요</div>
+            <div class="chip-row">
+              ${RENEWAL_REJECT_REASONS.map((reason, i) => `<button class="chip ${state.renewalRejectReason === reason ? 'active' : ''}" onclick="state.renewalRejectReason=RENEWAL_REJECT_REASONS[${i}];render()">${reason}</button>`).join('')}
+            </div>
+            ${state.renewalRejectReason === RENEWAL_REJECT_REASONS.at(-1) ? '<input id="renRejectNote" maxlength="50" placeholder="사유를 입력해 주세요" />' : ''}
+            <label class="chk"><input type="checkbox" ${state.renewalRefund ? 'checked' : ''} onchange="state.renewalRefund=this.checked" />입금은 받았어요(환불 필요)</label>
+            <div class="btn-row">
+              <button class="btn danger sm" onclick='rejectRenewal(${r.id}, ${jsArg(r.member_name)}, ${jsArg(r.phone)})'>반려 확정</button>
+              <button class="btn sm" onclick="state.rejectRenewalId=null;render()">취소</button>
+            </div>
+          </div>` : `
+          <div class="btn-row">
+            <button class="btn primary sm" onclick='approveRenewal(${r.id}, ${jsArg(r.member_name)}, ${jsArg(r.phone)})'>입금 확인 · 연장 승인</button>
+            <button class="btn sm" onclick="state.rejectRenewalId=${r.id};render()">반려</button>
+          </div>`}
       </div>`;
   }).join('');
 

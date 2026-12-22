@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS renewal_requests (
     payment_method  TEXT NOT NULL DEFAULT 'TRANSFER', -- 'TRANSFER' | 'CARD' | 'CASH'
     depositor_name  TEXT DEFAULT '',
     status          TEXT NOT NULL DEFAULT 'REQUESTED', -- 'REQUESTED' | 'APPROVED' | 'REJECTED'
+    decision_note   TEXT NOT NULL DEFAULT '',       -- 반려 사유 (수강생 화면에 보임)
+    refund_status   TEXT NOT NULL DEFAULT 'NONE',   -- 'NONE' | 'NEEDED' | 'DONE' (입금을 받은 채 반려한 요청)
     requested_at    TEXT NOT NULL,
     confirmed_at    TEXT,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,

@@ -303,7 +303,7 @@ def scenario(label, c, code, demo):
     _, flipped = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "본문 \u202e뒤집기"})
     _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
-    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped["body"] == "본문 뒤집기", (len(tpls), edited, restored, flipped))
+    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 22 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped["body"] == "본문 뒤집기", (len(tpls), edited, restored, flipped))
 
     return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
@@ -339,7 +339,7 @@ def pass_lookup_check(ca, cb):
           and before == after and wrong == [404, 404, 404] and bad == [400] * 4
           and again["member"]["pending_renewal"]["amount"] > 0
           and odd_ids == [404, 404] and "010-" not in json.dumps(found)
-          and all(set(x) <= {"id", "name", "phone_last4", "pass", "status", "pending_renewal"} and set(x["pass"]) == {"title"} for x in shown)
+          and all(set(x) <= {"id", "name", "phone_last4", "pass", "status", "pending_renewal", "rejected_renewal"} and set(x["pass"]) == {"title"} for x in shown)
           and all(set(x["status"]) <= {"state", "label", "remain", "remain_text", "end_date", "carry_until"} for x in shown)
           and set(again["member"]["pending_renewal"]) == set(ren_res["renewal"]) == {"pass_title", "amount", "payment_method"}
           and "제3자" not in json.dumps([again, ren_res, checked]), (found, picked, wrong, bad, odd_ids, checked))
@@ -854,6 +854,38 @@ def trial_door_check(ca):
     call(ca, "DELETE", f"/api/classes/{cls}", "studio-a")
 
 
+def renewal_reject_check(ca):
+    anon = new_client()
+    product = next(x["id"] for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["pass_type"] == "BOTH")
+    member = call(ca, "POST", "/api/members", "studio-a", {"name": "반려 회원", "phone": "010-7474-8201", "pass_type": "BOTH", "total_count": 5})[1]
+    ask = lambda: call(anon, "POST", "/api/renewals", "studio-a", {"member_id": member["id"], "phone_last4": "8201", "product_id": product})
+    shown = lambda: call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", "member_id": member["id"]})[1]["member"]
+    queue = lambda: {r["id"]: r for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] == member["id"]}
+    post = lambda rid, action, body=None: call(ca, "POST", f"/api/renewals/{rid}/{action}", "studio-a", body)[0]
+    remain = shown()["status"]["remain"]
+    ask()
+    rid = next(iter(queue()))
+    bad = [post(rid, "reject", {"refund_needed": v}) for v in ("yes", 1, None)] + [post(rid, "reject", {"note": "가" * 51}), post(rid, "reject", {"note": "두\n줄"})]
+    still_waiting = queue()[rid]["status"]
+    rejected = post(rid, "reject", {"note": "금액이 맞지 않아요", "refund_needed": True})
+    seen = shown()
+    needed = queue()[rid]["refund_status"]
+    conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=?", (rid,)).fetchone()[0]; conn.close()
+    refunded = post(rid, "refunded")
+    check("재등록 반려: 사유·환불 필요를 남기고 수강권과 결제 이력은 그대로이며, 환불 완료를 누르면 할 일에서 내려가고 수강생에게는 환불 완료로 보인다",
+          bad == [400] * 5 and still_waiting == "REQUESTED" and rejected == 200 and seen["rejected_renewal"] and seen["rejected_renewal"] == {"pass_title": seen["rejected_renewal"]["pass_title"], "decision_note": "금액이 맞지 않아요", "refund_status": "NEEDED"}
+          and seen["status"]["remain"] == remain and seen["pending_renewal"] is None and needed == "NEEDED" and paid == 0
+          and refunded == 200 and rid not in queue() and shown()["rejected_renewal"]["refund_status"] == "DONE", (bad, still_waiting, rejected, seen, needed, paid, refunded))
+
+    again = ask()
+    renewed = shown()
+    second = next(iter(queue()))
+    approved = post(second, "approve")
+    closed = [post(rid, "reject", {"note": "또"}), post(rid, "refunded"), post(second, "reject", {"note": "늦음"}), post(second, "refunded")]
+    check("재등록 반려 뒤 다시 요청할 수 있고(반려 표시는 사라짐), 이미 처리된 요청의 반려·환불 완료는 409다",
+          again[0] == 201 and renewed["rejected_renewal"] is None and renewed["pending_renewal"] and approved == 200 and closed == [409] * 4, (again, renewed, approved, closed))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -1086,7 +1118,7 @@ def main():
         ("POST", f"/api/trials/{ids['trial']}/decision", {"decision": "REJECTED"}), ("POST", f"/api/trials/{ids['trial']}/refunded", None),
         ("POST", f"/api/trials/{ids['trial']}/convert", {}), ("POST", f"/api/trials/{ids['trial']}/paid", {"phone": "010-9999-1020"}),
         ("POST", f"/api/trials/{ids['trial']}/status", {"phone": "010-9999-1020"}),
-        ("POST", f"/api/renewals/{ids['renewal']}/approve", None), ("POST", f"/api/renewals/{ids['renewal']}/reject", None),
+        ("POST", f"/api/renewals/{ids['renewal']}/approve", None), ("POST", f"/api/renewals/{ids['renewal']}/reject", {}),
         ("POST", f"/api/attendance/{ids['log']}/makeup", None), ("POST", f"/api/attendance/{ids['log']}/class", {"class_id": ids["class"], "member_id": ids["member"], "phone_last4": "1234"}),
         ("PUT", f"/api/templates/{ids['template']}", {"body": "해킹"}), ("DELETE", f"/api/templates/{ids['template']}", None),
         ("POST", f"/api/templates/{ids['template']}/reset", None),
@@ -1160,6 +1192,7 @@ def main():
     input_rules_check(ca)
     studio_input_check(ca)
     trial_door_check(ca)
+    renewal_reject_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

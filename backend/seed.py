@@ -32,6 +32,11 @@ DEFAULT_TEMPLATES = [
     ("RENEWAL_DONE", "재등록 승인 완료", "plain",
      "[{studio}] {name}님 재등록 승인 완료 안내드립니다. (잔여 {remain} / 만료일 {end_date})"),
 
+    ("RENEWAL_REJECT", "재등록 반려 안내", "soft",
+     "[{studio}] {name}님, 재등록 요청을 진행하지 못했어요. 사유: {reason}. 이미 입금하신 경우 확인 후 환불해 드릴게요. 수강권을 다시 확인해 요청해 주시면 바로 살펴볼게요."),
+    ("RENEWAL_REJECT", "재등록 반려 안내", "plain",
+     "[{studio}] {name}님, 재등록 요청이 반려되었습니다. 사유: {reason}. 기입금 건은 확인 후 환불 처리됩니다."),
+
     ("REGISTER_DONE", "등록 승인 완료", "soft",
      "{name}님, 입금 확인되어 등록이 완료되었어요 :) 이제 QR로 바로 출석하실 수 있어요. (잔여 {remain} / 만료일 {end_date}) 첫 수업에서 뵐게요."),
     ("REGISTER_DONE", "등록 승인 완료", "plain",
