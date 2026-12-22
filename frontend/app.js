@@ -821,6 +821,7 @@ function renderQrView() {
   return `
     ${overlapCard}
     ${resultHtml}
+    ${quickBanner}
     ${cand ? `
     <div class="card">
       ${cand.list.length === 1 ? `
@@ -868,7 +869,6 @@ function renderQrView() {
         ${state.isInstructor ? '' : `<button class="btn xs" onclick="state.view='login';render()">강사 로그인</button>`}
       </div>
     </div>
-    ${quickBanner}
   `;
 }
 
