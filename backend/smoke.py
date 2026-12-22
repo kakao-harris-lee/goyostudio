@@ -1079,7 +1079,7 @@ def history_kinds_check(ca, cb):
     contacts, trials = fetch(ca, "studio-a", "contacts", date.today().strftime("%Y-%m"))[1], fetch(ca, "studio-a", "trials")[1]
     own_text = json.dumps([pay, contacts, trials], ensure_ascii=False)
     check("기록 종류: 결제는 그 달의 결제 줄만, 메시지·체험에는 다른 스튜디오 이름이 없고 체험 줄에는 연락처·메모·입금자명이 없으며, 모르는 종류는 400이고 종류가 없으면 출석 응답 그대로다",
-          pay_status == 200 and len(pay["items"]) == expected_payments and fetch(ca, "studio-a", "payments", "2020-01")[1]["items"] == []
+          pay_status == 200 and len(pay["items"]) == expected_payments and all(fetch(ca, "studio-a", kind, "2020-01")[1]["items"] == [] for kind in ("payments", "trials", "contacts"))
           and [i["member_name"] for i in contacts["items"]] == ["기록 회원"] and "기록 체험" in [i["name"] for i in trials["items"]] and "타처" not in own_text
           and all(not {"phone", "memo", "depositor_name", "decision_note"} & set(i) for i in trials["items"]) and "비밀" not in own_text and "통증" not in own_text
           and fetch(ca, "studio-a", "bogus")[0] == 400 and set(fetch(ca, "studio-a", "attendance")[1]) == {"month", "kpi", "logs"} and set(call(ca, "GET", "/api/history", "studio-a")[1]) == {"month", "kpi", "logs"}
