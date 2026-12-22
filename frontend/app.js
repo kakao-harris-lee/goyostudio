@@ -111,6 +111,7 @@ const state = {
   msgSent: new Set(),
   // history tab
   historyMonth: new Date().toISOString().slice(0, 7),
+  paySummaryOpen: false,
   historyFilter: 'ALL',
   historyQuery: '',
   // templates
@@ -2285,8 +2286,38 @@ function shiftHistoryMonth(delta) {
   render();
 }
 
+const PAID_KIND_LABELS = { REGISTER: '등록', RENEWAL: '재등록', EXTEND: '연장', TRIAL: '체험', REFUND: '환불' };
+const RECEIVABLE_LABELS = { REGISTER: '등록 카드', RENEWAL: '재등록', TRIAL: '체험' };
+
+function paySummaryHtml(pay) {
+  const thisMonth = state.historyMonth === state.dashboard.today.slice(0, 7);
+  const waiting = thisMonth && pay.receivable.count ? ` · 확인 대기 ${pay.receivable.count}건 ${won(pay.receivable.total)}` : '';
+  const lines = (sums, labels) => Object.entries(sums).filter(([, v]) => v).map(([k, v]) => `<div class="row" style="padding:2px 0;"><span class="muted">${labels[k]}</span><strong>${won(v)}</strong></div>`).join('');
+  const details = !state.paySummaryOpen ? '' : `
+    <div class="msg-box" style="margin-top:8px; white-space:normal;">
+      ${lines(pay.paid.by_method, PAY_LABELS)}
+      <div class="tiny" style="margin-top:6px;">종류별</div>
+      ${lines(pay.paid.by_kind, PAID_KIND_LABELS)}
+      ${thisMonth && pay.receivable.count ? `
+        <div class="tiny" style="margin-top:6px;">확인 대기</div>
+        ${pay.receivable.items.map(i => `<div class="row" style="padding:2px 0;"><span>${esc(RECEIVABLE_LABELS[i.kind])} · ${esc(i.name)}${i.payment_status ? ` · ${i.payment_status === 'PAID_REPORTED' ? '입금 보고' : '미입금'}` : ''}</span><strong>${won(i.amount)}</strong></div>`).join('')}
+        <button class="btn sm block" style="margin-top:6px;" onclick="setAdminTab('care')">할 일에서 확인</button>` : ''}
+      ${thisMonth && pay.cash_receipt_needed ? `<div class="tiny" style="margin-top:6px;">현금영수증 미발급 ${pay.cash_receipt_needed}건</div>` : ''}
+    </div>`;
+  return `
+    <div class="card">
+      <button class="btn block" style="justify-content:space-between; white-space:normal;" onclick="state.paySummaryOpen=!state.paySummaryOpen;render()">
+        <span>${Number(state.historyMonth.slice(5))}월 받은 돈 ${won(pay.paid.total)}${esc(waiting)}</span><span class="tiny">${state.paySummaryOpen ? '접기' : '펼치기'}</span>
+      </button>
+      ${details}
+    </div>`;
+}
+
 async function historyTabHtml() {
-  const data = await api(`/api/history?month=${state.historyMonth}&status=${state.historyFilter}&q=${encodeURIComponent(state.historyQuery)}`);
+  const [data, pay] = await Promise.all([
+    api(`/api/history?month=${state.historyMonth}&status=${state.historyFilter}&q=${encodeURIComponent(state.historyQuery)}`),
+    api(`/api/payments/summary?month=${state.historyMonth}`),
+  ]);
   const summaryText = `[${state.dashboard.studio.name} ${data.month} 출결 요약]\n전체 ${data.kpi.total}건 / 정상 ${data.kpi.normal} / 만료·초과방문 ${data.kpi.overdue} / 보강인정 ${data.kpi.makeup}`;
   const rows = data.logs.map(l => {
     const cls = l.check_status === 'NORMAL' ? 'b-ok' : l.check_status === 'EXPIRING' ? 'b-warn' : l.check_status === 'MAKEUP_APPROVED' ? 'b-muted' : 'b-over';
@@ -2309,6 +2340,7 @@ async function historyTabHtml() {
       <strong>${data.month} 출결 기록</strong>
       <button class="btn xs" onclick="shiftHistoryMonth(1)">▶</button>
     </div>
+    ${paySummaryHtml(pay)}
     <div class="kpi-grid cols-4">
       <div class="kpi"><div class="num">${data.kpi.total}</div><div class="lbl">전체</div></div>
       <div class="kpi"><div class="num">${data.kpi.normal}</div><div class="lbl">정상</div></div>

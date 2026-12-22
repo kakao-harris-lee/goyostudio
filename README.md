@@ -112,7 +112,7 @@ cd backend && python smoke.py
 | 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
-| 결제·현금영수증 | `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |
+| 결제·현금영수증 | `GET /api/payments/summary?month=YYYY-MM`(받은 돈 합계·수단별·종류별과 지금 확인 대기 중인 금액, 환불은 음수), `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |
 | 재등록 | `POST /api/renewals`(`product_id`만 받음), `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject`(`note` 필수, `refund_needed` 불리언), `POST /api/renewals/<id>/refunded` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지)·반려와 환불 완료 |
 | 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 11종(등록 승인 `REGISTER_DONE`·재등록 반려 `RENEWAL_REJECT` 포함) + 커스텀 템플릿·원복·발송 기록 |
 

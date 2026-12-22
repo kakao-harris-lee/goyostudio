@@ -987,6 +987,59 @@ def pass_cancel_check(ca):
         call(ca, "DELETE", f"/api/members/{mid}", "studio-a")
 
 
+def payments_summary_check(ca, cb):
+    anon = new_client()
+    summary = lambda client, code, month="": call(client, "GET", "/api/payments/summary" + (f"?month={month}" if month else ""), code)
+
+    def snap(client, code):
+        return summary(client, code)[1]
+
+    def delta(now, then):
+        return {
+            "total": now["paid"]["total"] - then["paid"]["total"],
+            "method": {k: v - then["paid"]["by_method"][k] for k, v in now["paid"]["by_method"].items()},
+            "kind": {k: v - then["paid"]["by_kind"][k] for k, v in now["paid"]["by_kind"].items()},
+            "count": now["receivable"]["count"] - then["receivable"]["count"],
+            "waiting": now["receivable"]["total"] - then["receivable"]["total"],
+            "receipts": now["cash_receipt_needed"] - then["cash_receipt_needed"],
+        }
+
+    cheap = call(ca, "POST", "/api/products", "studio-a", {"title": "요약결제용", "pass_type": "BOTH", "total_count": 5, "days": 30, "price": 150000})[1]["id"]
+    dear = next(x for x in call(ca, "GET", "/api/public/products", "studio-a")[1] if x["price"] == 220000 and x["pass_type"] == "BOTH")["id"]
+    made = [call(ca, "POST", "/api/members", "studio-a", {"name": name, "phone": phone, "pass_type": "BOTH", "total_count": 5})[1]["id"]
+            for name, phone in (("요약 이체", "010-7474-8401"), ("요약 카드", "010-7474-8402"))]
+    start, start_b = snap(ca, "studio-a"), snap(cb, "studio-b")
+    call(anon, "POST", "/api/renewals", "studio-a", {"member_id": made[0], "phone_last4": "8401", "product_id": dear, "payment_method": "TRANSFER"})
+    call(anon, "POST", "/api/renewals", "studio-a", {"member_id": made[1], "phone_last4": "8402", "product_id": cheap, "payment_method": "CARD"})
+    waiting = snap(ca, "studio-a")
+    requests = {r["member_id"]: r["id"] for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] in made}
+    for mid in made:
+        call(ca, "POST", f"/api/renewals/{requests[mid]}/approve", "studio-a")
+    approved = snap(ca, "studio-a")
+    refunded = call(ca, "POST", f"/api/members/{made[0]}/pass/cancel", "studio-a", {"refund_amount": 50000, "payment_method": "CASH"})[0]
+    after_refund = snap(ca, "studio-a")
+    items = {(i["kind"], i["name"], i["amount"]) for i in waiting["receivable"]["items"]}
+    check("월 매출·미수금: 재등록 승인 대기 2건이 확인 대기에 잡히고, 승인하면 빠지며 받은 돈이 이체 22만 원·카드 15만 원으로 합 37만 원이 되고, 수강권 취소 환불 5만 원이 합계와 환불·현금 소계에 음수로 반영된다",
+          delta(waiting, start)["count"] == 2 and delta(waiting, start)["waiting"] == 370000 and {("RENEWAL", "요약 이체", 220000), ("RENEWAL", "요약 카드", 150000)} <= items and delta(waiting, start)["total"] == 0
+          and delta(approved, start) == {"total": 370000, "method": {"TRANSFER": 220000, "CARD": 150000, "CASH": 0}, "kind": {"REGISTER": 0, "RENEWAL": 370000, "EXTEND": 0, "TRIAL": 0, "REFUND": 0}, "count": 0, "waiting": 0, "receipts": 1}
+          and refunded == 200 and delta(after_refund, start)["total"] == 320000 and delta(after_refund, start)["kind"]["REFUND"] == -50000 and delta(after_refund, start)["method"]["CASH"] == -50000,
+          (delta(waiting, start), delta(approved, start), delta(after_refund, start), items))
+
+    other_month = "2020-01"
+    check("월 매출·미수금: 다른 스튜디오 건은 섞이지 않고, 지난 달은 받은 돈이 0이며, 월 형식 오류는 400, 로그인 없이는 401이다",
+          snap(cb, "studio-b") == start_b and snap(ca, "studio-a")["month"] == date.today().strftime("%Y-%m") and summary(ca, "studio-a", other_month)[1]["paid"]["total"] == 0
+          and [summary(ca, "studio-a", m)[0] for m in ("2026-13", "x", "2026-1")] == [400] * 3 and summary(anon, "studio-a")[0] == 401, (snap(cb, "studio-b"), start_b))
+
+    conn = database.get_conn()
+    for mid in made:
+        conn.execute("DELETE FROM payments WHERE member_id=?", (mid,))
+        conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (mid,))
+    conn.commit(); conn.close()
+    for mid in made:
+        call(ca, "DELETE", f"/api/members/{mid}", "studio-a")
+    call(ca, "DELETE", f"/api/products/{cheap}", "studio-a")
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -1295,6 +1348,7 @@ def main():
     trial_door_check(ca)
     renewal_reject_check(ca)
     pass_cancel_check(ca)
+    payments_summary_check(ca, cb)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

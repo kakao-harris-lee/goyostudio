@@ -2806,6 +2806,57 @@ def approve_renewal(renewal_id):
     })
 
 
+@app.route("/api/payments/summary")
+@studio_api(instructor=True)
+def payments_summary():
+    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    if not MONTH_RE.match(month):
+        return error_response("월 형식은 YYYY-MM 이어야 합니다.", 400)
+    conn = get_conn()
+    studio_id = g.studio["id"]
+    paid = {"total": 0, "by_method": dict.fromkeys(PAYMENT_METHODS, 0), "by_kind": dict.fromkeys(("REGISTER", "RENEWAL", "EXTEND", "TRIAL", "REFUND"), 0)}
+    for r in conn.execute("SELECT kind, payment_method, amount FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ?", (studio_id, month)):
+        paid["total"] += r["amount"]
+        paid["by_method"][r["payment_method"]] += r["amount"]
+        paid["by_kind"]["REFUND" if r["kind"].startswith("REFUND") else r["kind"]] += r["amount"]
+
+    items = [{"kind": "RENEWAL", "name": r["name"], "amount": r["amount"]} for r in conn.execute(
+        "SELECT m.name, r.amount FROM renewal_requests r JOIN members m ON m.id = r.member_id WHERE r.studio_id = ? AND r.status = 'REQUESTED' AND r.amount > 0 ORDER BY r.requested_at",
+        (studio_id,),
+    )]
+    now = datetime.now()
+    for t in conn.execute(
+        """
+        SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
+        WHERE t.studio_id = ? AND t.closed_at IS NULL AND t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED')
+          AND t.payment_status IN ('UNPAID', 'PAID_REPORTED') AND t.price > 0
+          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED') AND t.target_date < ?)
+        ORDER BY t.requested_at
+        """,
+        (studio_id, (date.today() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
+    ):
+        expires = trial_expires_at(t, t["start_time"])
+        if not expires or expires > now:
+            items.append({"kind": "TRIAL", "name": t["name"], "amount": t["price"], "payment_status": t["payment_status"]})
+    items += [{"kind": "REGISTER", "name": r["name"], "amount": r["amount"]} for r in conn.execute(
+        """
+        SELECT m.name, p.price AS amount FROM members m JOIN pass_products p ON p.id = m.preferred_product_id
+        WHERE m.studio_id = ? AND p.price > 0
+          AND COALESCE((SELECT status FROM passes WHERE member_id = m.id ORDER BY id DESC LIMIT 1), 'PENDING') = 'PENDING'
+        ORDER BY m.id
+        """,
+        (studio_id,),
+    )]
+    cash_receipt_needed = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED'", (studio_id,)).fetchone()[0]
+    conn.close()
+    return jsonify({
+        "month": month,
+        "paid": paid,
+        "receivable": {"count": len(items), "total": sum(i["amount"] for i in items), "items": items},
+        "cash_receipt_needed": cash_receipt_needed,
+    })
+
+
 @app.route("/api/payments/<int:payment_id>/cash-receipt-issued", methods=["POST"])
 @studio_api(instructor=True)
 def mark_cash_receipt_issued(payment_id):
