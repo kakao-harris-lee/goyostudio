@@ -782,9 +782,10 @@ def studio_input_check(ca):
     seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})
     got = studio()
     call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "bank_name": "", "bank_account": "", "bank_holder": "", "kakaopay_url": ""})
+    cleared = studio()["bank_info"]
     check("대표 연락처·계좌번호는 어떤 형식으로 보내도 숫자만 저장되고 계좌 안내가 그 값으로 만들어진다",
           ok[0] == 200 and ok[1]["phone"] == "01090902222" and ok[1]["bank_account"] == "110123456789" and ok[1]["bank_info"] == "카카오뱅크 110123456789 (김고요)"
-          and seoul[0] == 200 and got["phone"] == "021234567", (ok, seoul[0], got["phone"]))
+          and seoul[0] == 200 and got["phone"] == "021234567" and cleared == "", (ok, seoul[0], got["phone"], cleared))
 
 
 def hold_check(ca):

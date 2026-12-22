@@ -1038,7 +1038,8 @@ def studio_endpoint():
 
     bank_name = text.get("bank_name", s["bank_name"])
     bank_holder = text.get("bank_holder", s["bank_holder"])
-    bank_info = format_bank_info(bank_name, bank_account, bank_holder, text.get("bank_info", s["bank_info"]))
+    bank_touched = any(k in data for k in ("bank_name", "bank_account", "bank_holder"))
+    bank_info = format_bank_info(bank_name, bank_account, bank_holder, text.get("bank_info", "" if bank_touched else s["bank_info"]))
 
     intro = {}
     for key in INTRO_LIMITS:

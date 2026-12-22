@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS members (
     phone             TEXT NOT NULL,
     phone_last4       TEXT NOT NULL,
     memo              TEXT DEFAULT '',
-    emergency_contact TEXT DEFAULT '',
+    emergency_contact TEXT NOT NULL DEFAULT '',
     emergency_relation TEXT NOT NULL DEFAULT '',
     preferred_pass    TEXT DEFAULT '',
     preferred_product_id INTEGER,                   -- 등록 카드에서 고른 판매 상품 (고르지 않으면 NULL)
