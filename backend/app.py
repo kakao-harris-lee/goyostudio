@@ -60,6 +60,10 @@ DEPOSITOR_MAX = 30
 HOLD_GUIDE_MAX = 300
 DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
+PASS_END_MAX_DAYS = 365 * 5
+PASS_END_RANGE_MESSAGE = "만료일은 시작일부터 오늘 기준 5년 안으로 입력해 주세요."
+REMAINING_ONLY_MESSAGE = "잔여 횟수는 횟수권에서만 고칠 수 있어요."
+REMAINING_RANGE_MESSAGE = "잔여 횟수는 0회 이상 총 횟수 이하의 숫자로 입력해 주세요."
 CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
@@ -2059,9 +2063,9 @@ def members_endpoint():
     name = str(data.get("name", "")).strip()
     phone = str(data.get("phone", "")).strip()
     digits = re.sub(r"\D", "", phone)
-    if not name or len(digits) < 4:
+    if not name or len(digits) < 9:
         conn.close()
-        return jsonify({"error": "이름과 연락처를 정확히 입력해 주세요."}), 400
+        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
 
     end_s = data.get("end_date") or (date.today() + timedelta(days=30)).isoformat()
     try:
@@ -2069,6 +2073,9 @@ def members_endpoint():
     except (TypeError, ValueError):
         conn.close()
         return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
+    if date.fromisoformat(end_s) > date.today() + timedelta(days=PASS_END_MAX_DAYS):
+        conn.close()
+        return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
 
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(
         data.get("pass_type", "BOTH"),
@@ -2076,6 +2083,15 @@ def members_endpoint():
         data.get("weekly_limit"),
         data.get("pass_title", ""),
     )
+    used_cnt = 0
+    if "remaining_count" in data:
+        if ptype != "BOTH":
+            conn.close()
+            return jsonify({"error": REMAINING_ONLY_MESSAGE}), 400
+        if not is_int_in(data["remaining_count"], 0, total_cnt):
+            conn.close()
+            return jsonify({"error": REMAINING_RANGE_MESSAGE}), 400
+        used_cnt = total_cnt - data["remaining_count"]
     cur = conn.execute(
         "INSERT INTO members (studio_id, name, phone, phone_last4, memo, registered_via) VALUES (?, ?, ?, ?, ?, 'INSTRUCTOR')",
         (studio["id"], name, phone, digits[-4:], str(data.get("memo", "")).strip()),
@@ -2085,9 +2101,9 @@ def members_endpoint():
     conn.execute(
         """
         INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
         """,
-        (mid, title, ptype, total_cnt, wlim, today_s, end_s),
+        (mid, title, ptype, total_cnt, used_cnt, wlim, today_s, end_s),
     )
     conn.commit()
     res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio)
@@ -2159,31 +2175,59 @@ def member_detail(member_id):
         conn.close()
         return jsonify({"ok": True})
 
-    data = request.get_json(force=True)
-    if "pass_status" in data:
-        if data["pass_status"] not in ("ACTIVE", "PAUSED"):
-            conn.close()
-            return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
-        lock_for_write(conn)
-    if "memo" in data or "name" in data or "phone" in data:
-        phone = str(data.get("phone", m["phone"])).strip()
-        digits = re.sub(r"\D", "", phone)
-        conn.execute(
-            "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
-            (str(data.get("name", m["name"])).strip(), phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], str(data.get("memo", m["memo"])).strip(), member_id),
-        )
+    data = json_body()
+    name = str(data.get("name", m["name"])).strip()
+    phone = str(data.get("phone", m["phone"])).strip()
+    digits = re.sub(r"\D", "", phone)
+    if not name or ("phone" in data and len(digits) < 9):
+        conn.close()
+        return jsonify({"error": "이름과 연락처(숫자 9자리 이상)를 정확히 입력해 주세요."}), 400
+    if "pass_status" in data and data["pass_status"] not in ("ACTIVE", "PAUSED"):
+        conn.close()
+        return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
+
+    p = None
     held_days = None
-    if "pass_status" in data:
+    if any(k in data for k in ("pass_status", "end_date", "remaining_count")):
+        lock_for_write(conn)
         p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
         if not p or p["status"] == "PENDING":
             conn.close()
             return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 409
+    end_s = p["end_date"] if p else None
+    used_count = p["used_count"] if p else None
+    if "end_date" in data:
+        try:
+            end_s = parse_date(data["end_date"]).isoformat()
+        except (TypeError, ValueError):
+            conn.close()
+            return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
+        if not p["start_date"] <= end_s <= (date.today() + timedelta(days=PASS_END_MAX_DAYS)).isoformat():
+            conn.close()
+            return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
+    if "remaining_count" in data:
+        if p["pass_type"] != "BOTH":
+            conn.close()
+            return jsonify({"error": REMAINING_ONLY_MESSAGE}), 400
+        if not is_int_in(data["remaining_count"], 0, p["total_count"]):
+            conn.close()
+            return jsonify({"error": REMAINING_RANGE_MESSAGE}), 400
+        used_count = p["total_count"] - data["remaining_count"]
+
+    if "memo" in data or "name" in data or "phone" in data:
+        conn.execute(
+            "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
+            (name, phone, digits[-4:] if len(digits) >= 4 else m["phone_last4"], str(data.get("memo", m["memo"])).strip(), member_id),
+        )
+    if "end_date" in data or "remaining_count" in data:
+        conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))
+    if "pass_status" in data:
         today = date.today()
         if data["pass_status"] == "PAUSED" and p["status"] != "PAUSED":
             conn.execute("UPDATE passes SET status='PAUSED', paused_at=? WHERE id=?", (today.isoformat(), p["id"]))
         elif data["pass_status"] == "ACTIVE" and p["status"] == "PAUSED":
             held_days = (today - parse_date(p["paused_at"])).days
-            new_end = (parse_date(p["end_date"]) + timedelta(days=held_days)).isoformat()
+            new_end = (parse_date(end_s) + timedelta(days=held_days)).isoformat()
             conn.execute("UPDATE passes SET status='ACTIVE', end_date=?, paused_at=NULL WHERE id=?", (new_end, p["id"]))
 
     conn.commit()

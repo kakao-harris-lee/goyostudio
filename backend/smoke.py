@@ -651,6 +651,34 @@ def class_edit_check(ca):
           and (get()["title"], get()["start_time"]) == ("수정반 이름", "10:00"), (blocked, renamed, same_time))
 
 
+def member_edit_check(ca):
+    today = date.today()
+    cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "수정 출석반", "weekdays": "1,2,3,4,5,6,7", "start_time": "05:00"})[1]["id"]
+    _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "수정 회원", "phone": "010-7373-0001", "pass_type": "BOTH", "total_count": 10, "remaining_count": 4})
+    row = lambda: next(x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if x["id"] == m["id"])
+    put = lambda body: call(ca, "PUT", f"/api/members/{m['id']}", "studio-a", body)
+    far = (today + timedelta(days=365 * 5 + 1)).isoformat()
+    created_remain = row()["status"]["remain"]
+    before = row()
+    bad = [put(body)[0] for body in ({"name": "  "}, {"phone": "모름"}, {"phone": "0101234"}, {"end_date": far}, {"end_date": "garbage"}, {"remaining_count": 11}, {"remaining_count": -1}, {"remaining_count": "3"})]
+    too_far = call(ca, "POST", "/api/members", "studio-a", {"name": "먼 만료", "phone": "010-7373-0002", "end_date": far})[0]
+    short = call(ca, "POST", "/api/members", "studio-a", {"name": "짧은 번호", "phone": "010-123"})[0]
+    check("회원 추가·수정: 잘못된 이름·연락처·만료일·잔여 횟수는 400이고 저장되지 않으며, 추가 때 준 잔여 횟수가 반영된다",
+          created_remain == 4 and bad == [400] * 8 and too_far == 400 and short == 400 and row() == before, (created_remain, bad, too_far, short))
+
+    saved = put({"name": "수정 완료", "phone": "010-7373-9999", "memo": "메모", "remaining_count": 7})
+    manual = call(ca, "POST", "/api/attendance/manual", "studio-a", {"member_id": m["id"], "date": today.isoformat(), "class_id": cls})
+    check("회원 수정: 잔여 횟수를 고치면 그 값에서 출석 때 1 줄어들고 이름·연락처·메모도 저장된다",
+          saved[0] == 200 and saved[1]["status"]["remain"] == 7 and manual[0] == 200 and row()["status"]["remain"] == 6
+          and (row()["name"], row()["phone"], row()["memo"]) == ("수정 완료", "010-7373-9999", "메모"), (saved, manual, row()["status"]))
+
+    conn = database.get_conn(); conn.execute("UPDATE passes SET start_date=? WHERE member_id=?", ((today - timedelta(days=100)).isoformat(), m["id"])); conn.commit(); conn.close()
+    expired = put({"end_date": (today - timedelta(days=60)).isoformat()})
+    before_start = put({"end_date": (today - timedelta(days=400)).isoformat()})[0]
+    check("회원 수정: 만료일을 고치면 만료 판정에 반영되고 시작일보다 앞서면 400이다",
+          expired[0] == 200 and expired[1]["status"]["state"] == "OVERDUE" and before_start == 400, (expired[0], expired[1]["status"], before_start))
+
+
 def hold_check(ca):
     anon = new_client()
     _, m = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩 회원", "phone": "010-1414-9191", "pass_type": "BOTH", "total_count": 5})
@@ -952,6 +980,7 @@ def main():
     trial_lookup_check(ca)
     trial_cleanup_check(ca)
     class_edit_check(ca)
+    member_edit_check(ca)
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     concurrent_approval_check()

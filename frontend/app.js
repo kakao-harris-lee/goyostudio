@@ -1894,6 +1894,7 @@ function renderMembersTab() {
             <button class="btn primary xs" onclick="openPassModal('REGISTER', ${m.id})">승인</button>` : `
             <button class="btn xs" onclick="openPassModal('EXTEND', ${m.id})">+연장</button>
             <button class="btn xs" onclick="toggleHold(${m.id}, '${m.pass?.status || 'ACTIVE'}')">${m.pass?.status === 'PAUSED' ? '홀딩 해제' : '홀딩'}</button>`}
+          <button class="btn xs" onclick="openFlow('member', ${m.id})">수정</button>
           <button class="btn xs" onclick="openMessageFor(${m.id})">메시지</button>
           <button class="btn xs danger" onclick='deleteMember(${m.id}, ${jsArg(m.name)})'>삭제</button>
         </div>
@@ -2465,6 +2466,7 @@ const PRODUCT_STEPS = [
   { key: 'price', label: '가격', title: '가격은 얼마예요?', kind: 'preset', input: 'number', num: true, options: [140000, 180000, 220000].map(n => [n, won(n)]), check: intInRange(1000, 10000000, '1,000원~10,000,000원 사이로 입력해 주세요.'), show: won },
 ];
 
+const PASS_END_MAX_DAYS = 365 * 5;
 const positive = v => (v > 0 ? '' : '1 이상으로 입력해 주세요.');
 const dateAfter = days => {
   const d = new Date();
@@ -2548,8 +2550,9 @@ const memberSteps = () => [
   { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (v.replace(/\D/g, '').length >= 9 ? '' : '연락처를 확인해 주세요.') },
   { key: 'pass_type', label: '수강권', title: '어떤 수강권이에요?', kind: 'choice', options: [['BOTH', '횟수권'], ['WEEKLY', '주 N회'], ['PERIOD', '매일 자유']], show: v => ({ BOTH: '횟수권', WEEKLY: '주 N회', PERIOD: '매일 자유' }[v]) },
   { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
+  { key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', hint: '새로 등록하는 회원이면 그대로 두세요.', kind: 'number', num: true, optional: true, when: d => d.pass_type === 'BOTH', check: (v, d) => (Number.isInteger(v) && v >= 0 && v <= (d.total_count ?? 10) ? '' : '0회 이상 총 횟수 이하로 입력해 주세요.'), show: v => `${v}회` },
   { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: positive, show: v => `주 ${v}회` },
-  { key: 'end_date', label: '만료일', title: '만료일은 언제예요?', hint: '직접 고르면 [다음]을 눌러 주세요. 건너뛰면 30일 뒤로 정해져요.', kind: 'preset', input: 'date', optional: true, options: [30, 60, 90].map(n => [dateAfter(n), `${n}일 뒤`]) },
+  { key: 'end_date', label: '만료일', title: '만료일은 언제예요?', hint: '직접 고르면 [다음]을 눌러 주세요. 건너뛰면 30일 뒤로 정해져요.', kind: 'preset', input: 'date', optional: true, options: [30, 60, 90].map(n => [dateAfter(n), `${n}일 뒤`]), check: v => (v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.') },
 ];
 
 const flowEmpty = v => v === undefined || v === null || v === '' || Number.isNaN(v);
@@ -2657,12 +2660,37 @@ function buildFlow(kind, arg) {
       },
     };
   }
+  if (arg) {
+    const m = state.dashboard.members.find(x => x.id === Number(arg));
+    const approved = m.status.state !== 'PENDING';
+    const counted = approved && m.pass.pass_type === 'BOTH';
+    const remaining = counted ? m.pass.total_count - m.pass.used_count : undefined;
+    return {
+      key: `member:${m.id}`, startAt: '_summary', submitLabel: '저장',
+      draft: { name: m.name, phone: m.phone, memo: m.memo, end_date: approved ? m.pass.end_date : undefined, remaining_count: remaining },
+      steps: [
+        ...memberSteps().filter(st => ['name', 'phone'].includes(st.key)),
+        { key: 'memo', label: '메모', title: '메모를 적어 주세요', kind: 'textarea', optional: true },
+        ...(approved ? [{ key: 'end_date', label: '만료일', title: '만료일은 언제예요?', kind: 'date', check: v => (v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.') }] : []),
+        ...(counted ? [{ key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', kind: 'number', num: true, check: v => (Number.isInteger(v) && v >= 0 && v <= m.pass.total_count ? '' : `0회 이상 ${m.pass.total_count}회 이하로 입력해 주세요.`), show: v => `${v}회` }] : []),
+      ],
+      submit: async d => {
+        await api(`/api/members/${m.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ name: d.name, phone: d.phone, memo: d.memo, ...(approved && d.end_date !== m.pass.end_date ? { end_date: d.end_date } : {}), ...(counted && d.remaining_count !== remaining ? { remaining_count: d.remaining_count } : {}) }),
+        });
+        toast('회원 정보를 저장했어요.');
+        await loadDashboard();
+        render();
+      },
+    };
+  }
   return {
     key: 'member', draft: {}, steps: memberSteps(), submitLabel: '회원 등록',
     submit: async d => {
       await api('/api/members', {
         method: 'POST',
-        body: JSON.stringify({ name: d.name, phone: d.phone, pass_type: d.pass_type, total_count: d.total_count ?? 10, weekly_limit: d.weekly_limit ?? 2, end_date: d.end_date || '' }),
+        body: JSON.stringify({ name: d.name, phone: d.phone, pass_type: d.pass_type, total_count: d.total_count ?? 10, weekly_limit: d.weekly_limit ?? 2, end_date: d.end_date || '', ...(d.pass_type === 'BOTH' && !flowEmpty(d.remaining_count) ? { remaining_count: d.remaining_count } : {}) }),
       });
       toast(`${d.name}님이 등록됐어요.`);
       await loadDashboard();
@@ -2682,7 +2710,7 @@ function openFlow(kind, arg = '') {
 }
 
 function closeFlow() {
-  if (state.flow?.key === 'create' || state.flow?.key.startsWith('product:') || state.flow?.key.startsWith('class:')) state.flow = null;
+  if (state.flow?.key === 'create' || state.flow?.key.startsWith('product:') || state.flow?.key.startsWith('class:') || state.flow?.key.startsWith('member:')) state.flow = null;
   state.modal = null;
   renderModal();
 }
