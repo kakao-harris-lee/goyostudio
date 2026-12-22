@@ -13,7 +13,7 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (12개 테이블)
+│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (13개 테이블)
 ├── backend/
 │   ├── requirements.txt       # Flask
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
