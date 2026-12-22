@@ -1813,7 +1813,7 @@ function renderCareTab() {
 
   const activeTrials = (trial_bookings || []).filter(isActiveTrial);
   const trialCards = activeTrials.map(t => {
-    const payBadge = t.payment_status === 'PAID_REPORTED' ? '<span class="badge b-warn">입금 알림</span>'
+    const payBadge = t.payment_status === 'PAID_REPORTED' ? '<span class="badge b-warn">입금 보고</span>'
       : t.payment_status === 'CONFIRMED' ? '<span class="badge b-ok">입금 확인</span>'
       : t.payment_status === 'REFUND_NEEDED' ? '<span class="badge b-over">환불 필요</span>'
       : '<span class="badge b-muted">미입금</span>';
@@ -2295,7 +2295,7 @@ function shiftHistoryMonth(delta) {
 
 const PAID_KIND_LABELS = { REGISTER: '등록', RENEWAL: '재등록', EXTEND: '연장', TRIAL: '체험', REFUND: '환불', REFUND_REVERSAL: '환불 취소' };
 const TRIAL_STATUS_LABELS = { REQUESTED: '신청 대기', CONFIRMED: '확정', ATTENDED: '체험 완료', REJECTED: '거절됨', EXPIRED: '자동 취소', CANCELLED: '수강생 취소', NO_SHOW: '노쇼', CONVERTED: '본 등록' };
-const TRIAL_PAY_LABELS = { UNPAID: '미입금', PAID_REPORTED: '입금 알림', CONFIRMED: '입금 확인', REFUND_NEEDED: '환불 필요', REFUNDED: '환불 완료' };
+const TRIAL_PAY_LABELS = { UNPAID: '미입금', PAID_REPORTED: '입금 보고', CONFIRMED: '입금 확인', REFUND_NEEDED: '환불 필요', REFUNDED: '환불 완료' };
 const CASH_RECEIPT_LABELS = { NEEDED: '현금영수증 발급 필요', ISSUED: '현금영수증 발급 완료' };
 const CONTACT_CHANNEL_LABELS = { SMS: '문자', SHARE: '카톡 공유', COPY: '복사' };
 // 회원에게 보낸 연락의 사유는 보낼 당시 회원 상태 코드로 저장된다
