@@ -1310,6 +1310,8 @@ def owner_protection_check(demo_client):
     goyo.SIGNUP_LOG.clear()
     create_studio("lock-a", "잠금에이"); create_studio("lock-b", "잠금비")
     cc, _, _ = create_studio("lock-c", "잠금씨")
+    device_cookie = lambda code: f"goyo_dev_{goyo.load_studio_by_code(code)['id']}"
+    cc.delete_cookie(device_cookie("lock-c"))
     goyo.LOGIN_FAILS.clear()
     fails = [login("lock-a", "wrong-password", n) for n in range(5)]
     locked = login("lock-a", pw, 99)
@@ -1320,14 +1322,69 @@ def owner_protection_check(demo_client):
     pw_wrong = call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": "nope-nope", "new_password": "brand-new-pass"})[0]
     paths = (login("lock-c", pw, 99), call(cc, "POST", "/api/studio", "lock-c", {**mine, "current_password": pw})[0],
              call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": pw, "new_password": "brand-new-pass"})[0], call(cc, "GET", "/api/dashboard", "lock-c")[0])
-    create_studio("lock-d", "잠금디")
-    cd = new_client(); call(cd, "POST", "/api/auth/login", body={"code": "lock-d", "password": pw})
-    for n in range(3):
-        login("lock-d", "wrong-password", n)
-    counted = goyo.LOGIN_FAILS.get("lock-d", (0,))[0]
-    call(cd, "POST", "/api/studio", "lock-d", {**mine, "current_password": pw})
     check("로그인 잠금은 스튜디오 코드 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
-          fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200) and counted == 3 and "lock-d" not in goyo.LOGIN_FAILS, (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
+          fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200), (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
+    goyo.LOGIN_FAILS.clear()
+
+    devs = {}
+    for code in ("dev-a", "dev-b", "dev-c", "dev-d", "dev-e"):
+        goyo.SIGNUP_LOG.clear()
+        devs[code] = create_studio(code, code)[0]
+    goyo.LOGIN_FAILS.clear()
+    def trusted(code):
+        client = new_client()
+        call(client, "POST", "/api/auth/login", body={"code": code, "password": pw})
+        return client
+    wrong_login = lambda client, code, n: client.post("/api/auth/login", json={"code": code, "password": "wrong-password"}, environ_overrides={"REMOTE_ADDR": f"10.2.0.{n}"}).status_code
+    for n in range(5):
+        wrong_login(new_client(), "dev-a", n)
+    stranger = login("dev-a", pw, 90)
+    ta = devs["dev-a"]
+    a_login = call(ta, "POST", "/api/auth/login", body={"code": "dev-a", "password": pw})[0]
+    a_bank = call(ta, "POST", "/api/studio", "dev-a", {**mine, "current_password": pw})[0]
+    a_pw = call(ta, "POST", "/api/auth/password", "dev-a", {"current_password": pw, "new_password": "brand-new-pass"})[0]
+    tb = trusted("dev-b")
+    b_fails = [wrong_login(tb, "dev-b", n) for n in range(5)]
+    b_locked = wrong_login(tb, "dev-b", 6)
+    b_stranger = login("dev-b", pw, 91)
+    tc = trusted("dev-c")
+    old_cookie = tc.get_cookie(device_cookie("dev-c")).value
+    call(tc, "POST", "/api/auth/password", "dev-c", {"current_password": pw, "new_password": "brand-new-pass"})
+    stale = new_client(); stale.set_cookie(device_cookie("dev-c"), old_cookie)
+    for n in range(5):
+        wrong_login(stale, "dev-c", n)
+    c_stranger = login("dev-c", "brand-new-pass", 92)
+    c_keys = [k for k in goyo.LOGIN_FAILS if "dev-c" in k]
+    forged = new_client(); forged.set_cookie(device_cookie("dev-d"), "forgednonce.0123456789abcdef")
+    for n in range(3):
+        wrong_login(forged, "dev-d", n)
+    d_keys = [k for k in goyo.LOGIN_FAILS if "dev-d" in k]
+    d_counted = goyo.LOGIN_FAILS["dev-d"][0]
+    odd = new_client(); odd.set_cookie(device_cookie("dev-d"), "nonce.서명")
+    d_odd = wrong_login(odd, "dev-d", 4)
+    call(devs["dev-d"], "POST", "/api/auth/login", body={"code": "dev-d", "password": pw})
+    d_after_trusted = goyo.LOGIN_FAILS.get("dev-d", (0,))[0]
+    login("dev-d", pw, 93)
+    te = devs["dev-e"]
+    e_key = ("dev-e", te.get_cookie(device_cookie("dev-e")).value.split(".")[0])
+    e_count = lambda: goyo.LOGIN_FAILS.get(e_key, (0,))[0]
+    bad_bank = {**mine, "current_password": "nope-nope"}
+    for _ in range(2):
+        call(te, "POST", "/api/studio", "dev-e", bad_bank)
+    call(te, "POST", "/api/auth/password", "dev-e", {"current_password": "nope-nope", "new_password": "brand-new-pass"})
+    e_wrong = e_count()
+    call(te, "POST", "/api/studio", "dev-e", {**mine, "current_password": pw})
+    e_bank_reset = e_key not in goyo.LOGIN_FAILS
+    call(te, "POST", "/api/auth/password", "dev-e", {"current_password": "nope-nope", "new_password": "brand-new-pass"})
+    e_pw_wrong = e_count()
+    call(te, "POST", "/api/auth/password", "dev-e", {"current_password": pw, "new_password": "brand-new-pass"})
+    e_pw_reset = e_key not in goyo.LOGIN_FAILS
+    check("기기 쿠키: 쿠키 있는 브라우저는 낯선 브라우저가 잠가도 로그인·계좌 변경·비밀번호 변경이 되고, 자기가 5번 틀리면 그 브라우저만 잠김",
+          (stranger, a_login, a_bank, a_pw) == (429, 200, 200, 200) and b_fails == [401] * 5 and b_locked == 429 and b_stranger == 200, (stranger, a_login, a_bank, a_pw, b_fails, b_locked, b_stranger))
+    check("기기 쿠키: 비밀번호를 바꾸면 예전 쿠키는 무효라 코드 카운터로 세고, 서명을 꾸민 쿠키도 코드 카운터로만 센다(새 키를 만들지 않음). 성공은 자기 카운터만 지우고, 계좌 변경·비밀번호 변경의 틀린 비밀번호도 쿠키 키로 세어졌다가 성공하면 지워진다",
+          c_stranger == 429 and c_keys == ["dev-c"] and d_keys == ["dev-d"] and d_counted == 3 and d_odd == 401 and d_after_trusted == 4 and "dev-d" not in goyo.LOGIN_FAILS
+          and (e_wrong, e_bank_reset, e_pw_wrong, e_pw_reset) == (3, True, 1, True),
+          (c_stranger, c_keys, d_keys, d_counted, d_odd, d_after_trusted, e_wrong, e_bank_reset, e_pw_wrong, e_pw_reset))
     goyo.LOGIN_FAILS.clear()
 
     goyo.SIGNUP_LOG.clear()
@@ -1346,6 +1403,35 @@ def owner_protection_check(demo_client):
           bad == [400] * 4 and none_saved == 0 and (first, second, third, fourth, demo_report) == (201, 201, 201, 429, 403)
           and code == 0 and len(lines) == 3 and "세 번째 신고 사유" in lines[0] and "rep-yoga" in lines[0] and "광고성" in lines[2] and "신고 사유" not in leaked and "studio_reports" not in leaked,
           (bad, none_saved, first, second, third, fourth, demo_report, lines))
+
+    goyo.SIGNUP_LOG.clear()
+    create_studio("rep-cap", "신고상한"); create_studio("rep-other", "신고다른곳"); create_studio("rep-purge", "신고정리")
+    post = lambda code, i: (goyo.WRITE_LOG.clear(), call(new_client(), "POST", "/api/public/report", code, {"reason": f"상한 확인 신고 {i}"}))[1][0]
+    statuses = [post("rep-cap", i) for i in range(11)]
+    conn = database.get_conn()
+    other_id = conn.execute("SELECT id FROM studios WHERE code='rep-other'").fetchone()[0]
+    yesterday = (database.now_kst() - timedelta(days=1)).isoformat(timespec="seconds")
+    for i in range(10):
+        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at) VALUES (?, ?, ?)", (other_id, f"어제 신고 {i}", yesterday))
+    conn.commit(); conn.close()
+    other = post("rep-other", 0)
+    conn = database.get_conn(); stored = conn.execute("SELECT COUNT(*) FROM studio_reports WHERE studio_id=(SELECT id FROM studios WHERE code='rep-cap')").fetchone()[0]; conn.close()
+    code, out = run_manage("resolve-reports", "rep-cap")
+    conn = database.get_conn(); handled = conn.execute("SELECT COUNT(*) FROM studio_reports WHERE handled_at IS NOT NULL").fetchone()[0]; conn.close()
+    listing = run_manage("reports", "rep-cap")[1].splitlines()[0]
+    check("신고 하루 상한: 스튜디오당 10건까지 201·11번째 429(행 수 10 그대로)·다른 스튜디오 무관·어제 접수분은 오늘 개수에 안 들어감, resolve-reports가 처리 시각을 찍고 reports가 처리 날짜를 보여 줌",
+          statuses == [201] * 10 + [429] and other == 201 and stored == 10 and code == 0 and handled == 10 and "처리 " in listing, (statuses, other, stored, handled, listing))
+
+    ago = lambda days: (database.now_kst() - timedelta(days=days)).isoformat(timespec="seconds")
+    conn = database.get_conn()
+    sid = conn.execute("SELECT id FROM studios WHERE code='rep-purge'").fetchone()[0]
+    for reason, reported, handled_at in (("처리91", 100, 91), ("접수366", 366, None), ("처리89", 100, 89), ("미처리364", 364, None)):
+        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at, handled_at) VALUES (?, ?, ?, ?)", (sid, reason, ago(reported), ago(handled_at) if handled_at else None))
+    conn.commit()
+    code, out = run_manage("purge-reports")
+    kept = sorted(r[0] for r in conn.execute("SELECT reason FROM studio_reports WHERE studio_id=?", (sid,)))
+    conn.close()
+    check("purge-reports: 처리 91일·접수 366일 지난 신고만 지우고 처리 89일·미처리 364일은 남김", code == 0 and kept == sorted(["처리89", "미처리364"]), (code, out, kept))
 
 
 def main():

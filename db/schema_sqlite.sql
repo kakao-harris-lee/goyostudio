@@ -246,5 +246,6 @@ CREATE TABLE IF NOT EXISTS studio_reports (
     studio_id   INTEGER NOT NULL,
     reason      TEXT NOT NULL,                      -- 신고자 정보는 받지 않는다
     reported_at TEXT NOT NULL,
+    handled_at  TEXT,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
 );

@@ -119,6 +119,7 @@ CANCELLED_PASS_MESSAGE = "수강권을 복원한 뒤 해 주세요."
 
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_SEC = 300
+DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
 INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
@@ -142,6 +143,7 @@ VERIFY_LOCK_SEC = 600
 WRITE_LIMITS = {"trial": 10, "register": 20, "renewal": 20, "report": 3}
 REPORT_REASON_MIN = 5
 REPORT_REASON_MAX = 300
+REPORT_DAILY_MAX = 10
 WRITE_WINDOW_SEC = 3600
 SEARCH_LIMIT = 30
 SEARCH_WINDOW_SEC = 60
@@ -405,6 +407,32 @@ def load_studio_by_code(code):
 def password_token(studio):
     # 세션 쿠키는 서명만 되고 읽을 수 있으므로 해시 조각을 그대로 넣지 않는다
     return hmac.new(app.secret_key.encode(), studio["password_hash"].encode(), "sha256").hexdigest()[:32]
+
+
+def device_signature(studio, nonce):
+    message = f"device-cookie:{studio['id']}:{nonce}:{studio['password_hash']}"
+    return hmac.new(app.secret_key.encode(), message.encode(), "sha256").hexdigest()
+
+
+def device_nonce(studio):
+    if not studio or not studio["password_hash"]:
+        return None
+    nonce, _, signature = request.cookies.get(f"goyo_dev_{studio['id']}", "").partition(".")
+    if nonce and signature and hmac.compare_digest(signature.encode(), device_signature(studio, nonce).encode()):
+        return nonce
+    return None
+
+
+def login_fail_key(studio, code):
+    nonce = device_nonce(studio)
+    return (code, nonce) if nonce else code
+
+
+def issue_device_cookie(response, studio):
+    nonce = device_nonce(studio) or secrets.token_urlsafe(16)
+    response.set_cookie(f"goyo_dev_{studio['id']}", f"{nonce}.{device_signature(studio, nonce)}", max_age=DEVICE_COOKIE_MAX_AGE,
+                        path="/", httponly=True, samesite="Lax", secure=IS_PRODUCTION)
+    return response
 
 
 def login_session(studio):
@@ -897,7 +925,7 @@ def create_studio():
 
     recent.append(now)
     login_session(studio)
-    return jsonify({"ok": True, "studio": public_studio(studio)}), 201
+    return issue_device_cookie(jsonify({"ok": True, "studio": public_studio(studio)}), studio), 201
 
 
 @app.route("/api/public/report", methods=["POST"])
@@ -909,10 +937,16 @@ def report_studio():
     reason = clean_text(json_body().get("reason"), REPORT_REASON_MAX, single_line=False)
     if not reason or len(reason) < REPORT_REASON_MIN:
         return error_response(f"신고 사유를 {REPORT_REASON_MIN}~{REPORT_REASON_MAX}자로 적어 주세요.", 400)
+    now = now_kst()
     conn = get_conn()
-    conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at) VALUES (?, ?, ?)", (g.studio["id"], reason, now_kst().isoformat(timespec="seconds")))
+    saved = conn.execute(
+        "INSERT INTO studio_reports (studio_id, reason, reported_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM studio_reports WHERE studio_id=? AND substr(reported_at, 1, 10)=?) < ?",
+        (g.studio["id"], reason, now.isoformat(timespec="seconds"), g.studio["id"], now.date().isoformat(), REPORT_DAILY_MAX),
+    ).rowcount
     conn.commit()
     conn.close()
+    if not saved:
+        return error_response("오늘은 이 스튜디오의 신고를 더 받을 수 없어요. 내일 다시 보내 주세요.", 429)
     return jsonify({"ok": True}), 201
 
 
@@ -922,18 +956,19 @@ def auth_login():
     code = str(data.get("code", "")).strip()
     password = str(data.get("password", ""))
 
-    if login_locked(code):
+    studio = load_studio_by_code(code)
+    fail_key = login_fail_key(studio, code)
+    if login_locked(fail_key):
         return error_response(LOGIN_LOCKED_MESSAGE, 429)
 
-    studio = load_studio_by_code(code)
     if not studio or not studio["password_hash"] or not check_password_hash(studio["password_hash"], password):
         if STUDIO_CODE_RE.match(code):
-            note_login_failure(code)
+            note_login_failure(fail_key)
         return error_response("스튜디오 코드 또는 비밀번호가 맞지 않아요.", 401)
 
-    LOGIN_FAILS.pop(code, None)
+    LOGIN_FAILS.pop(fail_key, None)
     login_session(studio)
-    return jsonify({"ok": True, "studio": public_studio(studio)})
+    return issue_device_cookie(jsonify({"ok": True, "studio": public_studio(studio)}), studio)
 
 
 @app.route("/api/auth/logout", methods=["POST"])
@@ -957,12 +992,13 @@ def auth_password():
         return error_response("데모 스튜디오는 비밀번호를 바꿀 수 없어요.", 403)
     data = json_body()
     new_password = str(data.get("new_password", ""))
-    if login_locked(studio["code"]):
+    fail_key = login_fail_key(studio, studio["code"])
+    if login_locked(fail_key):
         return error_response(LOGIN_LOCKED_MESSAGE, 429)
     if not check_password_hash(studio["password_hash"], str(data.get("current_password", ""))):
-        note_login_failure(studio["code"])
+        note_login_failure(fail_key)
         return error_response("현재 비밀번호가 맞지 않아요.", 400)
-    LOGIN_FAILS.pop(studio["code"], None)
+    LOGIN_FAILS.pop(fail_key, None)
     if len(new_password) < MIN_PASSWORD_LEN or len(new_password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
     conn = get_conn()
@@ -971,7 +1007,7 @@ def auth_password():
     conn.commit()
     conn.close()
     session["pw"] = password_token({"password_hash": new_hash})
-    return jsonify({"ok": True})
+    return issue_device_cookie(jsonify({"ok": True}), {"id": studio["id"], "password_hash": new_hash})
 
 
 def photo_ids(conn, studio_id):
@@ -1117,15 +1153,16 @@ def studio_endpoint():
         return error_response("계좌번호를 입력하면 예금주도 입력해 주세요.", 400)
     payee_changed = (bank_name, bank_account, bank_holder, bank_info, kakaopay_url) != (s["bank_name"], s["bank_account"], s["bank_holder"], s["bank_info"], s["kakaopay_url"])
     if payee_changed and not s["is_demo"]:
-        if login_locked(s["code"]):
+        fail_key = login_fail_key(s, s["code"])
+        if login_locked(fail_key):
             return error_response(LOGIN_LOCKED_MESSAGE, 429)
         current = data.get("current_password")
         if not isinstance(current, str) or not check_password_hash(s["password_hash"], current):
             if current is not None:
-                note_login_failure(s["code"])
+                note_login_failure(fail_key)
             message = "송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요." if current is None else "현재 비밀번호가 맞지 않아요."
             return error_response(message, 403, code="PASSWORD_REQUIRED")
-        LOGIN_FAILS.pop(s["code"], None)
+        LOGIN_FAILS.pop(fail_key, None)
 
     intro = {}
     for key in INTRO_LIMITS:

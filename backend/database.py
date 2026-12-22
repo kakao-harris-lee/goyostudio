@@ -26,6 +26,15 @@ def get_conn():
     return conn
 
 
+def purge_expired_reports(conn):
+    now = now_kst()
+    reported_cutoff = (now - timedelta(days=365)).isoformat(timespec="seconds")
+    handled_cutoff = (now - timedelta(days=90)).isoformat(timespec="seconds")
+    cur = conn.execute("DELETE FROM studio_reports WHERE reported_at < ? OR handled_at < ?", (reported_cutoff, handled_cutoff))
+    conn.commit()
+    return cur.rowcount
+
+
 DEFAULT_PASS_PRODUCTS = [
     ("10회권", "BOTH", 10, None, 30, 220000),
     ("20회권", "BOTH", 20, None, 60, 400000),

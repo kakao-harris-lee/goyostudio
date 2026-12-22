@@ -4,7 +4,7 @@ import sys
 
 from werkzeug.security import generate_password_hash
 
-from database import get_conn
+from database import get_conn, now_kst, purge_expired_reports
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
 
@@ -30,13 +30,39 @@ def list_studios(status=None):
 
 def list_reports(code=None):
     conn = get_conn()
+    purge_expired_reports(conn)
     rows = conn.execute(
-        "SELECT r.reported_at, s.code, r.reason FROM studio_reports r JOIN studios s ON s.id=r.studio_id WHERE (? IS NULL OR s.code=?) ORDER BY r.id DESC",
+        "SELECT r.reported_at, r.handled_at, s.code, r.reason FROM studio_reports r JOIN studios s ON s.id=r.studio_id WHERE (? IS NULL OR s.code=?) ORDER BY r.id DESC",
         (code, code),
     ).fetchall()
     conn.close()
     for r in rows:
-        print("\t".join((r["reported_at"], r["code"], " ".join(r["reason"].split()))))
+        handled = f"처리 {r['handled_at'][:10]}" if r["handled_at"] else "미처리"
+        print("\t".join((r["reported_at"], r["code"], handled, " ".join(r["reason"].split()))))
+    return 0
+
+
+def resolve_reports(code):
+    conn = get_conn()
+    studio = find_studio(conn, code)
+    if not studio:
+        conn.close()
+        return 1
+    count = conn.execute(
+        "UPDATE studio_reports SET handled_at=? WHERE studio_id=? AND handled_at IS NULL",
+        (now_kst().isoformat(timespec="seconds"), studio["id"]),
+    ).rowcount
+    conn.commit()
+    conn.close()
+    print(f"{code}: 신고 {count}건 처리")
+    return 0
+
+
+def purge_reports():
+    conn = get_conn()
+    count = purge_expired_reports(conn)
+    conn.close()
+    print(f"기한 지난 신고 {count}건 삭제")
     return 0
 
 
@@ -83,11 +109,17 @@ def main(argv=None):
     for name, help_text in (("approve", "승인(정지 복구 포함)"), ("suspend", "공개 중지"), ("reset-password", "임시 비밀번호 발급")):
         sub.add_parser(name, help=help_text).add_argument("code")
     sub.add_parser("reports", help="신고 목록(최근 순)").add_argument("code", nargs="?")
+    sub.add_parser("resolve-reports", help="실행 시점의 미처리 신고를 모두 처리됨으로 표시(reports로 읽은 직후에 실행)").add_argument("code")
+    sub.add_parser("purge-reports", help="기한 지난 신고 삭제(처리 90일·접수 1년)")
     args = parser.parse_args(argv)
     if args.cmd == "list":
         return list_studios(args.status)
     if args.cmd == "reports":
         return list_reports(args.code)
+    if args.cmd == "resolve-reports":
+        return resolve_reports(args.code)
+    if args.cmd == "purge-reports":
+        return purge_reports()
     if args.cmd == "approve":
         return set_status(args.code, "VERIFIED")
     if args.cmd == "suspend":
