@@ -125,6 +125,7 @@ function esc(v) {
 
 function fmtPhone(v) {
   const d = String(v || '').replace(/\D/g, '');
+  if (d.startsWith('02') && d.length >= 9 && d.length <= 10) return `02-${d.slice(2, d.length - 4)}-${d.slice(-4)}`;
   return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : String(v || '');
 }
 
@@ -2538,7 +2539,7 @@ const STUDIO_STEPS = [
   { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', editOnly: true },
   { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text' },
   { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
-  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true },
+  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true, show: fmtPhone },
   { key: 'phone_public', label: '연락처 공개', title: '수강생에게 연락처를 보여 줄까요?', hint: '켜면 소개 페이지와 내 수강권 화면에 전화·문자 버튼이 나와요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '공개' : '비공개') },
   { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', optional: true },
   { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '국민', '신한', '우리', '하나', '농협', '기업'].map(b => [b, b]) },
@@ -2546,9 +2547,9 @@ const STUDIO_STEPS = [
   { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', optional: true },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
   { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', optional: true },
-  { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: v => (v >= 0 && Number.isInteger(Number(v)) ? '' : '0 이상 정수로 입력해 주세요.'), show: v => `${v}일` },
-  { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: positive, show: v => `${v}일` },
-  { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
+  { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: intInRange(0, 365, '0~365 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
+  { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: intInRange(0, 60, '0~60 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
+  { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: intInRange(0, 50, '0~50 사이의 정수로 입력해 주세요.'), show: v => `${v}회` },
   { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },
   { key: 'hold_guide', label: '홀딩 규칙', title: '홀딩(일시정지) 규칙을 적어 주세요', hint: '300자까지예요. 내 수강권 화면에 보여요.', kind: 'textarea', optional: true, placeholder: '수강권 1개당 1회, 최대 2주까지 가능해요. 하루 전까지 알려 주세요.', check: v => (v.length <= 300 ? '' : '300자 이내로 입력해 주세요.') },
 ];
