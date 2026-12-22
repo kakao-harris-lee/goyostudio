@@ -539,6 +539,9 @@ async function submitRenewalRequest(memberId) {
   const opt = selectedRenewalProduct();
   const depositor_name = document.getElementById('renDepositor')?.value.trim() || '';
   clearAllErrors();
+  const pendingKey = 'renewal-request';
+  if (pendingActions.has(pendingKey)) return;
+  pendingActions.add(pendingKey);
   try {
     const res = await api('/api/renewals', {
       method: 'POST',
@@ -556,6 +559,8 @@ async function submitRenewalRequest(memberId) {
     render();
   } catch (e) {
     failForm(e, 'renSubmit');
+  } finally {
+    pendingActions.delete(pendingKey);
   }
 }
 
@@ -1027,6 +1032,9 @@ async function submitTrialBooking() {
   const syms = Array.from(state.trialSymptoms);
   // 메모 칸 maxlength 240은 증상 칩 문구(최대 약 60자)와 합쳐서 서버 상한 300자 안에 들게 잡은 값이다
   const memo = [syms.length ? `[통증/주의] ${syms.join(', ')}` : '', freeMemo].filter(Boolean).join(' / ');
+  const pendingKey = 'trial-book';
+  if (pendingActions.has(pendingKey)) return;
+  pendingActions.add(pendingKey);
   try {
     const res = await api('/api/trials', {
       method: 'POST',
@@ -1043,12 +1051,17 @@ async function submitTrialBooking() {
     render();
   } catch (e) {
     failForm(e, 'trSubmit');
+  } finally {
+    pendingActions.delete(pendingKey);
   }
 }
 
 async function reportTrialPaid(trialId) {
   const depositor_name = document.getElementById('trDepositor')?.value.trim() || '';
   clearAllErrors();
+  const pendingKey = 'trial-paid';
+  if (pendingActions.has(pendingKey)) return;
+  pendingActions.add(pendingKey);
   try {
     const res = await api(`/api/trials/${trialId}/paid`, {
       method: 'POST',
@@ -1063,6 +1076,8 @@ async function reportTrialPaid(trialId) {
     render();
   } catch (e) {
     failForm(e, 'trPaidBtn');
+  } finally {
+    pendingActions.delete(pendingKey);
   }
 }
 
@@ -1232,6 +1247,9 @@ async function reportRegisterPaid() {
   const r = state.regSubmitted;
   const depositor_name = document.getElementById('regDepositor')?.value.trim() || '';
   clearAllErrors();
+  const pendingKey = 'register-paid';
+  if (pendingActions.has(pendingKey)) return;
+  pendingActions.add(pendingKey);
   try {
     const res = await api(`/api/register/${r.member_id}/paid`, { method: 'POST', body: JSON.stringify({ phone: r.phone, depositor_name }) });
     state.regSubmitted = { ...r, paid_reported: true, depositor_name: res.depositor_name };
@@ -1247,6 +1265,8 @@ async function reportRegisterPaid() {
       return;
     }
     failForm(e, 'regPaidBtn');
+  } finally {
+    pendingActions.delete(pendingKey);
   }
 }
 
@@ -1268,6 +1288,9 @@ async function submitRegisterCard() {
   if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.regSymptoms);
   const memo = [syms.length ? `[통증/주의] ${syms.join(', ')}` : '', freeMemo].filter(Boolean).join(' / ');
+  const pendingKey = 'register-card';
+  if (pendingActions.has(pendingKey)) return;
+  pendingActions.add(pendingKey);
   try {
     const res = await api('/api/register', {
       method: 'POST',
@@ -1281,6 +1304,8 @@ async function submitRegisterCard() {
     render();
   } catch (e) {
     failForm(e, 'regSubmit');
+  } finally {
+    pendingActions.delete(pendingKey);
   }
 }
 
