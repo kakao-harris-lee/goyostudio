@@ -1209,22 +1209,32 @@ def studio_status_check():
     call(cp, "POST", "/api/studio", "pending-yoga", {"current_password": "pass-1234-ok", "bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     anon = new_client()
 
+    _, products = call(anon, "GET", "/api/public/products", "pending-yoga")
+    visitors = iter(range(1000, 2000))
+
     def exposure():
         found = call(anon, "GET", "/api/studios/search?q=펜딩")[1]["studios"]
         pub = call(anon, "GET", "/api/public/studio", "pending-yoga")[1]
-        conn = database.get_conn(); row = conn.execute("SELECT * FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
-        guide = goyo.build_payment_guide(row, 10000)
-        shown = bool(pub["bank_account"] or pub["bank_info"] or pub["kakaopay_url"] or guide["bank_account"] or guide["toss_deeplink"] or guide["kakaopay_url"])
-        leaked = {"owner_phone", "verify_channel", "status"} & set(pub)
-        return bool(found), shown, pub["verified"], leaked
+        n = next(visitors)
+        _, member = call(cp, "POST", "/api/members", "pending-yoga", {"name": f"방문{n}", "phone": f"010-5555-{n}", "pass_type": "BOTH", "total_count": 10})
+        renewal = call(anon, "POST", "/api/renewals", "pending-yoga", {"member_id": member["id"], "phone_last4": str(n), "product_id": products[0]["id"], "payment_method": "TRANSFER"})[1]
+        return {
+            "in_search": bool(found), "verified": pub["verified"],
+            "payee_in_public": bool(pub["bank_account"] or pub["bank_info"] or pub["kakaopay_url"]),
+            "toss_in_renewal": bool(renewal.get("toss_deeplink")),
+            "private_fields": {"owner_phone", "verify_channel", "status"} & set(pub),
+        }
 
+    closed = dict(in_search=False, verified=False, payee_in_public=False, toss_in_renewal=False, private_fields=set())
+    open_ = dict(in_search=True, verified=True, payee_in_public=True, toss_in_renewal=True, private_fields=set())
+    initial = tuple(database.get_conn().execute("SELECT status FROM studios WHERE code='pending-yoga'").fetchone())
     before = exposure()
     run_manage("approve", "pending-yoga"); opened = exposure()
-    run_manage("suspend", "pending-yoga"); closed = exposure()
+    run_manage("suspend", "pending-yoga"); suspended = exposure()
     own = call(cp, "GET", "/api/studio", "pending-yoga")[1]
-    check("새 스튜디오는 검색·공개 응답 계좌가 닫히고 approve 뒤 열리며 suspend 뒤 다시 닫힌다(강사 응답엔 status, 공개엔 원문 없음)",
-          st == 201 and before == (False, False, False, set()) and opened == (True, True, True, set()) and closed == (False, False, False, set()) and own["status"] == "SUSPENDED",
-          (st, before, opened, closed, own.get("status")))
+    check("새 스튜디오는 PENDING으로 시작해 검색·공개 응답 계좌·재등록 토스 링크가 닫히고 approve 뒤 열리며 suspend 뒤 다시 닫힌다(강사 응답엔 status, 공개엔 원문 없음)",
+          st == 201 and initial == ("PENDING",) and before == closed and opened == open_ and suspended == closed and own["status"] == "SUSPENDED",
+          (st, initial, before, opened, suspended, own.get("status")))
 
     goyo.SIGNUP_LOG.clear()
     base = {"name": "검사", "password": "pass-1234-ok", **OWNER}
@@ -1234,9 +1244,9 @@ def studio_status_check():
     ]
     bad = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in bodies]
     conn = database.get_conn(); made = conn.execute("SELECT COUNT(*) FROM studios WHERE code LIKE 'chk-%'").fetchone()[0]
-    saved = conn.execute("SELECT owner_phone, status FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
-    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 휴대폰은 숫자만 PENDING으로 저장",
-          bad == [400] * 4 and made == 0 and tuple(saved) == ("01012345678", "SUSPENDED"), (bad, made, tuple(saved)))
+    saved = conn.execute("SELECT owner_phone FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
+    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 휴대폰은 숫자만 저장",
+          bad == [400] * 4 and made == 0 and tuple(saved) == ("01012345678",), (bad, made, tuple(saved)))
 
     login = lambda pw: call(new_client(), "POST", "/api/auth/login", body={"code": "pending-yoga", "password": pw})[0]
     code, out = run_manage("reset-password", "pending-yoga")
@@ -1246,6 +1256,27 @@ def studio_status_check():
     check("reset-password: 옛 비밀번호 로그인 실패·옛 세션 401·임시 비밀번호 로그인 성공, 데모·없는 코드는 종료 코드 1",
           code == 0 and login("pass-1234-ok") == 401 and call(cp, "GET", "/api/studio", "pending-yoga")[0] == 401 and login(temp) == 200 and demo == (1, 1) and missing == 1,
           (code, demo, missing))
+
+
+def closed_studio_check():
+    goyo.SIGNUP_LOG.clear()
+    cc, _, _ = create_studio("closed-yoga", "닫힌요가")
+    anon = new_client()
+    cls = call(cc, "POST", "/api/classes", "closed-yoga", {"title": "체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 3, "trial_price": 20000})[1]["id"]
+    _, member = call(cc, "POST", "/api/members", "closed-yoga", {"name": "기존회원", "phone": "010-4040-5050", "pass_type": "BOTH", "total_count": 10})
+    target = (today_kst() + timedelta(days=3)).isoformat()
+    counts = lambda: tuple(database.get_conn().execute(f"SELECT COUNT(*) FROM {t} WHERE studio_id=(SELECT id FROM studios WHERE code='closed-yoga')").fetchone()[0] for t in ("members", "trial_bookings"))
+    attempt = lambda: (call(anon, "POST", "/api/register", "closed-yoga", {"name": "신규", "phone": "010-4141-5151", "privacy_agreed": True, "liability_agreed": True})[0],
+                       call(anon, "POST", "/api/trials", "closed-yoga", {"name": "체험", "phone": "010-4242-5252", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[0])
+    base = counts()
+    pending = attempt(), counts() == base
+    run_manage("approve", "closed-yoga"); opened = attempt()
+    run_manage("suspend", "closed-yoga")
+    suspended = attempt()
+    visit = call(anon, "POST", "/api/checkin", "closed-yoga", {"member_id": member["id"], "phone_last4": "5050", "class_id": None, "class_id_explicit": True})[0]
+    check("확인 전·정지 스튜디오는 등록 카드·체험 신청이 403이고 행이 생기지 않으며, 승인 뒤 201, 정지 중에도 기존 회원 출석은 된다",
+          pending == ((403, 403), True) and opened == (201, 201) and suspended == (403, 403) and counts() == (base[0] + 1, base[1] + 1) and visit == 200,
+          (pending, opened, suspended, counts(), visit))
 
 
 def owner_protection_check(demo_client):
@@ -1522,6 +1553,7 @@ def main():
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     studio_status_check()
+    closed_studio_check()
     owner_protection_check(demo_client)
     concurrent_approval_check()
     schema_mismatch_check()

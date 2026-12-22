@@ -605,6 +605,8 @@ async function submitRenewalRequest(memberId) {
   }
 }
 
+const CLOSED_STUDIO_NOTICE = '<div class="notice-box">스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 강사님께 직접 문의해 주세요.</div>';
+
 const REPORT_MODES = ['qr', 'about', 'pass', 'trial', 'register'];
 
 function reportFooter() {
@@ -630,8 +632,8 @@ async function submitReport() {
 }
 
 const STUDIO_STATUS_NOTES = {
-  PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색과 수강생 화면의 송금 안내가 열려요.',
-  SUSPENDED: '운영자가 스튜디오 공개를 멈췄어요. 검색과 수강생 화면의 송금 안내가 닫혀 있어요.',
+  PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
+  SUSPENDED: '운영자가 스튜디오 공개를 멈췄어요. 검색, 수강생의 등록·체험 신청, 송금 안내가 닫혀 있어요.',
 };
 
 function renderPaymentButtons(amount, bankInfoOverride = '') {
@@ -1275,6 +1277,7 @@ function renderTrialView() {
         <button class="btn block" style="margin-top:10px;" onclick="state.trialResult=null;state.selectedTrialSlot=null;storeSet(studioKey('goyo_trial'),null);render()">${expired ? '다시 신청하기' : '다른 체험 신청하기'}</button>
       </div>`;
   }
+  if (!s.verified) return CLOSED_STUDIO_NOTICE;
 
   const dates = [...new Map(state.trialSlots.map(sl => [sl.target_date, sl.weekday]))];
   const datesHtml = dates.map(([d, wd]) => `<button type="button" class="chip ${state.trialDate === d ? 'active' : ''}" onclick='selectTrialDate(${jsArg(d)})'>${esc(d.slice(5).replace('-', '/'))} (${WD_LABELS[wd]})</button>`).join('');
@@ -1439,6 +1442,7 @@ function renderRegisterView() {
         <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;storeSet(studioKey('goyo_register'),null);render()">새 등록 카드 작성</button>
       </div>`;
   }
+  if (!s.verified) return CLOSED_STUDIO_NOTICE;
   const syms = ['허리 통증', '목/어깨 긴장', '무릎 불편', '손목 통증', '임신/출산 회복', '최근 수술 이력'];
   const trial = state.trialResult;
   return `
@@ -3054,8 +3058,8 @@ function buildFlow(kind, arg) {
         { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', maxlength: 30, check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
         { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', maxlength: 128, check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
         { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', maxlength: 128, check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
-        { key: 'owner_phone', label: '강사 휴대폰', title: '강사님 휴대폰 번호를 알려 주세요', hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
-        { key: 'verify_channel', label: '확인 채널', title: '스튜디오를 확인할 수 있는 주소를 알려 주세요', hint: '인스타그램·네이버 플레이스처럼 스튜디오를 확인할 수 있는 주소예요.', kind: 'text', maxlength: 300, check: linkCheck },
+        { key: 'owner_phone', title: '강사님 휴대폰 번호를 알려 주세요', hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
+        { key: 'verify_channel', title: '스튜디오를 확인할 수 있는 주소를 알려 주세요', hint: '인스타그램·네이버 플레이스처럼 스튜디오를 확인할 수 있는 주소예요.', kind: 'text', maxlength: 300, check: linkCheck },
       ],
       submit: async d => {
         const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_phone: d.owner_phone, verify_channel: d.verify_channel }) });

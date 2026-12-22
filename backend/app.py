@@ -318,19 +318,19 @@ def is_verified(studio):
 
 
 def public_studio(studio):
-    shown = is_verified(studio)
+    verified = is_verified(studio)
     public = {
         "code": studio["code"],
         "name": studio["name"],
         "instructor_name": studio["instructor_name"],
         "categories": studio["categories"],
-        "verified": shown,
-        "bank_info": studio["bank_info"] if shown else "",
-        "bank_name": studio["bank_name"] if shown else "",
-        "bank_account": studio["bank_account"] if shown else "",
-        "bank_holder": studio["bank_holder"] if shown else "",
+        "verified": verified,
+        "bank_info": studio["bank_info"] if verified else "",
+        "bank_name": studio["bank_name"] if verified else "",
+        "bank_account": studio["bank_account"] if verified else "",
+        "bank_holder": studio["bank_holder"] if verified else "",
         "toss_link_enabled": bool(studio["toss_link_enabled"]),
-        "kakaopay_url": studio["kakaopay_url"] if shown else "",
+        "kakaopay_url": studio["kakaopay_url"] if verified else "",
         "renewal_guide": studio["renewal_guide"],
         "hold_guide": studio["hold_guide"],
         "is_demo": bool(studio["is_demo"]),
@@ -479,6 +479,7 @@ def note_verify_failure():
         entry["locked_until"] = now + VERIFY_LOCK_SEC
 
 
+CLOSED_STUDIO_MESSAGE = "스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 강사님께 직접 문의해 주세요."
 LOGIN_LOCKED_MESSAGE = "로그인 시도가 너무 많아요. 5분 뒤에 다시 시도해 주세요."
 
 
@@ -494,6 +495,15 @@ def note_login_failure(code):
     fails, until, _ = LOGIN_FAILS.get(code, (0, 0, 0))
     fails = 1 if until and until <= now else fails + 1
     LOGIN_FAILS[code] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0, now)
+
+
+def verified_studio_only(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not is_verified(g.studio):
+            return error_response(CLOSED_STUDIO_MESSAGE, 403)
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 def write_limited(kind):
@@ -521,16 +531,15 @@ def depositor_name_from(data, fallback):
 
 
 def build_payment_guide(studio, price):
-    shown = is_verified(studio)
+    verified = is_verified(studio)
     return {
         "price": price,
-        "verified": shown,
-        "bank_info": studio["bank_info"] if shown else "",
-        "bank_name": studio["bank_name"] if shown else "",
-        "bank_account": studio["bank_account"] if shown else "",
-        "bank_holder": studio["bank_holder"] if shown else "",
+        "bank_info": studio["bank_info"] if verified else "",
+        "bank_name": studio["bank_name"] if verified else "",
+        "bank_account": studio["bank_account"] if verified else "",
+        "bank_holder": studio["bank_holder"] if verified else "",
         "toss_deeplink": build_toss_deeplink(studio, price),
-        "kakaopay_url": studio["kakaopay_url"] if shown else "",
+        "kakaopay_url": studio["kakaopay_url"] if verified else "",
     }
 
 
@@ -1872,6 +1881,7 @@ def trial_slots():
 
 @app.route("/api/trials", methods=["POST"])
 @studio_api()
+@verified_studio_only
 @write_limited("trial")
 def create_trial():
     data = json_body()
@@ -2228,6 +2238,7 @@ def convert_trial_to_member(trial_id):
 # ---------- 등록 카드 / 회원 관리 ----------
 @app.route("/api/register", methods=["POST"])
 @studio_api()
+@verified_studio_only
 @write_limited("register")
 @verify_guarded
 def self_register():
