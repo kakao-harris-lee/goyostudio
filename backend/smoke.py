@@ -770,9 +770,10 @@ def studio_input_check(ca):
     bad = [call(ca, "POST", "/api/studio", "studio-a", body)[0] for body in sets]
     bad += [call(ca, "POST", "/api/contact", "studio-a", {"member_id": 1, "channel": {"a": 1}})[0],
             call(new_client(), "POST", "/api/studios", None, {"name": "가" * 5000, "code": "long-name-x", "password": "abcd1234abcd"})[0],
+            call(ca, "POST", "/api/members", "studio-a", {"name": "숫자검사", "phone": "010-7878-0001", "pass_type": "BOTH", "total_count": "x"})[0],
             call(ca, "GET", "/api/schedule?month=2026-13", "studio-a")[0], call(ca, "GET", "/api/history?month=abc", "studio-a")[0]]
     check("강사 입력의 글자 계좌번호·http 카카오페이 링크·범위 밖 임박 기준·객체 channel·잘못된 month는 400이고 저장되지 않는다",
-          bad == [400] * 13 and studio() == before, (bad, studio() == before))
+          bad == [400] * 14 and studio() == before, (bad, studio() == before))
 
     ok = call(ca, "POST", "/api/studio", "studio-a", {"phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})

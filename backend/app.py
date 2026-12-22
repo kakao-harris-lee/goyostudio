@@ -2205,6 +2205,17 @@ def members_endpoint():
         conn.close()
         return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
 
+    pass_type, total_count, weekly_limit = data.get("pass_type", "BOTH"), data.get("total_count"), data.get("weekly_limit")
+    if pass_type not in ("BOTH", "WEEKLY", "PERIOD"):
+        conn.close()
+        return error_response("수강권 유형을 선택해 주세요.", 400)
+    if (pass_type == "BOTH" and total_count is not None and not is_int_in(total_count, 1, 999)) or (pass_type == "WEEKLY" and weekly_limit is not None and not is_int_in(weekly_limit, 1, 7)):
+        conn.close()
+        return error_response("횟수는 1~999, 주당 횟수는 1~7 사이의 정수로 입력해 주세요.", 400)
+    if clean_text(data.get("pass_title", ""), 20) is None:
+        conn.close()
+        return error_response("수강권 이름은 줄바꿈 없이 20자 이하로 입력해 주세요.", 400)
+
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(
         data.get("pass_type", "BOTH"),
         data.get("total_count", 10),

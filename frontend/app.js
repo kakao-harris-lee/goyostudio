@@ -124,15 +124,51 @@ function esc(v) {
 }
 
 function fmtPhone(v) {
-  const d = String(v || '').replace(/\D/g, '');
-  if (d.startsWith('02') && d.length >= 9 && d.length <= 10) return `02-${d.slice(2, d.length - 4)}-${d.slice(-4)}`;
-  return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : String(v || '');
+  let d = String(v || '').replace(/\D/g, '');
+  if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
+  d = d.slice(0, 11);
+  if (d.startsWith('02')) return d.length < 3 ? d : d.length < 9 ? `02-${d.slice(2)}` : `02-${d.slice(2, d.length - 4)}-${d.slice(-4)}`;
+  if (d.length <= 3) return d;
+  if (d.length <= 7) return `${d.slice(0, 3)}-${d.slice(3)}`;
+  return d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
 }
+
+function reformatInput(el, event, format) {
+  if (event?.isComposing) return;
+  const digitsBefore = el.value.slice(0, el.selectionStart).replace(/\D/g, '').length;
+  const next = format(el.value);
+  if (next === el.value) return;
+  el.value = next;
+  let pos = 0;
+  for (let seen = 0; pos < next.length && seen < digitsBefore;) if (/\d/.test(next[pos++])) seen++;
+  el.setSelectionRange(pos, pos);
+}
+const phoneInput = (el, event) => reformatInput(el, event, fmtPhone);
+const digitsInput = (el, event) => reformatInput(el, event, v => v.replace(/\D/g, ''));
+
+function showError(id, msg, above = false, anchorId = id) {
+  clearError(id);
+  const el = document.getElementById(anchorId);
+  if (!el) { toast(msg); return; }
+  el.insertAdjacentHTML(above ? 'beforebegin' : 'afterend', `<div class="field-error${above ? ' form' : ''}" data-for="${id}">${esc(msg)}</div>`);
+}
+const clearError = id => document.querySelector(`.field-error[data-for="${id}"]`)?.remove();
+const clearAllErrors = () => document.querySelectorAll('.field-error').forEach(e => e.remove());
+const failForm = (e, buttonId) => (e.status === 400 ? showError(buttonId, e.message, true) : toast(e.message));
+document.addEventListener('input', e => {
+  if (e.target.id) clearError(e.target.id);
+  document.querySelectorAll('.field-error.form').forEach(x => x.remove());
+});
 
 function isMobile(v) {
   let d = String(v || '').replace(/\D/g, '');
   if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
   return /^01\d{8,9}$/.test(d);
+}
+
+function isPhone(v) {
+  const d = String(v || '').replace(/\D/g, '').replace(/^82/, '0');
+  return /^0\d{8,10}$/.test(d);
 }
 
 function won(n) {
@@ -500,6 +536,7 @@ async function submitRenewalRequest(memberId) {
   const member = renewalMember();
   const opt = selectedRenewalProduct();
   const depositor_name = document.getElementById('renDepositor')?.value.trim() || '';
+  clearAllErrors();
   try {
     const res = await api('/api/renewals', {
       method: 'POST',
@@ -516,7 +553,7 @@ async function submitRenewalRequest(memberId) {
     member.pending_renewal = res.renewal;
     render();
   } catch (e) {
-    toast(e.message);
+    failForm(e, 'renSubmit');
   }
 }
 
@@ -576,9 +613,9 @@ function renderRenewalSection(member, canRenew) {
           ${methods.map(([v, l]) => `<button type="button" class="chip ${state.renewalPayMethod === v ? 'active' : ''}" onclick="state.renewalPayMethod='${v}';render()">${l}</button>`).join('')}
         </div>
         <label>입금자명 (회원명과 다를 때만 입력)</label>
-        <input id="renDepositor" placeholder="${esc(member.name)}" />
+        <input id="renDepositor" maxlength="30" placeholder="${esc(member.name)}" />
         <div class="btn-row">
-          <button class="btn primary sm" style="flex:1;" onclick="submitRenewalRequest(${member.id})">입금/재등록 확인 요청</button>
+          <button id="renSubmit" class="btn primary sm" style="flex:1;" onclick="submitRenewalRequest(${member.id})">입금/재등록 확인 요청</button>
           <button class="btn sm" onclick="state.showRenewalGuide=false;render()">취소</button>
         </div>
       </div>`;
@@ -605,7 +642,7 @@ async function loadPass() {
 async function submitPassLast4() {
   const last4 = document.getElementById('passLast4').value.trim();
   if (!/^[0-9]{4}$/.test(last4)) {
-    toast('연락처 뒤 4자리를 숫자로 입력해 주세요.');
+    showError('passLast4', '연락처 뒤 4자리를 숫자로 입력해 주세요');
     return;
   }
   try {
@@ -613,7 +650,7 @@ async function submitPassLast4() {
     state.passLast4 = last4;
     render();
   } catch (e) {
-    toast(e.message);
+    showError('passLast4', e.message);
   }
 }
 
@@ -686,7 +723,7 @@ function renderPassView() {
     <div class="card">
       <div style="font-size:12px; color:var(--sage); font-weight:700;">${esc(state.studio.name)} · 내 수강권</div>
       <label>연락처 뒤 4자리</label>
-      <input id="passLast4" inputmode="numeric" maxlength="4" placeholder="1234" onkeydown="if(event.key==='Enter'&&!event.isComposing)submitPassLast4()" />
+      <input id="passLast4" inputmode="numeric" maxlength="4" placeholder="1234" oninput="digitsInput(this,event)" onkeydown="if(event.key==='Enter'&&!event.isComposing)submitPassLast4()" />
       <div class="btn-row">
         <button class="btn primary sm" onclick="submitPassLast4()">확인</button>
         <button class="btn xs" onclick="setMode('qr')">출석하러 가기</button>
@@ -972,12 +1009,19 @@ function toggleTrialSym(label) {
 }
 
 async function submitTrialBooking() {
-  if (!state.selectedTrialSlot) { toast('날짜와 수업을 먼저 선택해 주세요.'); return; }
   const name = document.getElementById('trName').value.trim();
   const phone = document.getElementById('trPhone').value.trim();
   const freeMemo = document.getElementById('trMemo').value.trim();
   const privacy_agreed = document.getElementById('trPrivacy').checked;
   const liability_agreed = document.getElementById('trLiability').checked;
+  clearAllErrors();
+  const problems = [
+    !name && ['trName', '이름을 입력해 주세요'],
+    !isMobile(phone) && ['trPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요'],
+    !state.selectedTrialSlot && ['trSubmit', '날짜와 수업을 먼저 골라 주세요', true],
+    !(privacy_agreed && liability_agreed) && ['trSubmit', '필수 동의 항목에 모두 체크해 주세요', true],
+  ].filter(Boolean);
+  if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.trialSymptoms);
   const memo = [syms.length ? `[통증/주의] ${syms.join(', ')}` : '', freeMemo].filter(Boolean).join(' / ');
   try {
@@ -995,12 +1039,13 @@ async function submitTrialBooking() {
     await loadTrialSlots();
     render();
   } catch (e) {
-    toast(e.message);
+    failForm(e, 'trSubmit');
   }
 }
 
 async function reportTrialPaid(trialId) {
   const depositor_name = document.getElementById('trDepositor')?.value.trim() || '';
+  clearAllErrors();
   try {
     const res = await api(`/api/trials/${trialId}/paid`, {
       method: 'POST',
@@ -1014,7 +1059,7 @@ async function reportTrialPaid(trialId) {
       : '입금 완료 알림을 보냈어요! 강사님 확인 후 확정됩니다.');
     render();
   } catch (e) {
-    toast(e.message);
+    failForm(e, 'trPaidBtn');
   }
 }
 
@@ -1054,13 +1099,17 @@ async function refreshTrialStatus() {
 
 async function lookupTrial() {
   const phone = document.getElementById('trLookupPhone').value.trim();
+  if (!isMobile(phone)) {
+    showError('trLookupPhone', '신청 때 남긴 휴대폰 번호(010-1234-5678)를 입력해 주세요', false, 'trLookupRow');
+    return;
+  }
   try {
     const res = await api('/api/trials/lookup', { method: 'POST', body: JSON.stringify({ phone }) });
     state.trialResult = { ...res, phone };
     storeSet(studioKey('goyo_trial'), state.trialResult);
     render();
   } catch (e) {
-    toast(e.message);
+    showError('trLookupPhone', e.message, false, 'trLookupRow');
   }
 }
 
@@ -1100,8 +1149,8 @@ function renderTrialView() {
             </div>` : `
             ${expiresText ? `<div class="tiny" style="margin-top:8px;">${esc(expiresText)}까지 입금 확인 요청이 없으면 신청이 자동으로 취소돼요</div>` : ''}
             <label>입금자명 (신청자명과 다를 때만 수정)</label>
-            <input id="trDepositor" value="${esc(b.name)}" />
-            <button class="btn primary block" style="margin-top:10px;" onclick="reportTrialPaid(${b.id})">입금 완료했어요</button>`}`}
+            <input id="trDepositor" maxlength="30" value="${esc(b.name)}" />
+            <button id="trPaidBtn" class="btn primary block" style="margin-top:10px;" onclick="reportTrialPaid(${b.id})">입금 완료했어요</button>`}`}
         </div>
         ${['REQUESTED', 'CONFIRMED'].includes(b.status) ? `<button class="btn block" style="margin-top:10px;" onclick="cancelTrial(${b.id})">신청 취소</button>` : ''}
         ${b.status === 'ATTENDED' ? `<button class="btn primary block" style="margin-top:10px;" onclick="setMode('register')">이어서 등록 카드 작성</button>` : ''}
@@ -1138,8 +1187,8 @@ function renderTrialView() {
   return `
     <div class="card">
       <div class="tiny">이미 신청하셨나요?</div>
-      <div class="row" style="gap:8px; margin-top:6px;">
-        <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" inputmode="tel" onkeydown="if(event.key==='Enter')lookupTrial()" />
+      <div id="trLookupRow" class="row" style="gap:8px; margin-top:6px;">
+        <input id="trLookupPhone" placeholder="신청 때 남긴 연락처" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" onkeydown="if(event.key==='Enter')lookupTrial()" />
         <button class="btn sm" style="flex-shrink:0; white-space:nowrap;" onclick="lookupTrial()">신청 내역 찾기</button>
       </div>
     </div>
@@ -1154,17 +1203,17 @@ function renderTrialView() {
       ${slotsHtml || '<div class="muted">날짜를 먼저 골라 주세요. 그날 체험할 수 있는 수업이 나와요.</div>'}${nearestHtml}`
       : '<div class="muted" style="margin-top:10px;">현재 열린 체험 수업이 없어요.</div>'}
       <label>이름 *</label>
-      <input id="trName" placeholder="예: 김체험" />
+      <input id="trName" maxlength="30" placeholder="예: 김체험" />
       <label>연락처 *</label>
-      <input id="trPhone" placeholder="010-0000-0000" />
+      <input id="trPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" />
       <label>주의 부위 / 경험 여부</label>
       <div class="chip-row">
         ${syms.map(sym => `<button type="button" class="chip ${state.trialSymptoms.has(sym) ? 'active' : ''}" onclick="toggleTrialSym('${sym}')">${sym}</button>`).join('')}
       </div>
-      <textarea id="trMemo" rows="2" placeholder="궁금한 점이나 몸 상태를 적어 주세요."></textarea>
+      <textarea id="trMemo" rows="2" maxlength="240" placeholder="궁금한 점이나 몸 상태를 적어 주세요."></textarea>
       <label class="chk"><input id="trPrivacy" type="checkbox" />[필수] 체험 예약 및 안내를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="trLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>
-      <button class="btn primary block" style="margin-top:12px;" onclick="submitTrialBooking()">신청하고 입금 안내 보기</button>
+      <button id="trSubmit" class="btn primary block" style="margin-top:12px;" onclick="submitTrialBooking()">신청하고 입금 안내 보기</button>
     </div>
   `;
 }
@@ -1179,6 +1228,7 @@ function toggleRegSym(label) {
 async function reportRegisterPaid() {
   const r = state.regSubmitted;
   const depositor_name = document.getElementById('regDepositor')?.value.trim() || '';
+  clearAllErrors();
   try {
     const res = await api(`/api/register/${r.member_id}/paid`, { method: 'POST', body: JSON.stringify({ phone: r.phone, depositor_name }) });
     state.regSubmitted = { ...r, paid_reported: true, depositor_name: res.depositor_name };
@@ -1190,8 +1240,10 @@ async function reportRegisterPaid() {
       state.regSubmitted = null;
       storeSet(studioKey('goyo_register'), null);
       render();
+      toast(e.message);
+      return;
     }
-    toast(e.message);
+    failForm(e, 'regPaidBtn');
   }
 }
 
@@ -1202,6 +1254,14 @@ async function submitRegisterCard() {
   const freeMemo = document.getElementById('regMemo').value.trim();
   const privacy_agreed = document.getElementById('regPrivacy').checked;
   const liability_agreed = document.getElementById('regLiability').checked;
+  clearAllErrors();
+  const problems = [
+    !name && ['regName', '이름을 입력해 주세요'],
+    !isMobile(phone) && ['regPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요'],
+    emergency_contact && !isPhone(emergency_contact) && ['regEmergency', '전화번호를 확인해 주세요'],
+    !(privacy_agreed && liability_agreed) && ['regSubmit', '필수 동의 항목에 모두 체크해 주세요', true],
+  ].filter(Boolean);
+  if (problems.length) { problems.forEach(p => showError(...p)); return; }
   const syms = Array.from(state.regSymptoms);
   const memo = [syms.length ? `[통증/주의] ${syms.join(', ')}` : '', freeMemo].filter(Boolean).join(' / ');
   try {
@@ -1216,7 +1276,7 @@ async function submitRegisterCard() {
     state.regSymptoms.clear();
     render();
   } catch (e) {
-    toast(e.message);
+    failForm(e, 'regSubmit');
   }
 }
 
@@ -1241,8 +1301,8 @@ function renderRegisterView() {
               ${esc(s.instructor_name)} 확인 후 등록이 완료돼요.
             </div>` : `
             <label>입금자명 (신청자명과 다를 때만 수정)</label>
-            <input id="regDepositor" value="${esc(r.name)}" />
-            <button class="btn primary block" style="margin-top:10px;" onclick="reportRegisterPaid()">입금 완료했어요</button>`}`
+            <input id="regDepositor" maxlength="30" value="${esc(r.name)}" />
+            <button id="regPaidBtn" class="btn primary block" style="margin-top:10px;" onclick="reportRegisterPaid()">입금 완료했어요</button>`}`
           : '<div class="notice-box">강사님이 확인한 뒤 수강권을 정해 드려요</div>'}
         </div>
         <button class="btn ${guide && !r.paid_reported ? '' : 'primary'} block" style="margin-top:10px;" onclick="setMode('pass')">내 등록 상태 보기</button>
@@ -1257,8 +1317,8 @@ function renderRegisterView() {
       <h2 style="margin:5px 0 3px; font-size:19px;">반가워요 :)</h2>
       <div class="tiny">안전한 수업을 위해 아래 정보를 1분만 입력해 주세요.</div>
       ${trial ? '<div class="notice-box" style="margin-top:8px;">체험 때 남기신 정보로 채웠어요</div>' : ''}
-      <label>이름 *</label><input id="regName" placeholder="예: 홍길동" value="${esc(trial?.booking.name ?? '')}" />
-      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" value="${esc(fmtPhone(trial?.phone))}" />
+      <label>이름 *</label><input id="regName" maxlength="30" placeholder="예: 홍길동" value="${esc(trial?.booking.name ?? '')}" />
+      <label>연락처 * (QR 뒤 4자리 사용)</label><input id="regPhone" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" value="${esc(fmtPhone(trial?.phone))}" />
       <label>희망 수강권</label>
       <div class="chip-row">
         ${state.products.map(p => `<button type="button" class="chip ${state.regProductId === p.id ? 'active' : ''}" onclick="state.regProductId=${p.id};render()">${esc(p.title)}</button>`).join('')}
@@ -1266,11 +1326,11 @@ function renderRegisterView() {
       </div>
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
-      <textarea id="regMemo" rows="2" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
-      <label>비상 연락처 (선택)</label><input id="regEmergency" placeholder="예: 가족 010-0000-0000" />
+      <textarea id="regMemo" rows="2" maxlength="240" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
+      <label>비상 연락처 (선택)</label><input id="regEmergency" maxlength="60" placeholder="예: 가족 010-0000-0000" />
       <label class="chk"><input id="regPrivacy" type="checkbox" />[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="regLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>
-      <button class="btn primary block" style="margin-top:12px;" onclick="submitRegisterCard()">등록 카드 제출하기</button>
+      <button id="regSubmit" class="btn primary block" style="margin-top:12px;" onclick="submitRegisterCard()">등록 카드 제출하기</button>
     </div>`;
 }
 
@@ -2155,10 +2215,10 @@ function renderTemplateManager() {
           </div>
         </div>
         ${isEdit ? `
-          <label>문구 이름</label><input id="tplTitle_${tp.id}" value="${esc(tp.title)}" />
+          <label>문구 이름</label><input id="tplTitle_${tp.id}" maxlength="40" value="${esc(tp.title)}" />
           <label>변수 칩 (탭해서 삽입)</label>
           <div class="chip-row">${TPL_VARS.map(([tok, lbl]) => `<button type="button" class="chip" onclick="insertVarAtCursor('tplBody_${tp.id}','${tok}')">${lbl}</button>`).join('')}</div>
-          <textarea id="tplBody_${tp.id}" rows="4">${esc(tp.body)}</textarea>
+          <textarea id="tplBody_${tp.id}" rows="4" maxlength="1000">${esc(tp.body)}</textarea>
           <div class="btn-row">
             <button class="btn primary sm" onclick="saveTemplate(${tp.id})">저장</button>
             ${tp.is_builtin ? `<button class="btn sm" onclick="resetTemplate(${tp.id})">기본 복원</button>` : `<button class="btn danger sm" onclick="deleteTemplate(${tp.id})">삭제</button>`}
@@ -2175,8 +2235,8 @@ function renderTemplateManager() {
     ${tplCards}
     <div class="card">
       <strong style="font-size:13px;">+ 새 커스텀 문구 추가</strong>
-      <label>문구 이름</label><input id="newTplTitle" placeholder="예: 1:1 개인레슨 안내" />
-      <label>내용</label><textarea id="newTplBody" rows="2" placeholder="{name}님, ..."></textarea>
+      <label>문구 이름</label><input id="newTplTitle" maxlength="40" placeholder="예: 1:1 개인레슨 안내" />
+      <label>내용</label><textarea id="newTplBody" rows="2" maxlength="1000" placeholder="{name}님, ..."></textarea>
       <button class="btn sm block" style="margin-top:8px;" onclick="addCustomTemplate()">문구 추가</button>
     </div>
   `;
@@ -2519,7 +2579,7 @@ async function deleteProduct(id) {
 const intInRange = (low, high, msg) => v => (Number.isInteger(v) && v >= low && v <= high ? '' : msg);
 const PRODUCT_STEPS = [
   { key: 'pass_type', label: '유형', title: '어떤 수강권이에요?', hint: '횟수권은 정해진 횟수만큼, 주 N회권은 일주일에 N번까지, 기간권은 기간 동안 자유롭게 다녀요.', kind: 'choice', options: Object.entries(PASS_TYPE_LABELS), show: v => PASS_TYPE_LABELS[v] },
-  { key: 'title', label: '이름', title: '수강권 이름을 알려 주세요', hint: '예: 10회권 (20자까지)', kind: 'text', check: v => (v.length <= 20 ? '' : '이름은 20자까지예요.') },
+  { key: 'title', label: '이름', title: '수강권 이름을 알려 주세요', hint: '예: 10회권 (20자까지)', kind: 'text', maxlength: 20, check: v => (v.length <= 20 ? '' : '이름은 20자까지예요.') },
   { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: intInRange(1, 999, '1~999 사이 정수로 입력해 주세요.'), show: v => `${v}회` },
   { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3, 5].map(n => [n, `주 ${n}회`]), check: intInRange(1, 7, '1~7 사이 정수로 입력해 주세요.'), show: v => `주 ${v}회` },
   { key: 'days', label: '기간', title: '며칠 동안 쓸 수 있어요?', kind: 'preset', input: 'number', num: true, options: [30, 60, 90].map(n => [n, `${n}일`]), check: intInRange(1, 730, '1~730일 사이 정수로 입력해 주세요.'), show: v => `${v}일` },
@@ -2527,7 +2587,6 @@ const PRODUCT_STEPS = [
 ];
 
 const PASS_END_MAX_DAYS = 365 * 5;
-const positive = v => (v > 0 ? '' : '1 이상으로 입력해 주세요.');
 const dateAfter = days => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -2536,37 +2595,37 @@ const dateAfter = days => {
 const YES_NO = label => [[true, label], [false, '아니요']];
 
 const STUDIO_STEPS = [
-  { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', editOnly: true },
-  { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text' },
-  { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
-  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true, show: fmtPhone },
+  { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', maxlength: 60, editOnly: true },
+  { key: 'instructor_name', label: '강사 호칭', title: '수강생이 부를 강사 호칭이 뭐예요?', hint: '예: 고요 원장, 김고요 선생님', kind: 'text', maxlength: 30 },
+  { key: 'categories', label: '종목', title: '어떤 수업을 하세요?', kind: 'preset', maxlength: 60, input: 'text', optional: true, options: [['필라테스', '필라테스'], ['요가', '요가'], ['바레', '바레']] },
+  { key: 'phone', label: '연락처', title: '스튜디오 연락처를 알려 주세요', kind: 'tel', optional: true, check: v => (isPhone(v) ? '' : '전화번호(02-123-4567, 010-1234-5678)로 입력해 주세요'), show: fmtPhone },
   { key: 'phone_public', label: '연락처 공개', title: '수강생에게 연락처를 보여 줄까요?', hint: '켜면 소개 페이지와 내 수강권 화면에 전화·문자 버튼이 나와요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '공개' : '비공개') },
-  { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', optional: true },
-  { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '국민', '신한', '우리', '하나', '농협', '기업'].map(b => [b, b]) },
-  { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', optional: true },
-  { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', optional: true },
+  { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', maxlength: 500, optional: true },
+  { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', maxlength: 20, input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '케이뱅크', '국민', '신한', '우리', '하나', '농협', '기업', '우체국', '새마을금고', 'SC제일'].map(b => [b, b]) },
+  { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', digits: true, maxlength: 16, check: v => (/^\d{7,16}$/.test(v) ? '' : '계좌번호는 숫자 7~16자리로 입력해 주세요'), optional: true },
+  { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', maxlength: 30, optional: true },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
-  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', optional: true },
+  { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/\S*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요'), optional: true },
   { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: intInRange(0, 365, '0~365 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_days', label: '만료 임박 기준', title: '만료 며칠 전부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [3, 5, 7, 10].map(n => [n, `${n}일`]), check: intInRange(0, 60, '0~60 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
   { key: 'remind_count', label: '잔여 임박 기준', title: '잔여 몇 회부터 알려 드릴까요?', kind: 'preset', input: 'number', num: true, options: [1, 2, 3].map(n => [n, `${n}회`]), check: intInRange(0, 50, '0~50 사이의 정수로 입력해 주세요.'), show: v => `${v}회` },
-  { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', optional: true },
-  { key: 'hold_guide', label: '홀딩 규칙', title: '홀딩(일시정지) 규칙을 적어 주세요', hint: '300자까지예요. 내 수강권 화면에 보여요.', kind: 'textarea', optional: true, placeholder: '수강권 1개당 1회, 최대 2주까지 가능해요. 하루 전까지 알려 주세요.', check: v => (v.length <= 300 ? '' : '300자 이내로 입력해 주세요.') },
+  { key: 'renewal_guide', label: '연장 기준 안내', title: '재등록 안내 문구를 적어 주세요', kind: 'textarea', maxlength: 300, optional: true },
+  { key: 'hold_guide', label: '홀딩 규칙', title: '홀딩(일시정지) 규칙을 적어 주세요', hint: '300자까지예요. 내 수강권 화면에 보여요.', kind: 'textarea', maxlength: 300, optional: true, placeholder: '수강권 1개당 1회, 최대 2주까지 가능해요. 하루 전까지 알려 주세요.', check: v => (v.length <= 300 ? '' : '300자 이내로 입력해 주세요.') },
 ];
 
 const isHttpsLink = v => /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v);
 const linkCheck = v => (isHttpsLink(v) && v.length <= 300 ? '' : 'https://로 시작하는 주소를 300자 이내로 입력해 주세요.');
 const INTRO_STEPS = [
-  { key: 'intro_tagline', label: '한 줄 소개', title: '스튜디오를 한 줄로 소개해 주세요', hint: '60자까지예요.', kind: 'text', optional: true, check: v => (v.length <= 60 ? '' : '60자 이내로 입력해 주세요.') },
-  { key: 'intro_studio', label: '스튜디오 소개글', title: '스튜디오를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
-  { key: 'intro_instructor', label: '강사 소개글', title: '강사를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
-  { key: 'link_instagram', label: '인스타그램', title: '인스타그램 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
-  { key: 'link_kakao', label: '카카오톡 채널', title: '카카오톡 채널 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
-  { key: 'link_map', label: '지도', title: '지도 링크가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', optional: true, check: linkCheck },
+  { key: 'intro_tagline', label: '한 줄 소개', title: '스튜디오를 한 줄로 소개해 주세요', hint: '60자까지예요.', kind: 'text', maxlength: 60, optional: true, check: v => (v.length <= 60 ? '' : '60자 이내로 입력해 주세요.') },
+  { key: 'intro_studio', label: '스튜디오 소개글', title: '스튜디오를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', maxlength: 1000, optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
+  { key: 'intro_instructor', label: '강사 소개글', title: '강사를 소개해 주세요', hint: '1000자까지예요.', kind: 'textarea', maxlength: 1000, optional: true, check: v => (v.length <= 1000 ? '' : '1000자 이내로 입력해 주세요.') },
+  { key: 'link_instagram', label: '인스타그램', title: '인스타그램 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', maxlength: 300, optional: true, check: linkCheck },
+  { key: 'link_kakao', label: '카카오톡 채널', title: '카카오톡 채널 주소가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', maxlength: 300, optional: true, check: linkCheck },
+  { key: 'link_map', label: '지도', title: '지도 링크가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', maxlength: 300, optional: true, check: linkCheck },
 ];
 
 const CLASS_STEPS = [
-  { key: 'title', label: '수업명', title: '수업 이름을 알려 주세요', hint: '예: 저녁 바레 코어', kind: 'text' },
+  { key: 'title', label: '수업명', title: '수업 이름을 알려 주세요', hint: '예: 저녁 바레 코어', kind: 'text', maxlength: 40 },
   { key: 'repeat', label: '반복', title: '매주 반복하는 수업인가요?', kind: 'choice', options: [[true, '매주 반복'], [false, '하루만']], show: v => (v ? '매주 반복' : '하루만') },
   { key: 'one_off_date', label: '날짜', title: '언제 열어요?', kind: 'date', when: d => d.repeat === false, check: v => (v >= dateAfter(0) ? '' : '오늘 이후 날짜를 골라 주세요.') },
   {
@@ -2575,10 +2634,10 @@ const CLASS_STEPS = [
     items: Object.entries(WD_LABELS), show: wdText,
   },
   { key: 'start_time', label: '시작 시간', title: '몇 시에 시작해요?', kind: 'preset', input: 'time', options: ['07:00', '10:00', '19:00'].map(t => [t, t]), check: v => (/^\d{2}:\d{2}$/.test(v) ? '' : '시간을 확인해 주세요.') },
-  { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: positive, show: v => `${v}분` },
+  { key: 'duration_min', label: '수업 길이', title: '수업은 몇 분이에요?', kind: 'preset', input: 'number', num: true, options: [50, 60, 75, 90].map(n => [n, `${n}분`]), check: intInRange(10, 600, '10~600분 사이로 입력해 주세요'), show: v => `${v}분` },
   { key: 'allow_trial', label: '1회 체험', title: '1회 체험 신청을 받을까요?', kind: 'choice', options: YES_NO('예, 받을게요'), show: v => (v ? '받음' : '안 받음') },
-  { key: 'capacity', label: '체험 자리', title: '체험을 몇 명까지 받을까요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: positive, show: v => `${v}명` },
-  { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: positive, show: won },
+  { key: 'capacity', label: '체험 자리', title: '체험을 몇 명까지 받을까요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [4, 6, 8, 10].map(n => [n, `${n}명`]), check: intInRange(1, 1000, '1~1000명 사이로 입력해 주세요'), show: v => `${v}명` },
+  { key: 'trial_price', label: '체험비', title: '1회 체험비는 얼마예요?', kind: 'preset', input: 'number', num: true, when: d => d.allow_trial, options: [20000, 25000, 30000, 35000].map(n => [n, won(n)]), check: intInRange(0, 10000000, '0~10,000,000원 사이로 입력해 주세요'), show: won },
 ];
 
 const memberSteps = () => [
@@ -2606,12 +2665,12 @@ const memberSteps = () => [
       });
     },
   },
-  { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text' },
+  { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text', maxlength: 30 },
   { key: 'phone', label: '연락처', title: '연락처를 입력해 주세요', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.') },
   { key: 'pass_type', label: '수강권', title: '어떤 수강권이에요?', kind: 'choice', options: [['BOTH', '횟수권'], ['WEEKLY', '주 N회'], ['PERIOD', '매일 자유']], show: v => ({ BOTH: '횟수권', WEEKLY: '주 N회', PERIOD: '매일 자유' }[v]) },
-  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: positive, show: v => `${v}회` },
+  { key: 'total_count', label: '횟수', title: '몇 회권이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'BOTH', options: [10, 20, 30].map(n => [n, `${n}회`]), check: intInRange(1, 999, '1~999 사이 정수로 입력해 주세요'), show: v => `${v}회` },
   { key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', hint: '새로 등록하는 회원이면 그대로 두세요.', kind: 'number', num: true, optional: true, when: d => d.pass_type === 'BOTH', check: (v, d) => (Number.isInteger(v) && v >= 0 && v <= (d.total_count ?? 10) ? '' : '0회 이상 총 횟수 이하로 입력해 주세요.'), show: v => `${v}회` },
-  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: positive, show: v => `주 ${v}회` },
+  { key: 'weekly_limit', label: '주당 횟수', title: '일주일에 몇 번이에요?', kind: 'preset', input: 'number', num: true, when: d => d.pass_type === 'WEEKLY', options: [2, 3].map(n => [n, `주 ${n}회`]), check: intInRange(1, 7, '1~7 사이 정수로 입력해 주세요'), show: v => `주 ${v}회` },
   { key: 'end_date', label: '만료일', title: '만료일은 언제예요?', hint: '직접 고르면 [다음]을 눌러 주세요. 건너뛰면 30일 뒤로 정해져요.', kind: 'preset', input: 'date', optional: true, options: [30, 60, 90].map(n => [dateAfter(n), `${n}일 뒤`]), check: v => (v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.') },
 ];
 
@@ -2638,10 +2697,10 @@ function buildFlow(kind, arg) {
     return {
       key: 'create', draft: { name: '', code: '', password: '', password2: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
       steps: [
-        { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text' },
-        { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
-        { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
-        { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
+        { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text', maxlength: 60 },
+        { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', maxlength: 30, check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
+        { key: 'password', title: '비밀번호를 정해 주세요', hint: '8자 이상이에요.', kind: 'password', maxlength: 128, check: v => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.') },
+        { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', maxlength: 128, check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
       ],
       submit: async d => {
         const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password }) });
@@ -2730,7 +2789,7 @@ function buildFlow(kind, arg) {
       draft: { name: m.name, phone: fmtPhone(m.phone), memo: m.memo, end_date: approved ? m.pass.end_date : undefined, remaining_count: remaining },
       steps: [
         ...memberSteps().filter(st => ['name', 'phone'].includes(st.key)),
-        { key: 'memo', label: '메모', title: '메모를 적어 주세요', kind: 'textarea', optional: true },
+        { key: 'memo', label: '메모', title: '메모를 적어 주세요', kind: 'textarea', maxlength: 300, optional: true },
         ...(approved ? [{ key: 'end_date', label: '만료일', title: '만료일은 언제예요?', kind: 'date', check: v => (v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.') }] : []),
         ...(counted ? [{ key: 'remaining_count', label: '남은 횟수', title: '남은 횟수는 몇 회예요?', kind: 'number', num: true, check: v => (Number.isInteger(v) && v >= 0 && v <= m.pass.total_count ? '' : `0회 이상 ${m.pass.total_count}회 이하로 입력해 주세요.`), show: v => `${v}회` }] : []),
       ],
@@ -2777,6 +2836,7 @@ function closeFlow() {
 
 function flowGo(key) {
   state.flow.cur = key;
+  state.flow.error = '';
   renderModal();
 }
 
@@ -2807,8 +2867,16 @@ function flowBack() {
   if (i > 0) flowGo(act[i - 1].key);
 }
 
+function flowType(el, event) {
+  const st = flowStep();
+  if (st.kind === 'tel') phoneInput(el, event);
+  else if (st.digits || (st.kind === 'preset' ? st.input : st.kind) === 'number') digitsInput(el, event);
+  flowSet(el.value);
+}
+
 function flowSet(raw) {
   const st = flowStep();
+  state.flow.error = '';
   state.flow.draft[st.key] = st.num ? (raw === '' ? '' : Number(raw)) : raw;
 }
 
@@ -2833,10 +2901,10 @@ function flowNext() {
   const d = f.draft;
   if (typeof d[st.key] === 'string' && st.kind !== 'password') d[st.key] = d[st.key].trim();
   if (flowEmpty(d[st.key])) {
-    if (!st.optional) { toast('값을 입력해 주세요.'); return; }
+    if (!st.optional) { f.error = '값을 입력해 주세요'; renderModal(); return; }
   } else {
     const err = st.check?.(d[st.key], d);
-    if (err) { toast(err); return; }
+    if (err) { f.error = err; renderModal(); return; }
   }
   if (st.parse && d[st.key]) {
     st.parse(d);
@@ -2860,9 +2928,10 @@ async function flowSubmit() {
   if (f.busy) return;
   const missing = flowMissing();
   if (missing) {
-    toast('빠진 항목이 있어요.');
     f.fromSummary = true;
     flowGo(missing.key);
+    f.error = '빠진 항목이 있어요';
+    renderModal();
     return;
   }
   f.busy = true;
@@ -2871,7 +2940,8 @@ async function flowSubmit() {
     if (state.flow === f) state.flow = null;
     if (!state.flow) closeFlow();
   } catch (e) {
-    toast(e.message);
+    f.error = e.message;
+    renderModal();
   } finally {
     f.busy = false;
   }
@@ -2888,16 +2958,18 @@ function flowStepHtml(st, isLast) {
   const chips = st.options ? `<div class="chip-row">${st.options.map((o, i) => `<button class="chip ${selected(o) ? 'active' : ''}" onclick="flowPick(${i})">${esc(o[1])}</button>`).join('')}</div>` : '';
   const days = new Set(String(v || '').split(','));
   const toggles = st.items ? `<div class="chip-row">${st.items.map(([k, l]) => `<button class="chip ${days.has(k) ? 'active' : ''}" onclick="flowToggle('${k}')">${l}</button>`).join('')}</div>` : '';
-  const common = `id="flowInput" value="${esc(v ?? '')}" oninput="flowSet(this.value)" enterkeyhint="next"`;
   const typed = st.kind === 'preset' ? st.input : st.kind;
+  const numeric = st.kind === 'tel' || st.digits || typed === 'number';
+  const common = `id="flowInput" value="${esc(v ?? '')}" oninput="flowType(this,event)" enterkeyhint="next" ${st.maxlength ? `maxlength="${st.maxlength}"` : ''} ${numeric ? 'inputmode="numeric"' : ''}`;
+  const error = f.error ? `<div class="field-error" data-for="flowInput">${esc(f.error)}</div>` : '';
   const focus = st.kind === 'preset' || st.kind === 'multi' ? '' : 'data-autofocus';
   let field = '';
-  if (st.kind === 'textarea') field = `<textarea id="flowInput" rows="4" ${st.placeholder ? `placeholder="${esc(st.placeholder)}"` : ''} oninput="flowSet(this.value)" ${focus}>${esc(v ?? '')}</textarea>`;
+  if (st.kind === 'textarea') field = `<textarea id="flowInput" rows="4" ${st.maxlength ? `maxlength="${st.maxlength}"` : ''} ${st.placeholder ? `placeholder="${esc(st.placeholder)}"` : ''} oninput="flowSet(this.value)" ${focus}>${esc(v ?? '')}</textarea>`;
   else if (st.kind !== 'multi') {
-    field = `<input ${common} type="${typed}" ${typed === 'number' ? 'inputmode="numeric"' : ''} ${typed === 'password' ? 'autocomplete="new-password"' : 'autocapitalize="off"'} onkeydown="flowEnter(event)" ${focus} />`;
+    field = `<input ${common} type="${typed === 'number' ? 'text' : typed}" ${typed === 'password' ? 'autocomplete="new-password"' : 'autocapitalize="off"'} onkeydown="flowEnter(event)" ${focus} />`;
   }
   return `
-    ${head}${chips}${toggles}${field}
+    ${head}${chips}${toggles}${field}${error}
     <button class="btn primary lg block" style="margin-top:16px;" onclick="flowNext()">${isLast && f.noSummary ? f.submitLabel : '다음'}</button>
     ${st.optional && !f.noSummary ? '<button class="btn block" style="margin-top:8px;" onclick="flowAdvance()">건너뛰기</button>' : ''}`;
 }
@@ -2919,6 +2991,7 @@ function flowHtml() {
         </div>`).join('')}
     </div>
     ${f.summaryExtra ? f.summaryExtra(f.draft) : ''}
+    ${f.error ? `<div class="field-error form">${esc(f.error)}</div>` : ''}
     <button class="btn primary lg block" style="margin-top:16px;" onclick="flowSubmit()">${f.submitLabel}</button>
     ${f.summaryFooter ? f.summaryFooter() : ''}`
     : flowStepHtml(st, idx === act.length - 1);
