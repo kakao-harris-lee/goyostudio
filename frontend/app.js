@@ -402,6 +402,7 @@ async function doCheckin(last4, memberId = null, opts = {}) {
     if (state.studio.is_demo && state.debugTime) payload.debug_time = state.debugTime;
     const res = await api('/api/checkin', { method: 'POST', body: JSON.stringify(payload) });
     state.pin = '';
+    state.checkinCandidates = null;
     if (res.status === 'NEED_CLASS_SELECTION') {
       state.needClassSel = res;
       state.lastCheckin = null;
@@ -438,10 +439,8 @@ async function lookupCheckin(last4) {
   render();
 }
 
-async function chooseCheckinMember(memberId) {
-  const last4 = state.checkinCandidates.last4;
-  state.checkinCandidates = null;
-  await doCheckin(last4, memberId);
+function chooseCheckinMember(memberId) {
+  return doCheckin(state.checkinCandidates.last4, memberId);
 }
 
 function pressPin(val) {
