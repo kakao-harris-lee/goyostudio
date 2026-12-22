@@ -2292,17 +2292,19 @@ const RECEIVABLE_LABELS = { REGISTER: '등록 카드', RENEWAL: '재등록', TRI
 function paySummaryHtml(pay) {
   const thisMonth = state.historyMonth === state.dashboard.today.slice(0, 7);
   const waiting = thisMonth && pay.receivable.count ? ` · 확인 대기 ${pay.receivable.count}건 ${won(pay.receivable.total)}` : '';
-  const lines = (sums, labels) => Object.entries(sums).filter(([, v]) => v).map(([k, v]) => `<div class="row" style="padding:2px 0;"><span class="muted">${labels[k]}</span><strong>${won(v)}</strong></div>`).join('');
+  const lines = (sums, labels) => Object.keys(labels).filter(k => sums[k]).map(k => `<div class="row" style="padding:2px 0;"><span class="muted">${labels[k]}</span><strong>${won(sums[k])}</strong></div>`).join('');
+  const methodLines = lines(pay.paid.by_method, PAY_LABELS);
+  const kindLines = lines(pay.paid.by_kind, PAID_KIND_LABELS);
   const details = !state.paySummaryOpen ? '' : `
     <div class="msg-box" style="margin-top:8px; white-space:normal;">
-      ${lines(pay.paid.by_method, PAY_LABELS)}
-      <div class="tiny" style="margin-top:6px;">종류별</div>
-      ${lines(pay.paid.by_kind, PAID_KIND_LABELS)}
+      ${methodLines ? `<div class="tiny">수단별</div>${methodLines}` : ''}
+      ${kindLines ? `<div class="tiny" style="margin-top:8px;">종류별</div>${kindLines}` : ''}
+      ${methodLines || kindLines ? '' : '<div class="tiny">이 달에 받은 돈이 없어요</div>'}
       ${thisMonth && pay.receivable.count ? `
-        <div class="tiny" style="margin-top:6px;">확인 대기</div>
+        <div class="tiny" style="margin-top:8px;">확인 대기</div>
         ${pay.receivable.items.map(i => `<div class="row" style="padding:2px 0;"><span>${esc(RECEIVABLE_LABELS[i.kind])} · ${esc(i.name)}${i.payment_status ? ` · ${i.payment_status === 'PAID_REPORTED' ? '입금 보고' : '미입금'}` : ''}</span><strong>${won(i.amount)}</strong></div>`).join('')}
-        <button class="btn sm block" style="margin-top:6px;" onclick="setAdminTab('care')">할 일에서 확인</button>` : ''}
-      ${thisMonth && pay.cash_receipt_needed ? `<div class="tiny" style="margin-top:6px;">현금영수증 미발급 ${pay.cash_receipt_needed}건</div>` : ''}
+        <button class="btn sm block" style="margin-top:8px;" onclick="setAdminTab('care')">할 일에서 확인</button>` : ''}
+      ${thisMonth && pay.cash_receipt_needed ? `<div class="tiny" style="margin-top:8px;">현금영수증 미발급 ${pay.cash_receipt_needed}건</div>` : ''}
     </div>`;
   return `
     <div class="card">
