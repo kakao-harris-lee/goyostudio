@@ -1183,15 +1183,15 @@ def class_detail(class_id):
         return jsonify({"ok": True})
 
     data = json_body()
-    numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
-    if not numbers:
-        conn.close()
-        return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
     lock_for_write(conn)
     c = get_owned(conn, "classes", class_id, g.studio["id"])
     if not c:
         conn.close()
         return jsonify({"error": "수업을 찾을 수 없어요."}), 404
+    numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
+    if not numbers:
+        conn.close()
+        return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
     weekdays = str(data.get("weekdays", c["weekdays"]))
     weekdays = ",".join(sorted({x.strip() for x in weekdays.split(",") if x.strip() in set("1234567")})) or c["weekdays"]
     closed_raw = str(data.get("closed_dates", c["closed_dates"]))
