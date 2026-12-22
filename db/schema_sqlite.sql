@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS studios (
     status            TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'VERIFIED', 'SUSPENDED')), -- VERIFIED만 검색에 나오고 수강생 화면에 계좌가 열린다
     owner_phone       TEXT NOT NULL DEFAULT '',       -- 강사 휴대폰 (운영자 본인 확인용, 공개 안 함)
     verify_channel    TEXT NOT NULL DEFAULT '',       -- 스튜디오를 확인할 공개 채널 https:// 주소 (공개 안 함)
-    business_no       TEXT NOT NULL DEFAULT '',       -- 사업자등록번호 숫자 10자리 (선택, 공개 안 함)
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP
 );
 

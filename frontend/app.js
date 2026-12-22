@@ -3017,7 +3017,7 @@ function buildFlow(kind, arg) {
   const studio = state.dashboard?.studio;
   if (kind === 'create') {
     return {
-      key: 'create', draft: { name: '', code: '', password: '', password2: '', owner_phone: '', verify_channel: '', business_no: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
+      key: 'create', draft: { name: '', code: '', password: '', password2: '', owner_phone: '', verify_channel: '' }, noSummary: true, submitLabel: '스튜디오 만들기',
       steps: [
         { key: 'name', title: '스튜디오 이름을 알려 주세요', hint: '예: 고요 필라테스', kind: 'text', maxlength: 60 },
         { key: 'code', title: '스튜디오 코드를 정해 주세요', hint: '영문 소문자·숫자·하이픈 3~30자예요. QR·공유 링크에 들어가며 만든 뒤에는 바꿀 수 없어요.', kind: 'text', maxlength: 30, check: v => (/^[a-z0-9-]{3,30}$/.test(v.toLowerCase()) ? '' : '영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.') },
@@ -3025,10 +3025,9 @@ function buildFlow(kind, arg) {
         { key: 'password2', title: '비밀번호를 한 번 더 입력해 주세요', kind: 'password', maxlength: 128, check: (v, d) => (v === d.password ? '' : '비밀번호 확인이 일치하지 않아요.') },
         { key: 'owner_phone', label: '강사 휴대폰', title: '강사님 휴대폰 번호를 알려 주세요', hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.', kind: 'tel', check: v => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'), show: fmtPhone },
         { key: 'verify_channel', label: '확인 채널', title: '스튜디오를 확인할 수 있는 주소를 알려 주세요', hint: '인스타그램·네이버 플레이스처럼 스튜디오를 확인할 수 있는 주소예요.', kind: 'text', maxlength: 300, check: linkCheck },
-        { key: 'business_no', label: '사업자등록번호', title: '사업자등록번호가 있나요?', hint: '숫자 10자리예요. 없으면 건너뛰세요.', kind: 'text', digits: true, maxlength: 10, optional: true, check: v => (/^\d{10}$/.test(v) ? '' : '사업자등록번호는 숫자 10자리로 입력해 주세요.') },
       ],
       submit: async d => {
-        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_phone: d.owner_phone, verify_channel: d.verify_channel, business_no: d.business_no }) });
+        const res = await api('/api/studios', { method: 'POST', body: JSON.stringify({ name: d.name, code: d.code.toLowerCase(), password: d.password, owner_phone: d.owner_phone, verify_channel: d.verify_channel }) });
         state.flow = null;
         if (await enterStudio(res.studio.code, 'admin', res.studio) && state.dashboard) openFlow('settings');
       },

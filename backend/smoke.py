@@ -21,7 +21,7 @@ import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goy
 RESULTS = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
-OWNER = {"owner_phone": "010-1234-5678", "verify_channel": "https://www.instagram.com/goyo_studio", "business_no": "123-45-67890"}
+OWNER = {"owner_phone": "010-1234-5678", "verify_channel": "https://www.instagram.com/goyo_studio"}
 
 
 def check(name, ok, detail=""):
@@ -1215,7 +1215,7 @@ def studio_status_check():
         conn = database.get_conn(); row = conn.execute("SELECT * FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
         guide = goyo.build_payment_guide(row, 10000)
         shown = bool(pub["bank_account"] or pub["bank_info"] or pub["kakaopay_url"] or guide["bank_account"] or guide["toss_deeplink"] or guide["kakaopay_url"])
-        leaked = {"owner_phone", "verify_channel", "business_no", "status"} & set(pub)
+        leaked = {"owner_phone", "verify_channel", "status"} & set(pub)
         return bool(found), shown, pub["verified"], leaked
 
     before = exposure()
@@ -1231,13 +1231,12 @@ def studio_status_check():
     bodies = [
         {**base, "code": "chk-a", "owner_phone": "02-123-4567"}, {**base, "code": "chk-b", "owner_phone": ""},
         {**base, "code": "chk-c", "verify_channel": "http://instagram.com/x"}, {**base, "code": "chk-d", "verify_channel": "https://x.kr/" + "a" * 300},
-        {**base, "code": "chk-e", "business_no": "123-45-678"},
     ]
     bad = [call(new_client(), "POST", "/api/studios", body=b)[0] for b in bodies]
     conn = database.get_conn(); made = conn.execute("SELECT COUNT(*) FROM studios WHERE code LIKE 'chk-%'").fetchone()[0]
-    saved = conn.execute("SELECT owner_phone, business_no, status FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
-    check("개설 입력 검사: 휴대폰·공개 채널·사업자번호가 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 숫자만 PENDING으로 저장",
-          bad == [400] * 5 and made == 0 and tuple(saved) == ("01012345678", "1234567890", "SUSPENDED"), (bad, made, tuple(saved)))
+    saved = conn.execute("SELECT owner_phone, status FROM studios WHERE code='pending-yoga'").fetchone(); conn.close()
+    check("개설 입력 검사: 휴대폰·공개 채널이 틀리면 400이고 스튜디오가 생기지 않으며, 맞으면 휴대폰은 숫자만 PENDING으로 저장",
+          bad == [400] * 4 and made == 0 and tuple(saved) == ("01012345678", "SUSPENDED"), (bad, made, tuple(saved)))
 
     login = lambda pw: call(new_client(), "POST", "/api/auth/login", body={"code": "pending-yoga", "password": pw})[0]
     code, out = run_manage("reset-password", "pending-yoga")

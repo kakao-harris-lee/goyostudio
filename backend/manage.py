@@ -19,12 +19,12 @@ def find_studio(conn, code):
 def list_studios(status=None):
     conn = get_conn()
     rows = conn.execute(
-        "SELECT code, name, status, owner_phone, verify_channel, business_no, created_at FROM studios WHERE is_demo=0 AND (? IS NULL OR status=?) ORDER BY id",
+        "SELECT code, name, status, owner_phone, verify_channel, created_at FROM studios WHERE is_demo=0 AND (? IS NULL OR status=?) ORDER BY id",
         (status, status),
     ).fetchall()
     conn.close()
     for r in rows:
-        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], r["verify_channel"], r["business_no"], str(r["created_at"])[:10])))
+        print("\t".join((r["code"], r["name"], r["status"], r["owner_phone"], r["verify_channel"], str(r["created_at"])[:10])))
     return 0
 
 

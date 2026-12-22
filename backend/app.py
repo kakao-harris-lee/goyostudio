@@ -846,19 +846,13 @@ def create_studio():
     verify_channel = verify_channel.strip() if isinstance(verify_channel, str) else ""
     if len(verify_channel) > 300 or not INTRO_LINK_RE.match(verify_channel):
         return error_response("스튜디오를 확인할 수 있는 공개 채널 주소를 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
-    business_no = data.get("business_no") or ""
-    if not isinstance(business_no, str) or not re.fullmatch(r"[0-9 -]*", business_no):
-        return error_response("사업자등록번호는 숫자 10자리로 입력해 주세요.", 400)
-    business_no = only_digits(business_no)
-    if business_no and len(business_no) != 10:
-        return error_response("사업자등록번호는 숫자 10자리로 입력해 주세요.", 400)
 
     conn = get_conn()
     try:
         cur = conn.execute(
-            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, business_no, msg_soft, msg_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, msg_soft, msg_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel, business_no,
+                code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel,
                 get_default_template_body("CARE_OVERDUE", "soft"),
                 get_default_template_body("CARE_OVERDUE", "plain"),
             ),

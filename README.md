@@ -58,7 +58,7 @@ python app.py
 - 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요.
 - 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
 - 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
-- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`, `business_no`가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고 수강생 화면에 계좌·송금 버튼이 닫힙니다(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)·`verify_channel`(`https://` 300자 이하)을 필수, `business_no`(숫자 10자리)를 선택으로 받습니다.
+- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고 수강생 화면에 계좌·송금 버튼이 닫힙니다(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)·`verify_channel`(`https://` 300자 이하)을 필수로 받습니다.
 - 스키마 파일은 주석·공백만 바뀌어도 해시 값이 달라져 기존 DB로는 시작이 멈춥니다.
 - 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
 - 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
@@ -81,7 +81,7 @@ python app.py
 강사가 개설 때 남긴 휴대폰·공개 채널로 본인임을 확인한 뒤 실행합니다. 관리 화면은 없습니다.
 ```bash
 cd backend
-python manage.py list [--status PENDING|VERIFIED|SUSPENDED]   # 코드·이름·상태·강사 휴대폰·공개 채널·사업자번호·개설일
+python manage.py list [--status PENDING|VERIFIED|SUSPENDED]   # 코드·이름·상태·강사 휴대폰·공개 채널·개설일
 python manage.py approve <코드>          # VERIFIED로 승인(정지된 스튜디오 복구도 같은 명령)
 python manage.py suspend <코드>          # SUSPENDED로 공개 중지
 python manage.py reset-password <코드>   # 임시 비밀번호를 한 번 출력하고, 기존 로그인은 모두 풀림
