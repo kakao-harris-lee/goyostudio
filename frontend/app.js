@@ -233,6 +233,7 @@ async function api(path, opts = {}) {
     }
     const err = new Error(data.error || '요청 실패');
     err.status = res.status;
+    err.code = data.code;
     throw err;
   }
   return data;
@@ -601,6 +602,30 @@ async function submitRenewalRequest(memberId) {
     failForm(e, 'renSubmit');
   } finally {
     pendingActions.delete(pendingKey);
+  }
+}
+
+const REPORT_MODES = ['qr', 'about', 'pass', 'trial', 'register'];
+
+function reportFooter() {
+  if (!REPORT_MODES.includes(state.mode) || state.studio.is_demo) return '';
+  if (state.reportSent === state.studio.code) return '<div class="notice-box" style="margin-top:16px;">신고가 접수됐어요. 운영자가 확인할게요.</div>';
+  return `
+    <div class="tiny muted" style="margin-top:16px; text-align:center;"><a href="#" onclick="document.getElementById('reportBox').classList.toggle('hidden'); return false;">이 스튜디오 신고</a></div>
+    <div id="reportBox" class="hidden" style="margin-top:8px;">
+      <textarea id="reportReason" maxlength="300" rows="3" placeholder="신고 사유를 적어 주세요 (5자 이상)"></textarea>
+      <div class="tiny">연락처 같은 개인정보는 적지 마세요.</div>
+      <button class="btn xs" style="margin-top:6px;" onclick="submitReport()">보내기</button>
+    </div>`;
+}
+
+async function submitReport() {
+  try {
+    await api('/api/public/report', { method: 'POST', body: JSON.stringify({ reason: document.getElementById('reportReason').value }) });
+    state.reportSent = state.studio.code;
+    render();
+  } catch (e) {
+    toast(e.message);
   }
 }
 
@@ -2946,6 +2971,12 @@ const INTRO_STEPS = [
   { key: 'link_map', label: '지도', title: '지도 링크가 있나요?', hint: 'https://로 시작하는 주소예요.', kind: 'text', maxlength: 300, optional: true, check: linkCheck },
 ];
 
+const PAYEE_KEYS = ['bank_name', 'bank_account', 'bank_holder', 'bank_info', 'kakaopay_url'];
+const PAYEE_PASSWORD_STEP = {
+  key: 'current_password', label: '현재 비밀번호', title: '송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요', kind: 'password', maxlength: 128, hidden: true,
+  when: d => PAYEE_KEYS.some(k => (d[k] ?? '') !== (state.dashboard.studio[k] ?? '')),
+};
+
 const CLASS_STEPS = [
   { key: 'title', label: '수업명', title: '수업 이름을 알려 주세요', hint: '예: 저녁 바레 코어', kind: 'text', maxlength: 40 },
   { key: 'repeat', label: '반복', title: '매주 반복하는 수업인가요?', kind: 'choice', options: [[true, '매주 반복'], [false, '하루만']], show: v => (v ? '매주 반복' : '하루만') },
@@ -3035,7 +3066,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settings') {
     return {
-      key: 'settings', draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: STUDIO_STEPS.filter(st => !st.editOnly), submitLabel: '저장하고 완료',
+      key: 'settings', draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...STUDIO_STEPS.filter(st => !st.editOnly), PAYEE_PASSWORD_STEP], submitLabel: '저장하고 완료',
       summaryExtra: d => `
         <label>만료 안내 말투 미리보기</label>
         ${[['soft', '부드럽게'], ['plain', '담백하게']].map(([tone, lbl]) => `
@@ -3046,7 +3077,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settingsEdit') {
     return {
-      key: `settingsEdit:${arg}`, draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), noSummary: true, submitLabel: '저장',
+      key: `settingsEdit:${arg}`, draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...[...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), ...(PAYEE_KEYS.includes(arg) ? [PAYEE_PASSWORD_STEP] : [])], noSummary: true, submitLabel: '저장',
       submit: d => saveStudioDraft(d, '저장됐어요.'),
     };
   }
@@ -3264,6 +3295,11 @@ async function flowSubmit() {
     if (state.flow === f) state.flow = null;
     if (!state.flow) closeFlow();
   } catch (e) {
+    if (e.code === 'PASSWORD_REQUIRED') {
+      f.draft.current_password = '';
+      f.cur = 'current_password';
+      f.fromSummary = !f.noSummary;
+    }
     f.error = e.message;
     renderModal();
   } finally {
@@ -3541,7 +3577,7 @@ function render(keepForm = true) {
   const createBtn = state.mode === 'admin' ? ` <button class="btn xs" onclick="showHome(false);openFlow('create')">내 스튜디오 만들기</button>` : '';
   const demoNote = state.studio.is_demo ? `<div class="notice-box" style="margin-bottom:10px;">누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요.${createBtn}</div>` : '';
   const statusNote = state.mode === 'admin' && STUDIO_STATUS_NOTES[state.studio.status] ? `<div class="notice-box" style="margin-bottom:10px;">${STUDIO_STATUS_NOTES[state.studio.status]}</div>` : '';
-  const paint = html => paintMain(demoNote + statusNote + html, keepForm);
+  const paint = html => paintMain(demoNote + statusNote + html + reportFooter(), keepForm);
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
   else if (state.mode === 'about') paint(renderAboutView());

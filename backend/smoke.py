@@ -791,10 +791,10 @@ def studio_input_check(ca):
     check("강사 입력의 글자 계좌번호·http 카카오페이 링크·범위 밖 임박 기준·객체 channel·잘못된 month는 400이고 저장되지 않는다",
           bad == [400] * 16 and studio() == before, (bad, studio() == before))
 
-    ok = call(ca, "POST", "/api/studio", "studio-a", {"phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
+    ok = call(ca, "POST", "/api/studio", "studio-a", {"current_password": "brand-new-pass", "phone": "+82 10-9090-2222", "bank_name": "카카오뱅크", "bank_account": "110-123-456789", "bank_holder": "김고요", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     seoul = call(ca, "POST", "/api/studio", "studio-a", {"phone": "(02) 123-4567"})
     got = studio()
-    call(ca, "POST", "/api/studio", "studio-a", {"phone": "", "bank_name": "", "bank_account": "", "bank_holder": "", "kakaopay_url": ""})
+    call(ca, "POST", "/api/studio", "studio-a", {"current_password": "brand-new-pass", "phone": "", "bank_name": "", "bank_account": "", "bank_holder": "", "kakaopay_url": ""})
     cleared = studio()["bank_info"]
     check("대표 연락처·계좌번호는 어떤 형식으로 보내도 숫자만 저장되고 계좌 안내가 그 값으로 만들어진다",
           ok[0] == 200 and ok[1]["phone"] == "01090902222" and ok[1]["bank_account"] == "110123456789" and ok[1]["bank_info"] == "카카오뱅크 110123456789 (김고요)"
@@ -1206,7 +1206,7 @@ def run_manage(*argv):
 def studio_status_check():
     goyo.SIGNUP_LOG.clear()
     cp, st, _ = create_studio("pending-yoga", "펜딩요가")
-    call(cp, "POST", "/api/studio", "pending-yoga", {"bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동", "kakaopay_url": "https://qr.kakaopay.com/abc"})
+    call(cp, "POST", "/api/studio", "pending-yoga", {"current_password": "pass-1234-ok", "bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     anon = new_client()
 
     def exposure():
@@ -1246,6 +1246,62 @@ def studio_status_check():
     check("reset-password: 옛 비밀번호 로그인 실패·옛 세션 401·임시 비밀번호 로그인 성공, 데모·없는 코드는 종료 코드 1",
           code == 0 and login("pass-1234-ok") == 401 and call(cp, "GET", "/api/studio", "pending-yoga")[0] == 401 and login(temp) == 200 and demo == (1, 1) and missing == 1,
           (code, demo, missing))
+
+
+def owner_protection_check(demo_client):
+    pw = "pass-1234-ok"
+    goyo.SIGNUP_LOG.clear()
+    cg, _, _ = create_studio("pay-guard", "계좌보호")
+    bank = lambda: tuple(database.get_conn().execute("SELECT bank_name, bank_account, bank_holder FROM studios WHERE code='pay-guard'").fetchone())
+    mine = {"bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동"}
+    none = call(cg, "POST", "/api/studio", "pay-guard", mine)
+    wrong = call(cg, "POST", "/api/studio", "pay-guard", {**mine, "current_password": "nope-nope"})
+    unchanged = bank() == ("", "", "")
+    right = call(cg, "POST", "/api/studio", "pay-guard", {**mine, "current_password": pw})[0]
+    same = call(cg, "POST", "/api/studio", "pay-guard", mine)[0]
+    other = call(cg, "POST", "/api/studio", "pay-guard", {"remind_days": 5})[0]
+    no_holder = call(cg, "POST", "/api/studio", "pay-guard", {"bank_account": "99999999999", "bank_holder": "", "current_password": pw})[0]
+    demo = call(demo_client, "POST", "/api/studio", DEMO, {"bank_name": "국민", "bank_account": "12345678901", "bank_holder": "김고요"})[0]
+    check("계좌 변경은 현재 비밀번호 필요(없음·틀림 403 PASSWORD_REQUIRED·저장 안 됨), 맞거나 값이 같거나 무관한 설정이면 통과, 예금주 없는 계좌 400, 데모 예외",
+          (none[0], none[1].get("code"), wrong[0], unchanged, right, same, other, no_holder, demo, bank()) == (403, "PASSWORD_REQUIRED", 403, True, 200, 200, 200, 400, 200, ("국민", "12345678901", "홍길동")),
+          (none, wrong, unchanged, right, same, other, no_holder, demo, bank()))
+
+    def login(code, password, n):
+        return new_client().post("/api/auth/login", json={"code": code, "password": password}, environ_overrides={"REMOTE_ADDR": f"10.1.0.{n}"}).status_code
+
+    goyo.SIGNUP_LOG.clear()
+    create_studio("lock-a", "잠금에이"); create_studio("lock-b", "잠금비")
+    cc, _, _ = create_studio("lock-c", "잠금씨")
+    goyo.LOGIN_FAILS.clear()
+    fails = [login("lock-a", "wrong-password", n) for n in range(5)]
+    locked = login("lock-a", pw, 99)
+    other_ok = login("lock-b", pw, 99)
+    for n in range(3):
+        login("lock-c", "wrong-password", n)
+    bank_wrong = call(cc, "POST", "/api/studio", "lock-c", {**mine, "current_password": "nope-nope"})[0]
+    pw_wrong = call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": "nope-nope", "new_password": "brand-new-pass"})[0]
+    paths = (login("lock-c", pw, 99), call(cc, "POST", "/api/studio", "lock-c", {**mine, "current_password": pw})[0],
+             call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": pw, "new_password": "brand-new-pass"})[0], call(cc, "GET", "/api/dashboard", "lock-c")[0])
+    check("로그인 잠금은 스튜디오 코드 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
+          fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200), (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
+    goyo.LOGIN_FAILS.clear()
+
+    goyo.SIGNUP_LOG.clear()
+    cr, _, _ = create_studio("rep-yoga", "신고대상")
+    anon = new_client()
+    report = lambda reason, code="rep-yoga": call(anon, "POST", "/api/public/report", code, {"reason": reason})[0]
+    bad = [report("짧음"), report("가" * 301), report(None), report("\x00" * 10)]
+    conn = database.get_conn(); none_saved = conn.execute("SELECT COUNT(*) FROM studio_reports").fetchone()[0]; conn.close()
+    first = report("광고성 계좌 안내를 보냈어요")
+    demo_report = report("데모를 신고합니다", DEMO)
+    second, third, fourth = report("두 번째 신고 사유"), report("세 번째 신고 사유"), report("네 번째 신고 사유")
+    code, out = run_manage("reports", "rep-yoga")
+    lines = out.strip().splitlines()
+    leaked = json.dumps(call(cr, "GET", "/api/backup", "rep-yoga")[1]) + json.dumps(call(cr, "GET", "/api/dashboard", "rep-yoga")[1]) + json.dumps(call(cr, "GET", "/api/studio", "rep-yoga")[1])
+    check("신고: 입력 검사 400(저장 안 됨)·저장 201·같은 IP 연타 429·데모 403, manage reports는 최근 것부터 출력, 강사 응답·대시보드·백업에는 없음",
+          bad == [400] * 4 and none_saved == 0 and (first, second, third, fourth, demo_report) == (201, 201, 201, 429, 403)
+          and code == 0 and len(lines) == 3 and "세 번째 신고 사유" in lines[0] and "rep-yoga" in lines[0] and "광고성" in lines[2] and "신고 사유" not in leaked and "studio_reports" not in leaked,
+          (bad, none_saved, first, second, third, fourth, demo_report, lines))
 
 
 def main():
@@ -1466,6 +1522,7 @@ def main():
     studio_contact_check(ca)
     request_limit_check(ca, cb)
     studio_status_check()
+    owner_protection_check(demo_client)
     concurrent_approval_check()
     schema_mismatch_check()
 

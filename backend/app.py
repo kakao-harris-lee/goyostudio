@@ -139,7 +139,9 @@ SEARCH_LOG = {}
 VERIFY_FAIL_MAX = 10
 VERIFY_FAIL_WINDOW_SEC = 600
 VERIFY_LOCK_SEC = 600
-WRITE_LIMITS = {"trial": 10, "register": 20, "renewal": 20}
+WRITE_LIMITS = {"trial": 10, "register": 20, "renewal": 20, "report": 3}
+REPORT_REASON_MIN = 5
+REPORT_REASON_MAX = 300
 WRITE_WINDOW_SEC = 3600
 SEARCH_LIMIT = 30
 SEARCH_WINDOW_SEC = 60
@@ -475,6 +477,23 @@ def note_verify_failure():
     if len(entry["times"]) >= VERIFY_FAIL_MAX:
         entry["times"] = []
         entry["locked_until"] = now + VERIFY_LOCK_SEC
+
+
+LOGIN_LOCKED_MESSAGE = "로그인 시도가 너무 많아요. 5분 뒤에 다시 시도해 주세요."
+
+
+def login_locked(code):
+    return LOGIN_FAILS.get(code, (0, 0, 0))[1] > time.time()
+
+
+def note_login_failure(code):
+    now = time.time()
+    if len(LOGIN_FAILS) > 1000:
+        for k in [k for k, (_, until, last) in list(LOGIN_FAILS.items()) if until <= now and now - last >= LOGIN_LOCK_SEC]:
+            del LOGIN_FAILS[k]
+    fails, until, _ = LOGIN_FAILS.get(code, (0, 0, 0))
+    fails = 1 if until and until <= now else fails + 1
+    LOGIN_FAILS[code] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0, now)
 
 
 def write_limited(kind):
@@ -850,11 +869,12 @@ def create_studio():
     conn = get_conn()
     try:
         cur = conn.execute(
-            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, msg_soft, msg_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO studios (code, name, instructor_name, password_hash, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 code, name, instructor_name, generate_password_hash(password), owner_phone, verify_channel,
                 get_default_template_body("CARE_OVERDUE", "soft"),
                 get_default_template_body("CARE_OVERDUE", "plain"),
+                now_kst().strftime("%Y-%m-%d %H:%M:%S"),
             ),
         )
     except sqlite3.IntegrityError:
@@ -871,27 +891,37 @@ def create_studio():
     return jsonify({"ok": True, "studio": public_studio(studio)}), 201
 
 
+@app.route("/api/public/report", methods=["POST"])
+@studio_api()
+@write_limited("report")
+def report_studio():
+    if g.studio["is_demo"]:
+        return error_response("데모 스튜디오는 신고할 수 없어요.", 403)
+    reason = clean_text(json_body().get("reason"), REPORT_REASON_MAX, single_line=False)
+    if not reason or len(reason) < REPORT_REASON_MIN:
+        return error_response(f"신고 사유를 {REPORT_REASON_MIN}~{REPORT_REASON_MAX}자로 적어 주세요.", 400)
+    conn = get_conn()
+    conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at) VALUES (?, ?, ?)", (g.studio["id"], reason, now_kst().isoformat(timespec="seconds")))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True}), 201
+
+
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
     data = json_body()
     code = str(data.get("code", "")).strip()
     password = str(data.get("password", ""))
 
-    key = (code, client_ip())
-    now = time.time()
-    fails, locked_until = LOGIN_FAILS.get(key, (0, 0))
-    if locked_until > now:
-        return error_response("로그인 시도가 너무 많아요. 5분 뒤에 다시 시도해 주세요.", 429)
-    if locked_until:
-        fails = 0
+    if login_locked(code):
+        return error_response(LOGIN_LOCKED_MESSAGE, 429)
 
     studio = load_studio_by_code(code)
     if not studio or not studio["password_hash"] or not check_password_hash(studio["password_hash"], password):
-        fails += 1
-        LOGIN_FAILS[key] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0)
+        note_login_failure(code)
         return error_response("스튜디오 코드 또는 비밀번호가 맞지 않아요.", 401)
 
-    LOGIN_FAILS.pop(key, None)
+    LOGIN_FAILS.pop(code, None)
     login_session(studio)
     return jsonify({"ok": True, "studio": public_studio(studio)})
 
@@ -917,7 +947,10 @@ def auth_password():
         return error_response("데모 스튜디오는 비밀번호를 바꿀 수 없어요.", 403)
     data = json_body()
     new_password = str(data.get("new_password", ""))
+    if login_locked(studio["code"]):
+        return error_response(LOGIN_LOCKED_MESSAGE, 429)
     if not check_password_hash(studio["password_hash"], str(data.get("current_password", ""))):
+        note_login_failure(studio["code"])
         return error_response("현재 비밀번호가 맞지 않아요.", 400)
     if len(new_password) < MIN_PASSWORD_LEN or len(new_password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
@@ -1069,6 +1102,17 @@ def studio_endpoint():
     bank_holder = text.get("bank_holder", s["bank_holder"])
     bank_touched = any(k in data for k in ("bank_name", "bank_account", "bank_holder"))
     bank_info = format_bank_info(bank_name, bank_account, bank_holder, text.get("bank_info", "" if bank_touched else s["bank_info"]))
+    if bank_account and not bank_holder:
+        return error_response("계좌번호를 입력하면 예금주도 입력해 주세요.", 400)
+    payee_changed = (bank_name, bank_account, bank_holder, bank_info, kakaopay_url) != (s["bank_name"], s["bank_account"], s["bank_holder"], s["bank_info"], s["kakaopay_url"])
+    if payee_changed and not s["is_demo"]:
+        if login_locked(s["code"]):
+            return error_response(LOGIN_LOCKED_MESSAGE, 429)
+        current = data.get("current_password")
+        if not isinstance(current, str) or not check_password_hash(s["password_hash"], current):
+            if current is not None:
+                note_login_failure(s["code"])
+            return error_response("송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요.", 403, code="PASSWORD_REQUIRED")
 
     intro = {}
     for key in INTRO_LIMITS:

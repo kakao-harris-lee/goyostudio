@@ -28,6 +28,18 @@ def list_studios(status=None):
     return 0
 
 
+def list_reports(code=None):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT r.reported_at, s.code, r.reason FROM studio_reports r JOIN studios s ON s.id=r.studio_id WHERE (? IS NULL OR s.code=?) ORDER BY r.id DESC",
+        (code, code),
+    ).fetchall()
+    conn.close()
+    for r in rows:
+        print("\t".join((r["reported_at"], r["code"], r["reason"].replace("\n", " "))))
+    return 0
+
+
 def set_status(code, status):
     conn = get_conn()
     studio = find_studio(conn, code)
@@ -70,9 +82,12 @@ def main(argv=None):
     p_list.add_argument("--status", choices=STATUSES)
     for name, help_text in (("approve", "승인(정지 복구 포함)"), ("suspend", "공개 중지"), ("reset-password", "임시 비밀번호 발급")):
         sub.add_parser(name, help=help_text).add_argument("code")
+    sub.add_parser("reports", help="신고 목록(최근 순)").add_argument("code", nargs="?")
     args = parser.parse_args(argv)
     if args.cmd == "list":
         return list_studios(args.status)
+    if args.cmd == "reports":
+        return list_reports(args.code)
     if args.cmd == "approve":
         return set_status(args.code, "VERIFIED")
     if args.cmd == "suspend":
