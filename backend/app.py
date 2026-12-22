@@ -277,18 +277,14 @@ def normalize_account(value):
     return digits if 7 <= len(digits) <= 16 else None
 
 
-def has_hidden_chars(text, allowed=""):
-    # U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰이므로 허용한다
-    return any(ch not in allowed and ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
-
-
 def clean_text(value, limit, single_line=True):
     if not isinstance(value, str):
         return None
-    text = value.strip()
-    if len(text) > limit:
-        return None
-    return None if has_hidden_chars(text, "" if single_line else "\n\r\t") else text
+    # 붙여넣기에 끼는 보이지 않는 서식 문자는 지운다. U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰인다
+    text = "".join(ch for ch in value if ch == "\u200d" or unicodedata.category(ch) != "Cf").strip()
+    allowed = "" if single_line else "\n\r\t"
+    hidden = any(ch not in allowed and ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
+    return None if hidden or len(text) > limit else text
 
 
 def person_fields(data, current=None):
@@ -2440,8 +2436,8 @@ def is_int_in(value, low, high):
 
 def validate_product(conn, studio_id, data, own_id=None):
     title = data.get("title")
-    title = unicodedata.normalize("NFC", title).strip() if isinstance(title, str) else ""
-    if not 1 <= len(title) <= 20 or has_hidden_chars(title):
+    title = clean_text(unicodedata.normalize("NFC", title), 20) if isinstance(title, str) else None
+    if not title:
         return None, "수강권 이름을 1~20자로 입력해 주세요."
     if title == "상담 후 결정":
         return None, "다른 이름을 써 주세요."

@@ -221,12 +221,12 @@ def scenario(label, c, code, demo):
     invalid = [{**base, "total_count": 1.5}, {**base, "total_count": True}, {**base, "total_count": -1}, {**base, "total_count": 1000}, {**base, "total_count": None},
                {**base, "days": 0}, {**base, "days": 731}, {**base, "price": 999}, {**base, "price": "100000"}, {**base, "title": "10회권"}, {**base, "title": "상담 후 결정"}, {**base, "title": " "},
                {**base, "title": "가" * 21}, {**base, "pass_type": "X"}, {**base, "pass_type": "WEEKLY", "weekly_limit": 8},
-               {**base, "title": 123}, {**base, "title": ["a"]}, {**base, "title": True}, {**base, "title": "줄\n바꿈"}, {**base, "title": "\u200b"}, {**base, "title": "10회권\u200b"}, {**base, "title": "a\u202eb"}]
+               {**base, "title": 123}, {**base, "title": ["a"]}, {**base, "title": True}, {**base, "title": "줄\n바꿈"}, {**base, "title": "\u200b"}, {**base, "title": "10회권\u200b"}]
     count_products = lambda: len(call(c, "GET", "/api/dashboard", code)[1]["products"])
     n_before = count_products()
     invalid_codes = [call(c, "POST", "/api/products", code, b)[0] for b in invalid]
     invalid_codes += [call(c, m, f"/api/products{suffix}", code, b)[0] for b in ([1], "x", 5) for m, suffix in (("POST", ""), ("PUT", f"/{pid['10회권']}"))]
-    st_new, weekly = call(c, "POST", "/api/products", code, {**base, "title": " 주 4회 ", "pass_type": "WEEKLY", "total_count": 5, "weekly_limit": 4})
+    st_new, weekly = call(c, "POST", "/api/products", code, {**base, "title": " 주 4\u202e회 ", "pass_type": "WEEKLY", "total_count": 5, "weekly_limit": 4})
     listed = next((p for p in call(c, "GET", "/api/public/products", code)[1] if p["id"] == weekly.get("id")), None)
     check(f"[{label}] 상품 생성: 잘못된 값은 400이고 행이 늘지 않음, WEEKLY는 total_count NULL로 저장되어 공개 목록에 나옴",
           invalid_codes == [400] * (len(invalid) + 6) and st_new == 201 and count_products() == n_before + 1
@@ -300,10 +300,10 @@ def scenario(label, c, code, demo):
 
     _, tpls = call(c, "GET", "/api/templates", code)
     tpl = next(t for t in tpls if t["code"] == "TRIAL_ACCEPT" and t["tone"] == "soft")
+    _, flipped = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "본문 \u202e뒤집기"})
     _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
-    flipped = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "본문 \u202e뒤집기"})[0]
-    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped == 400, (len(tpls), edited, restored, flipped))
+    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 20 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped["body"] == "본문 뒤집기", (len(tpls), edited, restored, flipped))
 
     return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
@@ -648,8 +648,9 @@ def class_edit_check(ca):
     emoji_class = call(ca, "POST", "/api/classes", "studio-a", {"title": "아침 요가 \U0001F9D8\u200d\u2640\ufe0f", "weekdays": "2", "start_time": "05:10"})
     emoji = emoji_class[0]
     call(ca, "DELETE", f"/api/classes/{emoji_class[1]['id']}", "studio-a")
-    zero_width = call(ca, "POST", "/api/classes", "studio-a", {"title": "가\u200b나", "weekdays": "2", "start_time": "05:20"})[0]
-    check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않으며 결합 이모지가 든 수업명만 만들어진다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original and emoji == 201 and zero_width == 400, (bad, bad_bodies, emoji, zero_width))
+    zero_width = call(ca, "POST", "/api/classes", "studio-a", {"title": "가\u200b나", "weekdays": "2", "start_time": "05:20"})
+    call(ca, "DELETE", f"/api/classes/{zero_width[1]['id']}", "studio-a")
+    check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않으며 결합 이모지는 남고 제로 너비 공백은 지워져 수업명이 만들어진다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original and emoji == 201 and zero_width[0] == 201 and zero_width[1]["title"] == "가나", (bad, bad_bodies, emoji, zero_width))
 
     closed = put({"closed_dates": "2030-01-01"})
     check("수업 수정: 휴강일만 보내도 다른 값은 그대로다", closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and get()["closed_dates"] == "2030-01-01", (closed, get()))
