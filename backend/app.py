@@ -281,7 +281,8 @@ def clean_text(value, limit, single_line=True):
     if not isinstance(value, str):
         return None
     # 붙여넣기에 끼는 보이지 않는 서식 문자는 지운다. U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰인다
-    text = "".join(ch for ch in value if ch == "\u200d" or unicodedata.category(ch) != "Cf").strip()
+    text = "".join(ch for ch in value if ch == "\u200d" or unicodedata.category(ch) != "Cf")
+    text = re.sub(r"^[\s\u200d]+|[\s\u200d]+$", "", text)
     allowed = "" if single_line else "\n\r\t"
     hidden = any(ch not in allowed and ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
     return None if hidden or len(text) > limit else text
