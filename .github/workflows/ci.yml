@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: 의존성 설치
+        run: pip install -r backend/requirements.txt
+      - name: Python 문법 검증
+        working-directory: backend
+        run: python -m py_compile app.py database.py seed.py manage.py smoke.py
+      - name: 프런트엔드 문법 검증
+        run: node --check frontend/app.js
+      - name: 통합 스모크
+        working-directory: backend
+        run: python smoke.py
