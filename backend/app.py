@@ -277,14 +277,18 @@ def normalize_account(value):
     return digits if 7 <= len(digits) <= 16 else None
 
 
+# str.strip()이 떼는 공백 전부와 U+200D. 정규식 대신 strip(chars)를 써야 입력 길이에 선형이다
+TRIM_CHARS = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\u200d"
+
+
 def clean_text(value, limit, single_line=True):
     if not isinstance(value, str):
         return None
     # 붙여넣기에 끼는 보이지 않는 서식 문자는 지운다. U+200D는 🧘‍♀️처럼 이어 붙인 이모지에 쓰인다
     text = "".join(ch for ch in value if ch == "\u200d" or unicodedata.category(ch) != "Cf")
-    text = re.sub(r"^[\s\u200d]+|[\s\u200d]+$", "", text)
+    text = text.strip(TRIM_CHARS)
     allowed = "" if single_line else "\n\r\t"
-    hidden = any(ch not in allowed and ch != "\u200d" and (unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in ("Zl", "Zp")) for ch in text)
+    hidden = any(ch not in allowed and ch != "\u200d" and (cat[0] == "C" or cat in ("Zl", "Zp")) for ch, cat in ((ch, unicodedata.category(ch)) for ch in text))
     return None if hidden or len(text) > limit else text
 
 
