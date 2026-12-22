@@ -601,6 +601,7 @@ function renderRenewalSection(member, canRenew) {
       <div class="msg-box" style="margin-top:10px; background:var(--warn-bg); color:var(--warn-tx);">
         <strong>재등록 확인 대기 중</strong> · ${esc(pendingRen.pass_title)} (${won(pendingRen.amount)} / ${esc(PAY_LABELS[pendingRen.payment_method] || pendingRen.payment_method)})<br/>
         ${esc(s.instructor_name)} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.
+        ${contactButtons(`[${member.name}] 재등록 요청 보냈어요. 확인 부탁드려요.`, '강사님께 문자로 알리기')}
       </div>`;
   } else if (canRenew && state.showRenewalGuide) {
     const selOpt = selectedRenewalProduct();
@@ -1164,7 +1165,8 @@ function renderTrialView() {
             <div class="notice-box" style="margin-top:8px;">
               ${state.trialResult.depositor_name ? `입금자명 <strong>${esc(state.trialResult.depositor_name)}</strong>으로 ` : ''}확인 요청되었습니다.<br/>
               ${esc(s.instructor_name)} 확인 후 문자로 확정 안내를 드려요!
-            </div>` : `
+            </div>
+            ${contactButtons(`[${b.name}] 체험 신청하고 입금했어요. 확인 부탁드려요.`, '강사님께 문자로 알리기')}` : `
             ${expiresText ? `<div class="tiny" style="margin-top:8px;">${esc(expiresText)}까지 입금 확인 요청이 없으면 신청이 자동으로 취소돼요</div>` : ''}
             <label>입금자명 (신청자명과 다를 때만 수정)</label>
             <input id="trDepositor" maxlength="30" value="${esc(b.name)}" />
@@ -1334,6 +1336,7 @@ function renderRegisterView() {
             <button id="regPaidBtn" class="btn primary block" style="margin-top:10px;" onclick="reportRegisterPaid()">입금 완료했어요</button>`}`
           : '<div class="notice-box">강사님이 확인한 뒤 수강권을 정해 드려요</div>'}
         </div>
+        ${contactButtons(`[${r.name}] ${r.paid_reported ? '등록 카드 제출하고 입금했어요' : '등록 카드 제출했어요'}. 확인 부탁드려요.`, '강사님께 문자로 알리기')}
         <button class="btn ${guide && !r.paid_reported ? '' : 'primary'} block" style="margin-top:10px;" onclick="setMode('pass')">내 등록 상태 보기</button>
         <button class="btn block" style="margin-top:8px;" onclick="state.regSubmitted=null;storeSet(studioKey('goyo_register'),null);render()">새 등록 카드 작성</button>
       </div>`;
