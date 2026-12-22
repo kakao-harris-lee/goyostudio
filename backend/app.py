@@ -962,6 +962,7 @@ def auth_password():
     if not check_password_hash(studio["password_hash"], str(data.get("current_password", ""))):
         note_login_failure(studio["code"])
         return error_response("현재 비밀번호가 맞지 않아요.", 400)
+    LOGIN_FAILS.pop(studio["code"], None)
     if len(new_password) < MIN_PASSWORD_LEN or len(new_password) > 128:
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
     conn = get_conn()
@@ -1124,6 +1125,7 @@ def studio_endpoint():
                 note_login_failure(s["code"])
             message = "송금 받는 곳을 바꾸려면 현재 비밀번호를 입력해 주세요." if current is None else "현재 비밀번호가 맞지 않아요."
             return error_response(message, 403, code="PASSWORD_REQUIRED")
+        LOGIN_FAILS.pop(s["code"], None)
 
     intro = {}
     for key in INTRO_LIMITS:

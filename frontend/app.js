@@ -2954,7 +2954,7 @@ const STUDIO_STEPS = [
   { key: 'studio_guide', label: '위치·주차·복장 안내', title: '위치·주차·복장 안내를 적어 주세요', hint: '안내 문자의 {studio_guide}와 스튜디오 소개 페이지에 보여요.', kind: 'textarea', maxlength: 500, optional: true },
   { key: 'bank_name', label: '은행', title: '송금받을 은행을 골라 주세요', kind: 'preset', maxlength: 20, input: 'text', optional: true, options: ['카카오뱅크', '토스뱅크', '케이뱅크', '국민', '신한', '우리', '하나', '농협', '기업', '우체국', '새마을금고', 'SC제일'].map(b => [b, b]) },
   { key: 'bank_account', label: '계좌번호', title: '계좌번호를 입력해 주세요', kind: 'text', digits: true, maxlength: 16, check: v => (/^\d{7,16}$/.test(v) ? '' : '계좌번호는 숫자 7~16자리로 입력해 주세요.'), optional: true },
-  { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', maxlength: 30, optional: true },
+  { key: 'bank_holder', label: '예금주', title: '예금주 이름을 입력해 주세요', kind: 'text', maxlength: 30, optional: d => !d.bank_account, emptyError: '예금주를 입력해 주세요.' },
   { key: 'toss_link_enabled', label: '토스 송금 버튼', title: '토스 바로 송금 버튼을 보여 줄까요?', hint: '계좌 복사는 항상 보여요.', kind: 'choice', options: YES_NO('예, 보여 줄게요'), show: v => (v ? '표시' : '숨김') },
   { key: 'kakaopay_url', label: '카카오페이 링크', title: '카카오페이 송금 링크가 있나요?', hint: 'https://qr.kakaopay.com/...', kind: 'text', maxlength: 300, check: v => (/^https:\/\/(qr|link)\.kakaopay\.com\/[A-Za-z0-9._~/?=&%-]*$/.test(v) ? '' : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요.'), optional: true },
   { key: 'grace_days', label: '재등록 유예 기간', title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?', hint: '이 기간 안에 재등록하면 남은 횟수가 새 수강권에 더해져요. 0이면 만료일에 바로 소멸해요.', kind: 'preset', input: 'number', num: true, options: [0, 3, 7, 14].map(n => [n, `${n}일`]), check: intInRange(0, 365, '0~365 사이의 정수로 입력해 주세요.'), show: v => `${v}일` },
@@ -3032,7 +3032,8 @@ const memberSteps = () => [
 ];
 
 const flowEmpty = v => v === undefined || v === null || v === '' || Number.isNaN(v);
-const flowMissing = () => flowActive().find(st => !st.optional && flowEmpty(state.flow.draft[st.key]));
+const flowOptional = st => (typeof st.optional === 'function' ? st.optional(state.flow.draft) : st.optional);
+const flowMissing = () => flowActive().find(st => !flowOptional(st) && flowEmpty(state.flow.draft[st.key]));
 const flowActive = () => state.flow.steps.filter(st => !st.when || st.when(state.flow.draft));
 const flowStep = () => {
   const act = flowActive();
@@ -3081,7 +3082,7 @@ function buildFlow(kind, arg) {
   }
   if (kind === 'settingsEdit') {
     return {
-      key: `settingsEdit:${arg}`, draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...[...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg), ...(PAYEE_KEYS.includes(arg) ? [PAYEE_PASSWORD_STEP] : [])], noSummary: true, submitLabel: '저장',
+      key: `settingsEdit:${arg}`, draft: { ...studio, phone: fmtPhone(studio.phone) }, steps: [...[...STUDIO_STEPS, ...INTRO_STEPS].filter(st => st.key === arg || (arg === 'bank_account' && !studio.bank_holder && st.key === 'bank_holder')), ...(PAYEE_KEYS.includes(arg) ? [PAYEE_PASSWORD_STEP] : [])], noSummary: true, submitLabel: '저장',
       submit: d => saveStudioDraft(d, '저장됐어요.'),
     };
   }
@@ -3260,7 +3261,7 @@ function flowNext() {
   const d = f.draft;
   if (typeof d[st.key] === 'string' && st.kind !== 'password') d[st.key] = d[st.key].trim();
   if (flowEmpty(d[st.key])) {
-    if (!st.optional) { f.error = '값을 입력해 주세요.'; renderModal(); return; }
+    if (!flowOptional(st)) { f.error = st.emptyError || '값을 입력해 주세요.'; renderModal(); return; }
   } else {
     const err = st.check?.(d[st.key], d);
     if (err) { f.error = err; renderModal(); return; }
@@ -3335,7 +3336,7 @@ function flowStepHtml(st, isLast) {
   return `
     ${head}${chips}${toggles}${field}${error}
     <button class="btn primary lg block" style="margin-top:16px;" onclick="flowNext()">${isLast && f.noSummary ? f.submitLabel : '다음'}</button>
-    ${st.optional && !f.noSummary ? '<button class="btn block" style="margin-top:8px;" onclick="flowAdvance()">건너뛰기</button>' : ''}`;
+    ${flowOptional(st) && !f.noSummary ? '<button class="btn block" style="margin-top:8px;" onclick="flowAdvance()">건너뛰기</button>' : ''}`;
 }
 
 function flowHtml() {

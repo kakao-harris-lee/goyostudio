@@ -1264,19 +1264,26 @@ def closed_studio_check():
     anon = new_client()
     cls = call(cc, "POST", "/api/classes", "closed-yoga", {"title": "체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 3, "trial_price": 20000})[1]["id"]
     _, member = call(cc, "POST", "/api/members", "closed-yoga", {"name": "기존회원", "phone": "010-4040-5050", "pass_type": "BOTH", "total_count": 10})
+    call(cc, "POST", "/api/studio", "closed-yoga", {"current_password": "pass-1234-ok", "bank_name": "국민", "bank_account": "12345678901", "bank_holder": "홍길동", "kakaopay_url": "https://qr.kakaopay.com/abc"})
     target = (today_kst() + timedelta(days=3)).isoformat()
     counts = lambda: tuple(database.get_conn().execute(f"SELECT COUNT(*) FROM {t} WHERE studio_id=(SELECT id FROM studios WHERE code='closed-yoga')").fetchone()[0] for t in ("members", "trial_bookings"))
     attempt = lambda: (call(anon, "POST", "/api/register", "closed-yoga", {"name": "신규", "phone": "010-4141-5151", "privacy_agreed": True, "liability_agreed": True})[0],
                        call(anon, "POST", "/api/trials", "closed-yoga", {"name": "체험", "phone": "010-4242-5252", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[0])
     base = counts()
     pending = attempt(), counts() == base
+    guide = lambda: call(anon, "POST", "/api/trials/lookup", "closed-yoga", {"phone": "010-4242-5252"})[1]["payment_guide"]
+    payee_open = lambda g: bool(g["bank_account"] and g["toss_deeplink"] and g["kakaopay_url"])
+    payee_shown = lambda g: bool(g["bank_info"] or g["bank_name"] or g["bank_account"] or g["bank_holder"] or g["toss_deeplink"] or g["kakaopay_url"])
     run_manage("approve", "closed-yoga"); opened = attempt()
+    guide_open = guide()
     run_manage("suspend", "closed-yoga")
+    guide_closed = guide()
     suspended = attempt()
     visit = call(anon, "POST", "/api/checkin", "closed-yoga", {"member_id": member["id"], "phone_last4": "5050", "class_id": None, "class_id_explicit": True})[0]
     check("확인 전·정지 스튜디오는 등록 카드·체험 신청이 403이고 행이 생기지 않으며, 승인 뒤 201, 정지 중에도 기존 회원 출석은 된다",
-          pending == ((403, 403), True) and opened == (201, 201) and suspended == (403, 403) and counts() == (base[0] + 1, base[1] + 1) and visit == 200,
-          (pending, opened, suspended, counts(), visit))
+          pending == ((403, 403), True) and opened == (201, 201) and suspended == (403, 403) and counts() == (base[0] + 1, base[1] + 1) and visit == 200
+          and payee_open(guide_open) and not payee_shown(guide_closed),
+          (pending, opened, suspended, counts(), visit, guide_open, guide_closed))
 
 
 def owner_protection_check(demo_client):
@@ -1313,8 +1320,14 @@ def owner_protection_check(demo_client):
     pw_wrong = call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": "nope-nope", "new_password": "brand-new-pass"})[0]
     paths = (login("lock-c", pw, 99), call(cc, "POST", "/api/studio", "lock-c", {**mine, "current_password": pw})[0],
              call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": pw, "new_password": "brand-new-pass"})[0], call(cc, "GET", "/api/dashboard", "lock-c")[0])
+    create_studio("lock-d", "잠금디")
+    cd = new_client(); call(cd, "POST", "/api/auth/login", body={"code": "lock-d", "password": pw})
+    for n in range(3):
+        login("lock-d", "wrong-password", n)
+    counted = goyo.LOGIN_FAILS.get("lock-d", (0,))[0]
+    call(cd, "POST", "/api/studio", "lock-d", {**mine, "current_password": pw})
     check("로그인 잠금은 스튜디오 코드 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
-          fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200), (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
+          fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200) and counted == 3 and "lock-d" not in goyo.LOGIN_FAILS, (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
     goyo.LOGIN_FAILS.clear()
 
     goyo.SIGNUP_LOG.clear()

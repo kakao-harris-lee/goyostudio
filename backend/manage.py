@@ -36,7 +36,7 @@ def list_reports(code=None):
     ).fetchall()
     conn.close()
     for r in rows:
-        print("\t".join((r["reported_at"], r["code"], r["reason"].replace("\n", " "))))
+        print("\t".join((r["reported_at"], r["code"], " ".join(r["reason"].split()))))
     return 0
 
 
