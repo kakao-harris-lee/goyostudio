@@ -729,7 +729,7 @@ def input_rules_check(ca):
     counts = lambda: (len(call(ca, "GET", "/api/members", "studio-a")[1]), len(call(ca, "GET", "/api/backup", "studio-a")[1]["trial_bookings"]))
     fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
     before, fails_before = counts(), fails()
-    bad_card = [{"name": "가" * 31}, {"name": "줄\n바꿈"}, {"memo": "가" * 301}, {"phone": "010-123"}, {"phone": 1012345678}, {"emergency_contact": "가" * 61}, {"privacy_agreed": "true"}]
+    bad_card = [{"name": "가" * 31}, {"name": "줄\n바꿈"}, {"memo": "가" * 301}, {"phone": "010-123"}, {"phone": 1012345678}, {"emergency_contact": "가족 010"}, {"emergency_relation": "가" * 21}, {"privacy_agreed": "true"}]
     bad = [call(anon, "POST", "/api/register", "studio-a", {**ok_card, **x})[0] for x in bad_card]
     bad += [call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, **x})[0] for x in bad_card[:5]]
     objects = [call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": {"a": 1}, "class_id_explicit": True})[0],
@@ -737,18 +737,19 @@ def input_rules_check(ca):
                call(anon, "POST", "/api/checkin", "studio-a", {"member_id": 1, "phone_last4": 1234})[0],
                call(anon, "POST", "/api/attendance/1/class", "studio-a", {"member_id": 1, "phone_last4": "1234", "class_id": ["x"]})[0]]
     check("로그인 없는 입력의 긴 글·줄바꿈·틀린 연락처·객체 값은 400이고 저장되지 않으며 실패로 세지 않는다",
-          bad == [400] * 12 and objects == [400] * 4 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
+          bad == [400] * 13 and objects == [400] * 4 and counts() == before and fails() == fails_before, (bad, objects, counts(), before))
 
-    card = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "+82 10-5555-0001"})
+    card = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "+82 10-5555-0001", "emergency_relation": "어머니", "emergency_contact": "+82 10-5555-9999"})
     dup = call(anon, "POST", "/api/register", "studio-a", {**ok_card, "phone": "010-5555-0001"})
     trial = call(anon, "POST", "/api/trials", "studio-a", {**ok_trial, "phone": "+82 10-5555-0002"})
     found = call(anon, "POST", "/api/trials/lookup", "studio-a", {"phone": "010-5555-0002"})
     added = call(ca, "POST", "/api/members", "studio-a", {"name": "강사 추가", "phone": "010 5555 0003", "pass_type": "BOTH", "total_count": 5})
     dash = {x["id"]: x for x in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"]}
     phones = (dash[card[1]["member"]["id"]]["phone"], dash[added[1]["id"]]["phone"], dash[added[1]["id"]]["phone_last4"])
+    emergency = (dash[card[1]["member"]["id"]]["emergency_relation"], dash[card[1]["member"]["id"]]["emergency_contact"])
     check("연락처는 어떤 형식으로 보내도 숫자만 저장되고 +82 형식도 같은 번호로 중복 확인·조회된다",
           card[0] == 201 and dup[0] == 409 and trial[0] == 201 and found[0] == 200 and found[1]["booking"]["id"] == trial[1]["booking"]["id"]
-          and phones == ("01055550001", "01055550003", "0003"), (card[0], dup, trial[0], found[0], phones))
+          and phones == ("01055550001", "01055550003", "0003") and emergency == ("어머니", "01055559999"), (card[0], dup, trial[0], found[0], phones))
 
     headers = {"X-Studio-Code": "studio-a"}
     not_json = anon.post("/api/register", data="x", content_type="text/plain", headers=headers)

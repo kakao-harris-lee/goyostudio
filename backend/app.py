@@ -81,7 +81,7 @@ TRIAL_LOOKUP_DAYS = 14
 DEPOSITOR_MAX = 30
 NAME_MAX = 30
 MEMO_MAX = 300
-EMERGENCY_MAX = 60
+EMERGENCY_RELATION_MAX = 20
 STUDIO_TEXT_RULES = {
     "name": ("스튜디오 이름", 60, True, True),
     "instructor_name": ("강사 호칭", 30, True, True),
@@ -99,7 +99,8 @@ KAKAOPAY_RE = re.compile(r"^https://(qr|link)\.kakaopay\.com/[^\s\x00-\x1f\x7f]*
 NAME_MESSAGE = "이름은 줄바꿈 없이 1~30자로 입력해 주세요."
 PHONE_MESSAGE = "연락처는 휴대폰 번호(010-1234-5678)로 입력해 주세요."
 MEMO_MESSAGE = "메모는 300자 이하로 입력해 주세요."
-EMERGENCY_MESSAGE = "비상 연락처는 줄바꿈 없이 60자 이하로 입력해 주세요."
+EMERGENCY_MESSAGE = "비상 연락처는 전화번호(010-1234-5678)로 입력해 주세요."
+EMERGENCY_RELATION_MESSAGE = f"비상 연락처 관계는 줄바꿈 없이 {EMERGENCY_RELATION_MAX}자 이하로 입력해 주세요."
 HOLD_GUIDE_MAX = 300
 DEPOSITOR_TOO_LONG_MESSAGE = f"입금자명은 줄바꿈 없이 {DEPOSITOR_MAX}자 이내로 입력해 주세요."
 CLASS_INPUT_MESSAGE = "수업명, 요일, 시작 시간(HH:MM)을 정확히 입력해 주세요."
@@ -702,6 +703,7 @@ def row_to_member_dict(conn, m, studio):
         "phone_last4": m["phone_last4"],
         "memo": m["memo"] or "",
         "emergency_contact": m_dict.get("emergency_contact", ""),
+        "emergency_relation": m_dict.get("emergency_relation", ""),
         "preferred_pass": m_dict.get("preferred_pass", ""),
         "preferred_product_id": m_dict.get("preferred_product_id"),
         "register_paid_at": m_dict.get("register_paid_at"),
@@ -2078,11 +2080,14 @@ def convert_trial_to_member(trial_id):
 def self_register():
     data = json_body()
     name, phone, memo, error = person_fields(data)
-    emergency = clean_text(data.get("emergency_contact", ""), EMERGENCY_MAX)
+    emergency = normalize_phone(data.get("emergency_contact", ""))
+    emergency_relation = clean_text(data.get("emergency_relation", ""), EMERGENCY_RELATION_MAX)
     if error:
         return error_response(error, 400)
     if emergency is None:
         return error_response(EMERGENCY_MESSAGE, 400)
+    if emergency_relation is None:
+        return error_response(EMERGENCY_RELATION_MESSAGE, 400)
     if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
 
@@ -2103,13 +2108,14 @@ def self_register():
         return jsonify({"error": "이 연락처로 이미 등록 카드나 회원 정보가 있어요. 내 수강권에서 확인해 주세요."}), 409
     cur = conn.execute(
         """
-        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
+        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, emergency_relation, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
         """,
         (
             studio["id"], name, phone, last4,
             memo,
             emergency,
+            emergency_relation,
             preferred,
             product["id"] if product else None,
             1 if data.get("privacy_agreed") else 0,

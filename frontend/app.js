@@ -1251,6 +1251,7 @@ async function submitRegisterCard() {
   const name = document.getElementById('regName').value.trim();
   const phone = document.getElementById('regPhone').value.trim();
   const emergency_contact = document.getElementById('regEmergency').value.trim();
+  const emergency_relation = document.getElementById('regEmergencyRelation').value.trim();
   const freeMemo = document.getElementById('regMemo').value.trim();
   const privacy_agreed = document.getElementById('regPrivacy').checked;
   const liability_agreed = document.getElementById('regLiability').checked;
@@ -1258,7 +1259,7 @@ async function submitRegisterCard() {
   const problems = [
     !name && ['regName', '이름을 입력해 주세요'],
     !isMobile(phone) && ['regPhone', '휴대폰 번호(010-1234-5678)로 입력해 주세요'],
-    emergency_contact && !isPhone(emergency_contact) && ['regEmergency', '전화번호를 확인해 주세요'],
+    emergency_contact && !isPhone(emergency_contact) && ['regEmergency', '전화번호를 확인해 주세요', false, 'regEmergencyRow'],
     !(privacy_agreed && liability_agreed) && ['regSubmit', '필수 동의 항목에 모두 체크해 주세요', true],
   ].filter(Boolean);
   if (problems.length) { problems.forEach(p => showError(...p)); return; }
@@ -1267,7 +1268,7 @@ async function submitRegisterCard() {
   try {
     const res = await api('/api/register', {
       method: 'POST',
-      body: JSON.stringify({ name, phone, emergency_contact, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
+      body: JSON.stringify({ name, phone, emergency_contact, emergency_relation, product_id: state.regProductId, memo, privacy_agreed, liability_agreed }),
     });
     state.trialResult = null;
     storeSet(studioKey('goyo_trial'), null);
@@ -1327,7 +1328,11 @@ function renderRegisterView() {
       <label>불편한 부위 / 주의 사항</label>
       <div class="chip-row">${syms.map(sym => `<button type="button" class="chip ${state.regSymptoms.has(sym) ? 'active' : ''}" onclick="toggleRegSym('${sym}')">${sym}</button>`).join('')}</div>
       <textarea id="regMemo" rows="2" maxlength="240" placeholder="기타 강사님께 알릴 내용을 적어 주세요."></textarea>
-      <label>비상 연락처 (선택)</label><input id="regEmergency" maxlength="60" placeholder="예: 가족 010-0000-0000" />
+      <label>비상 연락처 (선택)</label>
+      <div id="regEmergencyRow" class="row" style="gap:8px;">
+        <input id="regEmergencyRelation" maxlength="20" placeholder="관계 (예: 어머니)" style="flex:1;" />
+        <input id="regEmergency" placeholder="010-0000-0000" type="tel" inputmode="numeric" maxlength="13" oninput="phoneInput(this,event)" style="flex:2;" />
+      </div>
       <label class="chk"><input id="regPrivacy" type="checkbox" />[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의</label>
       <label class="chk"><input id="regLiability" type="checkbox" />[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의</label>
       <button id="regSubmit" class="btn primary block" style="margin-top:12px;" onclick="submitRegisterCard()">등록 카드 제출하기</button>
@@ -2004,6 +2009,7 @@ function renderMembersTab() {
             </div>
             ${m.last_renewal ? `<div class="tiny" style="color:var(--ok-tx);">최근 재등록: ${esc(m.last_renewal.confirmed_at?.slice(0,10))} (${esc(m.last_renewal.pass_title)})</div>` : ''}
             ${m.memo ? `<div class="tiny" style="color:var(--sage); margin-top:2px;">${esc(m.memo)}</div>` : ''}
+            ${m.emergency_contact ? `<div class="tiny" style="margin-top:2px;">비상 연락처 ${esc([m.emergency_relation, fmtPhone(m.emergency_contact)].filter(Boolean).join(' '))}</div>` : ''}
           </div>
           <span class="badge ${bCls}">${m.status.dormant ? '휴면' : esc(m.status.label)}</span>
         </div>

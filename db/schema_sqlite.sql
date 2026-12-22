@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS members (
     phone_last4       TEXT NOT NULL,
     memo              TEXT DEFAULT '',
     emergency_contact TEXT DEFAULT '',
+    emergency_relation TEXT NOT NULL DEFAULT '',
     preferred_pass    TEXT DEFAULT '',
     preferred_product_id INTEGER,                   -- 등록 카드에서 고른 판매 상품 (고르지 않으면 NULL)
     register_paid_at  TEXT,                         -- 등록 카드 입금 확인 요청 시각. 승인 뒤에도 남는 이력이며 재등록은 renewal_requests가 따로 맡는다
