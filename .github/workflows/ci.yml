@@ -28,6 +28,9 @@ jobs:
       - name: Python 문법 검증
         working-directory: backend
         run: python -m py_compile app.py database.py seed.py manage.py smoke.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
       - name: 프런트엔드 문법 검증
         run: node --check frontend/app.js
       - name: 통합 스모크
