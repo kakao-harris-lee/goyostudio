@@ -325,6 +325,18 @@ export type PaymentKind = 'REGISTER' | 'RENEWAL' | 'EXTEND' | 'TRIAL' | 'REFUND'
 export type ItemHistory =
   | {
       month: string;
+      kind: 'cancellations';
+      items: {
+        member_name: string;
+        session_date: string;
+        class_title: string;
+        checked_at: string;
+        count_restored: number;
+        cancelled_at: string;
+      }[];
+    }
+  | {
+      month: string;
       kind: 'payments';
       items: {
         member_name: string;

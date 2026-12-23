@@ -71,11 +71,11 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
-| `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). |
+| `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
 | `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). 비우면 직접 실행할 때는 0, compose에서는 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. 1 이상은 `GOYO_ENV=production`이어야 뜹니다. `deploy` 구성은 프록시가 하나라 2를 쓰지 않습니다. |
 | `GOYO_JOBS_AT` | 매일 작업 시각, 한국 시각 `HH:MM`(기본 `04:30`). 형식이 틀리면 `jobs`가 오류를 남기고 종료를 되풀이합니다. |
-| `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). |
-| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`. `deploy` 구성에서는 `www` 없이 적습니다. `www`를 넣으면 프록시와 앱이 서로 넘깁니다). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
+| `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). 넘김(3xx)은 따라가지 않습니다. |
+| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`. `deploy` 구성에서는 `www` 없이 적습니다. `www`를 넣으면 프록시와 앱이 서로 넘깁니다). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(호스트는 영문·숫자·하이픈·점이며 IPv6 주소는 받지 않음. 경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
 | `GOYO_KAKAO_CLIENT_ID`·`GOYO_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. ID와 SECRET이 둘 다 있는 제공자만 켜지고, 하나만 있거나 키가 있는데 Authlib이 없으면 기동을 거부합니다(네이버·구글도 같음). 카카오 콘솔의 클라이언트 시크릿을 켜야 합니다. |
 | `GOYO_NAVER_CLIENT_ID`·`GOYO_NAVER_CLIENT_SECRET` | 네이버 로그인 키. |
 | `GOYO_GOOGLE_CLIENT_ID`·`GOYO_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. |
@@ -97,24 +97,24 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음
    - 접속 IP: PC에서 `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429일 때, 다른 회선의 휴대폰(와이파이 끔)에서는 스튜디오 검색이 돼야 합니다. 휴대폰도 막히면 앱이 접속자 IP를 못 보는 것입니다.
 
-- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 뺍니다.
+- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 빼고 `error` 항목의 IPv4 주소를 가립니다. 로그 문구(`msg`)는 거르지 못하고, 주소 가림은 실서버의 로그에서 아직 확인하지 못했습니다.
 - 접속 IP는 `app`의 포트가 서버 자신에만 열려 있다는 전제에서 믿을 수 있습니다. 프록시를 거치지 않는 요청은 `X-Forwarded-For`를 꾸밀 수 있습니다.
 - Cloudflare를 쓰면 DNS 전용(프록시 끔)으로 둡니다. Cloudflare 프록시를 켜면 이 구성 그대로는 접속자 IP가 아니라 Cloudflare 주소로 요청 제한이 묶입니다.
-- 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
+- 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. 전에 뜨던 설정이 거절될 수 있습니다: `GOYO_DOMAIN`이 있는데 `GOYO_ENV`가 `production`이 아닌 값이거나 `GOYO_BASE_URL`이 IPv6 리터럴이면 앱이 시작하지 않습니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
 - 내릴 때는 `docker compose --profile deploy down`입니다.
 
-**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있으면(직접 실행한 것 포함) 백업은 건너뜁니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
+**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있고 온전하면(직접 실행한 것 포함) 백업은 건너뜁니다. 비었거나 손상됐거나 열 수 없는 파일이면 새로 뜨고, 그 파일은 지우지 않습니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
 
 `jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
-- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
+- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
 - 수강생 QR 출석: `http://localhost:8000/<스튜디오 코드>/`
 - **1회 체험 신청:** `http://localhost:8000/<스튜디오 코드>/trial`
 - 신규 회원 등록 카드: `http://localhost:8000/<스튜디오 코드>/register`
 - 이용약관·개인정보 처리방침: `http://localhost:8000/terms`, `http://localhost:8000/privacy` (스튜디오 코드 없이 열립니다. 대문자나 끝 슬래시가 붙은 주소는 301로 넘깁니다)
 - 강사 관리 대시보드: `http://localhost:8000/<스튜디오 코드>/admin` (데모가 아니면 이메일+비밀번호 로그인)
-- 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
+- 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 소개 화면에도 `noindex`가 붙습니다. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
 ### 스키마를 바꿀 때
 1. `db/schema_sqlite.sql`(새 DB가 쓰는 최신 모양)을 고칩니다.
@@ -137,7 +137,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 자동으로 지우지 않으므로 새 버전이 정상인 것을 확인하면 지웁니다.
 - DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
 
-이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다. 버전 2 이미지로 되돌리면 0003이 더한 동의 기록도 사라지고, 옛 `purge`는 되살아난 1년 지난 체험 신청을 지우지 않습니다.
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 이미지의 버전은 그 커밋의 `db/migrations`에서 가장 큰 번호입니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다. 버전 2 이미지로 되돌리면 0003이 더한 동의 기록도 사라지고, 옛 `purge`는 되살아난 1년 지난 체험 신청을 지우지 않습니다.
 
 1. `docker compose stop app`
 2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
@@ -151,7 +151,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다.
 - 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
 - 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
-- 동의 기록을 위해 `0003_consent.sql`이 `members`·`trial_bookings`에 `health_agreed`(건강 정보 선택 동의), `agreed_at`, `legal_version`을, `studios`에 `terms_agreed_at`, `legal_version`을 더했습니다(옛 행과 데모·시드는 빈 값). `POST /api/studios`는 `terms_agreed: true`가 필수입니다(불리언 `true`가 아니면 400, `social: true`일 때도 같음). `POST /api/register`·`POST /api/trials`는 `health_agreed`(선택, 기본 `false`, 불리언이 아니면 400)를 받고, `memo`가 비어 있지 않은데 `health_agreed`가 `true`가 아니면 400입니다(공백뿐인 메모는 빈 값). 강사의 `POST /api/members`·`PUT /api/members/<id>`에는 이 검사가 없습니다. `POST /api/trials/<id>/convert`는 체험의 동의 기록을 회원에게 옮깁니다. 새 열은 강사 응답의 `studio` 객체(`terms_agreed_at`·`legal_version`), 강사용 회원 객체(`health_agreed`), 강사용 체험 객체(대시보드의 `trial_bookings`와 강사 처리 응답의 `booking`: `health_agreed`·`agreed_at`·`legal_version`), 백업 JSON에만 실리고 로그인 없는 응답에는 없습니다. 약관 판(`LEGAL_VERSION`)은 `web/src/legal/documents.ts`와 `backend/app.py`가 같아야 하고 스모크가 확인합니다. 이 변경부터 `manage.py purge`가 체험일부터 1년 지난 체험 신청을 상태와 관계없이 지우고(되돌릴 수 없음, 결제 줄은 자기 1년 규칙), `DELETE /api/members/<id>`는 그 회원으로 이어진 체험 신청도 지웁니다. 배포 전에 열어 둔 옛 화면은 새로 고치기 전까지 개설과 메모를 적은 등록·체험 신청이 400입니다.
+- 동의 기록을 위해 `0003_consent.sql`이 `members`·`trial_bookings`에 `health_agreed`(건강 정보 선택 동의), `agreed_at`, `legal_version`을, `studios`에 `terms_agreed_at`, `legal_version`을 더했습니다(옛 행과 데모·시드는 빈 값). `POST /api/studios`는 `terms_agreed: true`가 필수입니다(불리언 `true`가 아니면 400, `social: true`일 때도 같음). `POST /api/register`·`POST /api/trials`는 `health_agreed`(선택, 기본 `false`, 불리언이 아니면 400)를 받고, `memo`가 비어 있지 않은데 `health_agreed`가 `true`가 아니면 400입니다(공백뿐인 메모는 빈 값). 강사의 `POST /api/members`·`PUT /api/members/<id>`에는 이 검사가 없습니다. `POST /api/trials/<id>/convert`는 체험의 동의 기록을 회원에게 옮기고, 결제 상태가 입금 보고·환불 필요이면 409입니다(이전에는 API로 부르면 전환됐습니다). 강사의 `DELETE /api/trials/<id>`가 새로 생겼습니다(조건은 아래 API 표). 새 열은 강사 응답의 `studio` 객체(`terms_agreed_at`·`legal_version`), 강사용 회원 객체(`health_agreed`), 강사용 체험 객체(대시보드의 `trial_bookings`와 강사 처리 응답의 `booking`: `health_agreed`·`agreed_at`·`legal_version`), 백업 JSON에만 실리고 로그인 없는 응답에는 없습니다. 약관 판(`LEGAL_VERSION`)은 `web/src/legal/documents.ts`와 `backend/app.py`가 같아야 하고 스모크가 확인합니다. 이 변경부터 `manage.py purge`가 체험일부터 1년 지난 체험 신청을 상태와 관계없이 지우고(되돌릴 수 없음, 결제 줄은 자기 1년 규칙), `DELETE /api/members/<id>`는 그 회원으로 이어진 체험 신청도 지웁니다. 배포 전에 열어 둔 옛 화면은 새로 고치기 전까지 개설과 메모를 적은 등록·체험 신청이 400입니다.
 - 소셜 로그인을 위해 `studio_social_links`(제공자 이름과 고유 ID만 저장, `0002_social_links.sql`) 테이블이 추가됐습니다. 토큰·프로필·이메일은 저장하지 않고, 스튜디오를 지우면 함께 지워집니다.
 - 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)을 필수로, `verify_channels`(`https://` 링크 배열, 링크마다 300자 이하, 최대 6개)를 선택으로 받아 `studios.verify_channel`에 줄바꿈으로 구분해 저장합니다.
 - 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.

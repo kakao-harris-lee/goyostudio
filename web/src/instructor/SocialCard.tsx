@@ -68,7 +68,10 @@ export function SocialCard({ code, status, reload }: Props) {
     if (result === 'linked') notify(`${account}을 연결했어요.`);
     else if (result === 'cancelled') notify('계정 연결을 취소했어요.');
     else if (result === 'taken') showError(`이 ${account}은 다른 스튜디오에 연결돼 있어요.`);
-    else if (result === 'failed') showError(`${account}을 연결하지 못했어요. 다시 해 주세요.`);
+    else if (result === 'failed') {
+      // 로그인한 채 소셜 로그인이 어긋나도 이 화면으로 돌아온다
+      showError('소셜 로그인을 마치지 못했어요. 다시 시도해 주세요.');
+    }
   }, [notify, showError]);
 
   const unlink = (provider: Provider) =>
@@ -94,7 +97,17 @@ export function SocialCard({ code, status, reload }: Props) {
               <ListItem
                 key={provider}
                 label={PROVIDER_NAMES[provider]}
-                description={linked ? `연결됨 · ${dateText(linked.linked_at)}` : '연결 안 됨'}
+                description={
+                  linked
+                    ? [
+                        '연결됨',
+                        dateText(linked.linked_at),
+                        !status.providers.includes(provider) && '지금은 로그인에 쓸 수 없어요',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : '연결 안 됨'
+                }
                 endContent={
                   linked ? (
                     <Button label="연결 끊기" isDisabled={busy} onClick={() => setUnlinking(provider)} />

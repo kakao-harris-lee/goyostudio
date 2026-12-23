@@ -83,7 +83,6 @@ jobs:
           GOYO_DOMAIN: goyo.test
           GOYO_BASE_URL: https://goyo.test
           GOYO_CADDY_TLS: tls internal
-          GOYO_ENV: production
           GOYO_SECRET_KEY: ci-only-not-a-secret
           GOYO_HTTP_PORT: "8080"
           GOYO_HTTPS_PORT: "8443"
@@ -97,16 +96,17 @@ jobs:
           grep -qi '^cache-control: no-store' headers.txt
           req -f https://goyo.test/goyo-jeju/trial | grep -q 'og:title'
           test "$(req -o /dev/null -w '%{http_code} %{redirect_url}' http://goyo.test/goyo-jeju/)" = "308 https://goyo.test/goyo-jeju/"
-          test "$(req -o /dev/null -w '%{http_code} %{redirect_url}' https://www.goyo.test/goyo-jeju/)" = "301 https://goyo.test/goyo-jeju/"
+          test "$(req -D www.txt -o /dev/null -w '%{http_code} %{redirect_url}' https://www.goyo.test/goyo-jeju/)" = "301 https://goyo.test/goyo-jeju/"
+          grep -qi '^strict-transport-security: max-age=31536000' www.txt
           req -f -D signup.txt -o /dev/null -H 'Content-Type: application/json' https://goyo.test/api/studios \
             -d '{"name":"CI","code":"ci-yoga","password":"ci-only-pass-1234","owner_email":"ci@example.com","owner_phone":"010-0000-0000","verify_channels":["https://example.com/ci"],"terms_agreed":true}'
           grep -i '^set-cookie: session=' signup.txt | grep -qi '; secure'
           docker compose stop app
-          test "$(req -D down.txt -o /dev/null -w '%{http_code}' 'https://goyo.test/goyo-jeju/?code=ci-secret')" = 502
+          test "$(req -D down.txt -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.77' 'https://goyo.test/goyo-jeju/?code=ci-secret')" = 502
           grep -qi '^strict-transport-security: max-age=31536000' down.txt
           docker compose --profile deploy logs proxy > proxy.log
           grep -q 'http.log.error' proxy.log
-          if grep -q ci-secret proxy.log; then exit 1; fi
+          if grep -qE 'ci-secret|203\.0\.113\.77' proxy.log; then exit 1; fi
       - name: jobs 컨테이너의 백업·정리
         run: |
           out=$(docker compose --profile deploy exec -T jobs python manage.py backup /data/backups)

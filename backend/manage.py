@@ -219,6 +219,18 @@ def is_intact(conn):
         return False
 
 
+def is_good_copy(path):
+    # 열지 못하는 파일 하나로 매일 작업이 죽으면 그날 정리도 돌지 않는다
+    try:
+        copy = sqlite3.connect(path)
+        try:
+            return is_intact(copy) and has_studios(copy)
+        finally:
+            copy.close()
+    except sqlite3.Error:
+        return False
+
+
 def backup(folder, keep):
     if keep < 1:
         print("--keep은 1 이상이어야 해요.", file=sys.stderr)
@@ -234,10 +246,7 @@ def backup(folder, keep):
     path = os.path.join(folder, f"goyo-{now_kst():%Y%m%d-%H%M%S}.db")
     copy_db(conn, path)
     conn.close()
-    copy = sqlite3.connect(path)
-    intact = is_intact(copy)
-    copy.close()
-    if not intact:
+    if not is_good_copy(path):
         os.remove(path)
         print("백업 사본이 손상돼 지웠어요. 원본 DB를 확인해 주세요.", file=sys.stderr)
         return 1
@@ -304,10 +313,16 @@ def restore(path, confirmed):
                 if os.path.exists(database.DB_PATH + suffix):
                     os.remove(database.DB_PATH + suffix)
         # 이번에 생긴 사본은 복원하려던 파일의 내용이라, 파기한 기록이 든 채 적용 전 백업으로 남는다
-        reason = str(e)
+        removed = set()
         for copy in migration_copies() - earlier_copies:
             os.remove(copy)
-            reason = reason.replace(f" 마이그레이션 전 백업: {copy}", " 이번 시도에서 만든 사전 백업은 지웠어요.")
+            removed.add(os.path.normpath(copy))
+        # glob이 돌려주는 경로는 메시지의 경로와 '//' 같은 표기가 다를 수 있다
+        reason = re.sub(
+            r" 마이그레이션 전 백업: (.+)",
+            lambda m: " 이번 시도에서 만든 사전 백업은 지웠어요." if os.path.normpath(m[1]) in removed else m[0],
+            str(e),
+        )
         print(f"복원한 파일을 지금 버전으로 올리지 못해 DB를 복원 전으로 되돌렸어요. 원인: {reason} ({e.__cause__ or type(e).__name__})", file=sys.stderr)
         return 1
     kept = f" 복원 전 DB: {before}" if exists else ""
@@ -370,7 +385,7 @@ def daily_tick(at, now, sleep=time.sleep):
     if now.time() < at or (done and done <= now and done.date() == now.date()):
         return False
     # 실패한 날의 재시작마다 백업을 새로 뜨면 옛 백업이 밀려난다
-    backed_up = bool(glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db")))
+    backed_up = any(map(is_good_copy, glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db"))))
     backed_up = backed_up or succeeded(lambda: backup(data_path("backups"), BACKUP_KEEP))
     purged = succeeded(purge)
     for _ in range(PURGE_RETRIES):
