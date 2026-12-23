@@ -11,9 +11,9 @@ export class ApiError extends Error {
   }
 }
 
-let authRequiredListener: (message: string) => void = () => {};
+let authRequiredListener: (message: string, studio: string) => void = () => {};
 
-export function onAuthRequired(listener: (message: string) => void) {
+export function onAuthRequired(listener: (message: string, studio: string) => void) {
   authRequiredListener = listener;
 }
 
@@ -25,7 +25,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
-      authRequiredListener(data.error);
+      authRequiredListener(data.error, studio);
       // 안내는 리스너가 맡으므로 호출부가 같은 문구를 다시 띄우지 않게 메시지를 비운다
       throw new ApiError('', res.status, data.code);
     }

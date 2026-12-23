@@ -7,9 +7,9 @@ import type { ReactNode } from 'react';
 import { navigate, type Mode } from '../lib/route';
 import { BrandButton } from '../shared/BrandButton';
 
-type Props = { studioName?: string; mode: Mode; children: ReactNode };
+type Props = { studioName?: string; mode: Mode; isInstructor?: boolean; children: ReactNode };
 
-export function StudentFrame({ studioName, mode, children }: Props) {
+export function StudentFrame({ studioName, mode, isInstructor, children }: Props) {
   return (
     <AppShell height="auto" mobileNav={false} variant="wash">
       <Layout
@@ -27,6 +27,7 @@ export function StudentFrame({ studioName, mode, children }: Props) {
                   <Tab value="qr" label="출석" />
                   <Tab value="trial" label="체험" />
                   <Tab value="register" label="등록" />
+                  {isInstructor && <Tab value="admin" label="강사" />}
                 </TabList>
               )}
             </VStack>

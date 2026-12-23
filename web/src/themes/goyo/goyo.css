@@ -664,6 +664,7 @@
 
   .astryx-toggle-button {
     box-shadow: inset 0 0 0 var(--border-width) var(--color-border-emphasized);
+    min-width: var(--size-element-md);
   }
 
   .astryx-toggle-button[data-is-pressed="true"] {

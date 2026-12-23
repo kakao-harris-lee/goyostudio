@@ -543,7 +543,8 @@ export const goyoTheme = {
     },
     "toggle-button": {
       "base": {
-        "boxShadow": "inset 0 0 0 var(--border-width) var(--color-border-emphasized)"
+        "boxShadow": "inset 0 0 0 var(--border-width) var(--color-border-emphasized)",
+        "minWidth": "var(--size-element-md)"
       },
       "isPressed:true": {
         "backgroundColor": "var(--color-accent)",

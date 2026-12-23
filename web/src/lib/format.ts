@@ -28,3 +28,14 @@ export function isPhone(value: string) {
 }
 
 export const WEEKDAYS = ['', '월', '화', '수', '목', '금', '토', '일'];
+
+export function wdText(csv: string) {
+  const days = csv
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter(Boolean)
+    .sort((a, b) => a - b);
+  if (days.join(',') === '1,2,3,4,5,6') return '매일(월~토)';
+  if (days.join(',') === '1,2,3,4,5') return '평일(월~금)';
+  return days.map((n) => WEEKDAYS[n] || '').join('·');
+}

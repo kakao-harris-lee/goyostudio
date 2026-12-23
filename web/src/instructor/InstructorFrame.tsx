@@ -46,6 +46,7 @@ export function InstructorFrame({ studioName, tab, children }: Props) {
     >
       <Layout
         padding={4}
+        contentWidth={912}
         header={
           isWide ? undefined : (
             <LayoutHeader hasDivider>

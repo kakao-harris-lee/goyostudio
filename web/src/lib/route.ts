@@ -21,8 +21,12 @@ function parseRoute(search: string): Route {
 
 export const readRoute = () => parseRoute(location.search);
 
+// 강사 화면 밖의 주소에는 tab이 없어서, 돌아올 때 쓸 값을 따로 들고 있는다
+let lastTab = readRoute().tab;
+
 export function navigate(next: Partial<Route>, replace = false) {
-  const { mode, studio, tab } = { ...readRoute(), ...next };
+  const current = readRoute();
+  const { mode, studio, tab } = { ...current, tab: current.mode === 'admin' ? current.tab : lastTab, ...next };
   const params = new URLSearchParams(location.search);
   if (studio) {
     params.set('mode', mode);
@@ -31,11 +35,13 @@ export function navigate(next: Partial<Route>, replace = false) {
     params.delete('mode');
     params.delete('studio');
   }
-  if (studio && mode === 'admin') params.set('tab', tab);
-  else params.delete('tab');
+  if (studio && mode === 'admin') {
+    params.set('tab', tab);
+    lastTab = tab;
+  } else params.delete('tab');
   const url = params.size ? `?${params}` : location.pathname;
   const unchanged = url === (location.search || location.pathname);
-  if (replace || unchanged) history.replaceState(history.state, '', url);
+  if (replace || unchanged) history.replaceState(history.state?.login ? null : history.state, '', url);
   else history.pushState({ fromHome: !readRoute().studio }, '', url);
   dispatchEvent(new PopStateEvent('popstate'));
 }
@@ -48,6 +54,14 @@ export function openStudioAbout(studio: string) {
   navigate({ studio, mode: 'about' });
   introCheck = true;
 }
+
+// 로그인 화면은 주소를 바꾸지 않고 덮어 열되 뒤로 가기로 닫혀야 한다
+export function openLogin() {
+  history.pushState({ login: true }, '', location.pathname + location.search);
+  dispatchEvent(new PopStateEvent('popstate'));
+}
+
+export const useLoginOpened = () => useSyncExternalStore(subscribe, () => !!history.state?.login);
 
 export function showHome() {
   storeSet(LAST_STUDIO_KEY, null);
@@ -64,7 +78,9 @@ export function leaveFailedStudio(forgetLast: boolean) {
 // navigate가 직접 쏘는 popstate(isTrusted=false)와 달리 뒤로 가기로 온 홈은 새로고침 때 자동 진입하지 않아야 한다
 addEventListener('popstate', (e) => {
   introCheck = false;
-  if (e.isTrusted && !readRoute().studio) storeSet(LAST_STUDIO_KEY, null);
+  const route = readRoute();
+  if (route.mode === 'admin') lastTab = route.tab;
+  if (e.isTrusted && !route.studio) storeSet(LAST_STUDIO_KEY, null);
 });
 
 function subscribe(onChange: () => void) {

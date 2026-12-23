@@ -54,7 +54,10 @@ export const goyoTheme = defineTheme({
       'variant:secondary': { backgroundColor: sage[100], color: sage[800] },
     },
     'toggle-button': {
-      base: { boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border-emphasized)' },
+      base: {
+        boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border-emphasized)',
+        minWidth: 'var(--size-element-md)',
+      },
       'isPressed:true': { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' },
     },
     tab: {

@@ -13,6 +13,7 @@ export type Studio = {
   is_demo: boolean;
   categories: string;
   phone?: string;
+  status?: 'PENDING' | 'VERIFIED' | 'SUSPENDED';
 };
 
 export type Product = { id: number; title: string; days: number; price: number };
@@ -138,4 +139,47 @@ export type Registration = {
   payment_guide: PaymentInfo | null;
   paid_reported: boolean;
   depositor_name: string;
+};
+
+export type DashboardStudio = Studio & {
+  status: NonNullable<Studio['status']>;
+  closed_dates: string;
+  studio_guide: string;
+  msg_soft: string;
+  msg_plain: string;
+};
+
+export type ClassRow = {
+  id: number;
+  title: string;
+  weekdays: string;
+  start_time: string;
+  duration_min: number;
+  capacity: number;
+  allow_trial: number;
+  trial_price: number;
+  closed_dates: string;
+  one_off_date: string | null;
+  is_active: number;
+};
+
+export type MessageTemplate = { code: string; tone: string; body: string };
+
+export type Dashboard = {
+  today: string;
+  studio: DashboardStudio;
+  classes: ClassRow[];
+  templates: MessageTemplate[];
+  trial_bookings: { class_id: number; target_date: string; status: TrialBooking['status'] }[];
+};
+
+export type ScheduleSession = {
+  date: string;
+  weekday: number;
+  class_id: number;
+  title: string;
+  start_time: string;
+  capacity: number;
+  booked: number;
+  remaining: number;
 };
