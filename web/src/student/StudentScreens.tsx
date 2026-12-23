@@ -1,7 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { navigate, type Mode } from '../lib/route';
 import type { Product, Studio } from '../lib/types';
 import { LegalLinks } from '../shared/LegalLinks';
@@ -22,6 +22,12 @@ export function StudentScreens({ studio, products, isInstructor, mode }: Props) 
   const [checkin, setCheckin] = useState(EMPTY_CHECKIN);
   const [trial, setTrial] = useState(() => initialTrial(studio.code));
   const [register, setRegister] = useState(() => initialRegister(studio.code));
+  // 여럿이 쓰는 기기에서 앞사람의 건강 정보 동의와 증상이 다음 사람에게 보이지 않게 한다
+  useEffect(() => {
+    const cleared = { symptoms: [], healthAgreed: false };
+    setTrial((prev) => ({ ...prev, ...cleared }));
+    setRegister((prev) => ({ ...prev, ...cleared }));
+  }, [mode]);
   return (
     <VStack gap={4}>
       {(mode === 'trial' || mode === 'register') && (
@@ -51,7 +57,7 @@ export function StudentScreens({ studio, products, isInstructor, mode }: Props) 
         )}
       </LoadBoundary>
       {!studio.is_demo && <ReportFooter />}
-      <LegalLinks isNewTab />
+      <LegalLinks />
     </VStack>
   );
 }

@@ -307,7 +307,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
         </VStack>
         <ConsentFields
           privacyLabel="[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의"
-          privacySummary={`${withSubject(studio.name)} 이름·연락처를 수강 관리와 안내에 쓰고, 회원을 삭제할 때까지 보관해요. 결제 이력은 1년 보관해요. 만 14세 이상만 이용할 수 있어요.`}
+          privacySummary={`${withSubject(studio.name)} 이름·연락처·희망 수강권을 수강 관리와 안내에 쓰고, 비상 연락처(선택)는 응급 상황에만 써요. 수강하는 동안 출석·결제 기록과 입금자명이 더해져요. 회원을 삭제할 때까지 보관하고, 결제 이력은 결제일부터 1년 보관해요. 만 14세 이상만 이용할 수 있어요.`}
           value={consent}
           onChange={(value) => {
             setConsent(value);

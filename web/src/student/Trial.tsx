@@ -374,7 +374,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
         />
         <ConsentFields
           privacyLabel="[필수] 체험 예약 및 안내를 위한 개인정보 수집·이용 동의"
-          privacySummary={`${withSubject(studio.name)} 이름·연락처를 체험 예약과 안내에 쓰고, 체험일부터 1년 뒤에 지워요. 만 14세 이상만 이용할 수 있어요.`}
+          privacySummary={`${withSubject(studio.name)} 이름·연락처·신청한 수업·입금자명을 체험 예약과 안내에 쓰고, 체험일부터 1년 뒤에 지워요. 결제 이력은 결제일부터 1년 보관하고, 본 등록으로 이어지면 회원 정보로 남아요. 만 14세 이상만 이용할 수 있어요.`}
           value={consent}
           onChange={(value) => {
             setConsent(value);

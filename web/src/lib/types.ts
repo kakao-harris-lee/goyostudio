@@ -196,6 +196,7 @@ export type InstructorMember = {
   register_depositor: string;
   preferred_pass: string;
   memo: string;
+  health_agreed: boolean;
   emergency_contact: string;
   emergency_relation: string;
   last_renewal: { confirmed_at: string | null; pass_title: string } | null;
@@ -339,6 +340,7 @@ export type ItemHistory =
       month: string;
       kind: 'trials';
       items: {
+        id: number;
         name: string;
         target_date: string;
         start_time: string;

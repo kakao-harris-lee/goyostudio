@@ -1,3 +1,4 @@
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -26,6 +27,7 @@ import { MEMBER_FILTERS } from './memberGroups';
 import { PAID_KIND_LABELS, PaySummaryCard } from './PaySummaryCard';
 import { useInstructorToast } from './toasts';
 import { TRIAL_STATUS_COLORS } from './TrialCard';
+import { useAction } from './useAction';
 import { useShare } from './useShare';
 
 const KINDS = { attendance: '출석', payments: '결제', trials: '체험', contacts: '메시지' };
@@ -124,6 +126,11 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
     load();
   }, [load, visit]);
 
+  const reloadAll = async () => {
+    await reload();
+    await latestLoad.current();
+  };
+
   const shownMonth = loaded?.month ?? month;
   const shownKind = loaded?.kind ?? kind;
 
@@ -176,20 +183,17 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
           onFilter={setFilter}
           query={query}
           onQuery={setQuery}
-          reload={async () => {
-            await reload();
-            await latestLoad.current();
-          }}
+          reload={reloadAll}
         />
       ) : (
-        <Items history={loaded} />
+        <Items code={code} history={loaded} reload={reloadAll} />
       )}
     </VStack>
   );
 }
 
-function Items({ history }: { history: ItemHistory }) {
-  const rows: { name: string; when: string; detail: string; end?: ReactNode }[] =
+function Items({ code, history, reload }: { code: string; history: ItemHistory; reload: () => Promise<void> }) {
+  const rows: { id?: number; name: string; when: string; detail: string; end?: ReactNode }[] =
     history.kind === 'payments'
       ? history.items.map((i) => ({
           name: i.member_name,
@@ -210,10 +214,11 @@ function Items({ history }: { history: ItemHistory }) {
         }))
       : history.kind === 'trials'
         ? history.items.map((i) => ({
+            id: i.id,
             name: i.name,
             when: `${dateText(i.target_date)} ${i.start_time}`,
             detail: `${i.class_title} · ${won(i.price)} · ${TRIAL_PAY_LABELS[i.payment_status] || i.payment_status}`,
-            end: <Token label={TRIAL_STATUS_LABELS[i.status] || i.status} color={TRIAL_STATUS_COLORS[i.status]} />,
+            end: <TrialEnd code={code} trial={i} reload={reload} />,
           }))
         : history.items.map((i) => ({
             name: i.member_name,
@@ -235,7 +240,7 @@ function Items({ history }: { history: ItemHistory }) {
       <List hasDividers>
         {rows.map((row, i) => (
           <ListItem
-            key={i}
+            key={row.id ?? i}
             label={<RowTitle name={row.name} when={row.when} />}
             description={
               <Text type="supporting" color="secondary">
@@ -247,6 +252,52 @@ function Items({ history }: { history: ItemHistory }) {
         ))}
       </List>
     </Card>
+  );
+}
+
+type TrialEndProps = {
+  code: string;
+  trial: Extract<ItemHistory, { kind: 'trials' }>['items'][number];
+  reload: () => Promise<void>;
+};
+
+function TrialEnd({ code, trial: t, reload }: TrialEndProps) {
+  const { notify } = useInstructorToast();
+  const attempt = useAction();
+  const [busy, run] = useBusy(`trial-delete:${code}:${t.id}`);
+  const [confirming, setConfirming] = useState(false);
+  const isOpenTrial =
+    ['REQUESTED', 'CONFIRMED'].includes(t.status) || ['PAID_REPORTED', 'REFUND_NEEDED'].includes(t.payment_status);
+  const remove = () =>
+    run(async () => {
+      await attempt(async () => {
+        await api(`/api/trials/${t.id}`, { method: 'DELETE' });
+        notify(`${t.name}님 체험 신청을 삭제했어요.`);
+      });
+      await reload();
+    });
+
+  return (
+    <VStack gap={1} align="end">
+      <Token label={TRIAL_STATUS_LABELS[t.status] || t.status} color={TRIAL_STATUS_COLORS[t.status]} />
+      {!isOpenTrial && (
+        <Button label={`${t.name} 체험 신청 삭제`} variant="ghost" isLoading={busy} onClick={() => setConfirming(true)}>
+          삭제
+        </Button>
+      )}
+      <AlertDialog
+        isOpen={confirming}
+        onOpenChange={setConfirming}
+        title={`${t.name}님 체험 신청을 삭제할까요?`}
+        description="되돌릴 수 없어요. 결제 기록은 남아요."
+        cancelLabel="닫기"
+        actionLabel="삭제"
+        onAction={() => {
+          setConfirming(false);
+          remove();
+        }}
+      />
+    </VStack>
   );
 }
 

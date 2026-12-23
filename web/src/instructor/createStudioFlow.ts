@@ -107,7 +107,7 @@ export const createStudioFlow = (
       consent: {
         label: '[필수] 이용약관과 개인정보 처리방침에 동의해요',
         description: '수강생 개인정보를 스튜디오가 받고 고요 스튜디오에 보관을 맡기는 내용이 들어 있어요.',
-        below: createElement(LegalLinks, { isNewTab: true }),
+        below: createElement(LegalLinks),
       },
       check: (v) => (v ? '' : '이용약관과 개인정보 처리방침에 동의해 주세요.'),
     },

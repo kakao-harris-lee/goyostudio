@@ -7,6 +7,7 @@ export type Step = {
   title: string;
   label?: string;
   hint?: string;
+  note?: string;
   kind: 'text' | 'email' | 'password' | 'tel' | 'textarea' | 'date' | 'number' | 'choice' | 'multi' | 'preset' | 'consent';
   input?: 'text' | 'number' | 'date' | 'time';
   num?: boolean;

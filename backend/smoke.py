@@ -1986,7 +1986,7 @@ def consent_check():
           query("SELECT health_agreed, agreed_at, legal_version FROM members WHERE id=?", converted) == original and original[0][0] == 1, original)
 
     old = (today_kst() - timedelta(days=366)).isoformat()
-    recent = (today_kst() - timedelta(days=364)).isoformat()
+    recent = (today_kst() - timedelta(days=365)).isoformat()
     other = trial("010-3131-0005")[1]["booking"]["id"]
     query("UPDATE trial_bookings SET target_date=? WHERE id=?", old, tid)
     query("UPDATE trial_bookings SET target_date=? WHERE id=?", recent, other)
@@ -1997,6 +1997,32 @@ def consent_check():
           and query("SELECT member_id, kind FROM payments WHERE trial_booking_id=? ORDER BY id", tid) == [(None, "TRIAL"), (converted, "REGISTER")]
           and query("SELECT registered_via FROM members WHERE id=?", converted) == [("TRIAL_CONVERT",)]
           and not query("PRAGMA foreign_key_check"), (status, out))
+
+    members = {m["id"]: m for m in call(owner, "GET", "/api/members", "agree-a")[1]}
+    check("강사의 회원 응답에는 health_agreed가 불리언으로 실린다(수강생 응답에는 없음)",
+          members[converted].get("health_agreed") is True and {m.get("health_agreed") for m in members.values()} == {True, False}, members)
+
+    drop = lambda client, code, trial_id: call(client, "DELETE", f"/api/trials/{trial_id}", code)[0]
+    gone = trial("010-3131-0006", memo="무릎", health_agreed=True)[1]["booking"]["id"]
+    stranger, _, _ = create_studio("agree-b", "다른 곳")
+    opened = drop(owner, "agree-a", gone)
+    call(owner, "POST", f"/api/trials/{gone}/decision", "agree-a", {"decision": "REJECTED"})
+    foreign = drop(stranger, "agree-b", gone)
+    removed = drop(owner, "agree-a", gone)
+    check("체험 신청 삭제: 진행 중이면 409, 다른 스튜디오는 404, 처리가 끝난 신청은 200",
+          (opened, foreign, removed) == (409, 404, 200) and not query("SELECT 1 FROM trial_bookings WHERE id=?", gone), (opened, foreign, removed))
+
+    linked = trial("010-3131-0007", memo="허리", health_agreed=True)[1]["booking"]["id"]
+    call(owner, "POST", f"/api/trials/{linked}/decision", "agree-a", {"decision": "CONFIRMED"})
+    member_id = call(owner, "POST", f"/api/trials/{linked}/convert", "agree-a", {"product_id": pid, "payment_method": "CARD"})[1]["member"]["id"]
+    deleted = call(owner, "DELETE", f"/api/members/{member_id}", "agree-a")[0]
+    check("회원 삭제는 연결된 체험 신청도 지우고 결제 줄은 남긴다",
+          deleted == 200 and not query("SELECT 1 FROM trial_bookings WHERE id=?", linked)
+          and query("SELECT kind FROM payments WHERE trial_booking_id=? ORDER BY id", linked) == [("TRIAL",), ("REGISTER",)], deleted)
+
+    moved = [(r.status_code, r.headers.get("Location")) for r in (anon.get(path) for path in ("/Terms", "/terms/", "/Privacy/?a=1"))]
+    check("약관 주소의 대문자·끝 슬래시는 /terms·/privacy로 301",
+          moved == [(301, "/terms"), (301, "/terms"), (301, "/privacy?a=1")], moved)
 
 
 def delete_studio_check():

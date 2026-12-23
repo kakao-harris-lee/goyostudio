@@ -6,11 +6,11 @@ const PAGES = [
   ['/privacy', '개인정보 처리방침'],
 ];
 
-export function LegalLinks({ isNewTab }: { isNewTab?: boolean }) {
+export function LegalLinks() {
   return (
     <HStack gap={4} justify="center" wrap="wrap">
       {PAGES.map(([href, label]) => (
-        <Link key={href} href={href} target={isNewTab ? '_blank' : undefined} type="supporting" color="secondary" hasUnderline>
+        <Link key={href} href={href} target="_blank" type="supporting" color="secondary" hasUnderline>
           {label}
         </Link>
       ))}

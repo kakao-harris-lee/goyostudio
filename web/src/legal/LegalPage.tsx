@@ -5,7 +5,6 @@ import { Link } from '@astryxdesign/core/Link';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { LAST_STUDIO_KEY, storeSet } from '../lib/storage';
 import { StudentFrame } from '../student/StudentFrame';
 import { PRIVACY, TERMS } from './documents';
 
@@ -43,15 +42,7 @@ export function LegalPage({ path }: { path: LegalPath }) {
         ))}
         <VStack gap={2} align="center">
           <Link href={other[0]}>{other[1]}</Link>
-          <Button
-            label="처음으로"
-            variant="ghost"
-            onClick={() => {
-              // 마지막 스튜디오가 남아 있으면 홈이 아니라 그 스튜디오가 열린다
-              storeSet(LAST_STUDIO_KEY, null);
-              location.assign('/');
-            }}
-          />
+          <Button label="처음으로" variant="ghost" onClick={() => location.assign('/')} />
         </VStack>
       </VStack>
     </StudentFrame>

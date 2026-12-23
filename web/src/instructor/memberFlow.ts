@@ -186,7 +186,17 @@ export function memberFlow(member: InstructorMember | undefined, onSaved: (messa
     steps: [
       NAME_STEP,
       PHONE_STEP,
-      { key: 'memo', label: '메모', title: '메모를 적어 주세요', kind: 'textarea', maxlength: 300, optional: true },
+      {
+        key: 'memo',
+        label: '메모',
+        title: '메모를 적어 주세요',
+        kind: 'textarea',
+        maxlength: 300,
+        optional: true,
+        note: member.health_agreed
+          ? '건강 정보 수집에 동의한 회원이에요.'
+          : '건강 정보 동의를 받지 않은 회원이에요. 건강 정보는 본인 동의를 받은 뒤에 적어 주세요.',
+      },
       ...(pass ? [endStep] : []),
       ...(total !== null ? [remainingStep] : []),
     ],

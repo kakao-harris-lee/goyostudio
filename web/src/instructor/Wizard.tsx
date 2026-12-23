@@ -342,6 +342,11 @@ function StepBody(props: StepProps) {
           onChange={commit}
         />
       )}
+      {step.note && (
+        <Text type="supporting" color="secondary">
+          {step.note}
+        </Text>
+      )}
       <VStack gap={2}>
         <Button label={props.nextLabel} variant="primary" size="lg" isLoading={props.busy} onClick={onNext} />
         {props.canSkip && <Button label="건너뛰기" size="lg" onClick={props.onSkip} />}

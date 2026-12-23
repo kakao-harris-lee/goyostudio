@@ -369,6 +369,7 @@ def get_owned(conn, table, row_id, studio_id):
     return conn.execute(OWNED_ROW_SQL[table], (row_id, studio_id)).fetchone()
 
 
+OPEN_TRIAL_SQL = "(status IN ('REQUESTED', 'CONFIRMED') OR payment_status IN ('PAID_REPORTED', 'REFUND_NEEDED'))"
 PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
 REFUND_MAX = 9_999_999
 
@@ -1021,6 +1022,7 @@ def row_to_member_dict(conn, m, studio):
         "register_depositor": m_dict.get("register_depositor", ""),
         "privacy_agreed": bool(m_dict.get("privacy_agreed", 0)),
         "liability_agreed": bool(m_dict.get("liability_agreed", 0)),
+        "health_agreed": bool(m["health_agreed"]),
         "registered_via": m_dict.get("registered_via", "INSTRUCTOR"),
         "pass": dict(p) if p else None,
         "status": ev,
@@ -1113,13 +1115,16 @@ def serve_legal(page):
 
 @app.route("/<studio:code>")
 def redirect_studio(code):
-    return redirect(with_query(f"/{code.lower()}/"), 301)
+    code = code.lower()
+    return redirect(with_query(f"/{code}" if code in LEGAL_TITLES else f"/{code}/"), 301)
 
 
 @app.route("/<studio:code>/", defaults={"page": "qr"})
 @app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>")
 @app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>/")
 def serve_studio(code, page):
+    if page == "qr" and code.lower() in LEGAL_TITLES:
+        return redirect(with_query(f"/{code.lower()}"), 301)
     canonical = f"/{code.lower()}/" + ("" if page == "qr" else page)
     if request.path != canonical:
         return redirect(with_query(canonical), 301)
@@ -1969,7 +1974,7 @@ def class_detail(class_id):
         lock_for_write(conn)
         expire_unpaid_trials(conn, g.studio["id"])
         open_trial = conn.execute(
-            "SELECT 1 FROM trial_bookings WHERE class_id=? AND (status IN ('REQUESTED', 'CONFIRMED') OR payment_status IN ('PAID_REPORTED', 'REFUND_NEEDED'))",
+            f"SELECT 1 FROM trial_bookings WHERE class_id=? AND {OPEN_TRIAL_SQL}",
             (class_id,),
         ).fetchone()
         if open_trial:
@@ -2667,6 +2672,24 @@ def cancel_trial(trial_id):
     return jsonify({"ok": True, "booking": public_trial(with_expiry(cancelled))})
 
 
+@app.route("/api/trials/<int:trial_id>", methods=["DELETE"])
+@studio_api(instructor=True)
+def delete_trial(trial_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
+    if not get_owned(conn, "trial_bookings", trial_id, g.studio["id"]):
+        conn.close()
+        return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    if conn.execute(f"SELECT 1 FROM trial_bookings WHERE id=? AND {OPEN_TRIAL_SQL}", (trial_id,)).fetchone():
+        conn.close()
+        return jsonify({"error": "진행 중인 체험 신청이에요. 수락·거절·환불을 마친 뒤에 삭제해 주세요."}), 409
+    conn.execute("DELETE FROM trial_bookings WHERE id=?", (trial_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/trials/<int:trial_id>/close", methods=["POST"])
 @studio_api(instructor=True)
 def close_trial(trial_id):
@@ -3093,6 +3116,8 @@ def member_detail(member_id):
         return error_response("찾을 수 없어요.", 404)
 
     if request.method == "DELETE":
+        # 회원을 먼저 지우면 ON DELETE SET NULL로 연결이 끊겨 신청의 이름·연락처·메모가 남는다
+        conn.execute("DELETE FROM trial_bookings WHERE converted_member_id=?", (member_id,))
         conn.execute("DELETE FROM members WHERE id=?", (member_id,))
         conn.commit()
         conn.close()
@@ -3620,7 +3645,7 @@ HISTORY_ITEMS_SQL = {
         FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ? ORDER BY paid_at DESC, id DESC
     """,
     "trials": """
-        SELECT t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
+        SELECT t.id, t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
         FROM trial_bookings t JOIN classes c ON c.id = t.class_id
         WHERE t.studio_id = ? AND substr(t.target_date, 1, 7) = ? ORDER BY t.target_date DESC, c.start_time DESC, t.id DESC
     """,
