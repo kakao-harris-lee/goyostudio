@@ -256,7 +256,17 @@ async function loadRoster() {
 async function loadDashboard() {
   state.dashboard = await api('/api/dashboard');
   await loadRoster().catch(() => { state.roster = null; });
-  state.studio = { ...state.studio, ...state.dashboard.studio, verified: state.dashboard.studio.status === 'VERIFIED' };
+  // state.studio는 수강생 화면도 읽으므로 서버 public_studio와 같은 항목·조건만 담는다
+  const s = state.dashboard.studio;
+  const verified = s.status === 'VERIFIED';
+  state.studio = {
+    code: s.code, name: s.name, instructor_name: s.instructor_name, categories: s.categories, verified,
+    bank_info: verified ? s.bank_info : '', bank_name: verified ? s.bank_name : '',
+    bank_account: verified ? s.bank_account : '', bank_holder: verified ? s.bank_holder : '',
+    toss_link_enabled: !!s.toss_link_enabled, kakaopay_url: verified ? s.kakaopay_url : '',
+    renewal_guide: s.renewal_guide, hold_guide: s.hold_guide, is_demo: s.is_demo,
+    ...(s.phone_public && s.phone ? { phone: s.phone } : {}),
+  };
   setBrand();
 }
 
@@ -3592,7 +3602,7 @@ function render(keepForm = true) {
   if (!state.studio) return;
   const createBtn = state.mode === 'admin' ? ` <button class="btn xs" onclick="showHome(false);openFlow('create')">내 스튜디오 만들기</button>` : '';
   const demoNote = state.studio.is_demo ? `<div class="notice-box" style="margin-bottom:10px;">누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요.${createBtn}</div>` : '';
-  const statusNote = state.mode === 'admin' && STUDIO_STATUS_NOTES[state.studio.status] ? `<div class="notice-box" style="margin-bottom:10px;">${STUDIO_STATUS_NOTES[state.studio.status]}</div>` : '';
+  const statusNote = state.mode === 'admin' && STUDIO_STATUS_NOTES[state.dashboard?.studio.status] ? `<div class="notice-box" style="margin-bottom:10px;">${STUDIO_STATUS_NOTES[state.dashboard?.studio.status]}</div>` : '';
   const paint = html => paintMain(demoNote + statusNote + html + reportFooter(), keepForm);
   if (state.mode === 'admin' && !state.dashboard) paint('<div class="card muted" style="text-align:center;">불러오는 중...</div>');
   else if (state.mode === 'qr') paint(renderQrView());
