@@ -9,3 +9,5 @@ web/dist/
 goyo-*.db*
 goyo-backups/
 backups/
+daily-first-run
+daily-success
