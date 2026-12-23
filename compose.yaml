@@ -1,3 +1,7 @@
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
 services:
   app:
     build: .
@@ -20,6 +24,7 @@ services:
     volumes:
       - data:/data
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 10s
@@ -45,6 +50,7 @@ services:
       app:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
 
   jobs:
     image: ${COMPOSE_PROJECT_NAME}-app
@@ -62,6 +68,7 @@ services:
       app:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ["CMD", "python", "manage.py", "daily", "--check"]
       interval: 30s

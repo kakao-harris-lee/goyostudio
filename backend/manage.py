@@ -385,7 +385,12 @@ def daily_tick(at, now, sleep=time.sleep):
     if now.time() < at or (done and done <= now and done.date() == now.date()):
         return False
     # 실패한 날의 재시작마다 백업을 새로 뜨면 옛 백업이 밀려난다
-    backed_up = any(map(is_good_copy, glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db"))))
+    backed_up = False
+    for path in glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db")):
+        if is_good_copy(path):
+            backed_up = True
+        else:
+            print(f"온전하지 않은 백업 파일이 있어요: {os.path.basename(path)}", file=sys.stderr)
     backed_up = backed_up or succeeded(lambda: backup(data_path("backups"), BACKUP_KEEP))
     purged = succeeded(purge)
     for _ in range(PURGE_RETRIES):
