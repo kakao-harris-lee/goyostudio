@@ -38,7 +38,7 @@ goyo-studio-mvp-v4/
 
 ## 빠른 실행 방법 (로컬 개발)
 
-서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다.
+서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다. 백엔드는 Python 3.11 이상이 필요합니다(마이그레이션이 쓰는 `set_authorizer(None)`).
 
 ```bash
 cd web && npm ci && npm run build
@@ -91,7 +91,7 @@ docker compose down                 # DB 볼륨은 남음
 3. 새 파일의 SHA-256을 `backend/smoke.py`의 `MIGRATION_HASHES`에 더합니다(`shasum -a 256 db/migrations/NNNN_이름.sql`). 목록에 없는 파일이나 내용이 바뀐 옛 파일이 있으면 스모크가 실패합니다.
 4. `cd backend && python smoke.py`가 두 경로로 만든 DB의 모양이 같은지 확인합니다. 테이블·인덱스·트리거·뷰의 SQL과 열 순서를 비교하므로, `ALTER TABLE ... ADD COLUMN`으로 더한 열은 `schema_sqlite.sql`에서도 그 테이블의 마지막 열로 적습니다.
 
-- 마이그레이션 파일에 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`이나 `PRAGMA user_version = ...`을 쓰면 거부하고 전부 되돌립니다(`CREATE TRIGGER ... BEGIN ... END`는 됩니다). 파일은 `;`로 끝나야 하고(뒤에 주석은 됩니다), 닫히지 않은 주석이 있거나 빈 파일이면 실행하지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
+- 마이그레이션 파일에 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`·`SAVEPOINT`·`RELEASE`·`ROLLBACK TO`나 `PRAGMA user_version = ...`을 쓰면 거부하고 전부 되돌립니다(`CREATE TRIGGER ... BEGIN ... END`는 됩니다). 파일은 `;`로 끝나야 하고(뒤에 주석은 됩니다), 닫히지 않은 주석이 있거나 빈 파일이면 실행하지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
 - SQLite의 `ALTER TABLE`로 안 되는 변경(제약·타입 변경 등)은 테이블을 다시 만듭니다.
   1. 그 테이블에 딸린 인덱스·트리거와, 그 테이블을 읽는 뷰의 정의를 적어 둡니다. 뷰는 먼저 `DROP VIEW` 합니다.
   2. 새 정의로 `<테이블>_new`를 만들고 `INSERT INTO <테이블>_new (...) SELECT ... FROM <테이블>`로 옮깁니다.
@@ -102,17 +102,16 @@ docker compose down                 # DB 볼륨은 남음
      ```
   4. `DROP TABLE <테이블>` → `ALTER TABLE <테이블>_new RENAME TO <테이블>`
   5. 인덱스·트리거·뷰를 다시 만듭니다.
-- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<지금 버전>`에 백업한 뒤 차례로 적용합니다. 같은 이름의 파일이 이미 있으면 덮어쓰지도 새로 뜨지도 않습니다. 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
-- 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 새 버전이 정상인 것을 확인하면 지웁니다. 남겨 두면 같은 버전에서 다시 올릴 때 새 백업을 뜨지 않습니다.
+- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<N>.<YYYYmmdd-HHMMSS>`(한국 시각)에 백업한 뒤 차례로 적용합니다. `N`은 올리기 직전 버전이고, 한 번의 시작에서 뜨는 사본은 그 시작 직전 버전 하나입니다. 올릴 때마다 새로 뜨되, 같은 `N`의 가장 최근 사본과 내용이 같으면 새로 뜨지 않고 그 사본을 씁니다(실패해 재시작이 반복돼도 늘지 않습니다). 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
+- 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 자동으로 지우지 않으므로 새 버전이 정상인 것을 확인하면 지웁니다.
 - DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
 
-이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>`, `N`은 되돌아갈 버전. `/data/backups` 안이 아닙니다)을 **옛 이미지로** 복원합니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라집니다.
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라집니다.
 
 1. `docker compose stop app`
 2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
-3. `docker compose run --rm app python manage.py restore /data/goyo.db.pre-migration-v<N> --yes`
+3. `docker compose run --rm app python manage.py restore /data/goyo.db.pre-migration-v<N>.<시각> --yes` (파일 이름은 `docker compose run --rm app ls /data`로 확인합니다)
 4. `docker compose start app`이 아니라 `docker compose up -d app`으로 띄웁니다(새 이미지의 컨테이너가 남아 있으면 `start`는 그것을 다시 켭니다).
-5. 다시 새 버전으로 올리기 전에 `/data/goyo.db.pre-migration-v<N>`을 다른 이름으로 옮깁니다. 남아 있으면 되돌린 뒤에 쌓인 데이터가 백업되지 않습니다.
 
 지금까지의 스키마·동작 변경 내역입니다.
 
@@ -167,13 +166,13 @@ python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀.
 ### 백업·복원
 - DB는 WAL 모드라 DB 파일 옆에 `-wal`·`-shm` 파일이 생깁니다. DB 파일 하나만 복사하면 최근 내용이 빠질 수 있으니 `backup` 명령을 씁니다. 서버를 켠 채 실행할 수 있습니다.
 - `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다. DB 파일이 없거나 고요 스튜디오 DB가 아니면 아무것도 만들지 않고 종료 코드 1입니다.
-- `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌립니다.
+- `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌리고 이번 시도에서 생긴 `.pre-migration` 사본을 지웁니다.
 - 복원하면 백업 뒤에 지운 기록, 삭제한 스튜디오, 바꾸기 전의 비밀번호가 되살아납니다. 복원한 뒤 `python manage.py purge`를 실행하고, 그 사이에 한 삭제와 비밀번호 재설정을 다시 합니다.
 - WAL 모드는 네트워크 파일시스템에서 쓸 수 없으므로 DB는 로컬 디스크(볼륨)에 둡니다.
 - `purge`·`delete-studio`가 「지웠지만 WAL 파일을 비우지 못했어요」를 내고 종료 코드 1로 끝나면 삭제는 반영됐지만 지운 값이 `-wal` 파일에 남아 있습니다. 서버가 한가할 때 `python manage.py purge`를 다시 실행합니다(삭제한 스튜디오는 `delete-studio`를 다시 실행해도 WAL을 비우지 않습니다).
 - 지금 DB가 손상돼 `restore`가 실패하면 서버를 멈추고 `goyo.db`·`goyo.db-wal`·`goyo.db-shm`을 다른 곳으로 옮긴 뒤 다시 실행합니다.
-- 백업 파일과 `.before-restore`·`.pre-migration-v<N>` 사본에는 회원 정보뿐 아니라 비밀번호 해시와 신고 사유가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
-- `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본은 운영자가 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
+- 백업 파일과 `.before-restore`·`.pre-migration-v<N>.<시각>` 사본에는 회원 정보뿐 아니라 비밀번호 해시와 신고 사유가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
+- `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본, 그리고 백업이나 마이그레이션 도중 강제 종료되면 DB나 백업 폴더 옆에 남을 수 있는 `*.tmp*`(옆의 `-journal`·`-wal`·`-shm` 포함)는 운영자가 확인 뒤 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
 
 Docker Compose에서는 다음과 같이 합니다.
 ```bash
