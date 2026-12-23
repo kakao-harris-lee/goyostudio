@@ -22,13 +22,14 @@
 - **v4.1 (멀티 스튜디오):** 스튜디오 개설·코드+비밀번호 로그인·이름 검색 선택, 스튜디오별 데이터 격리, `goyo-jeju` 공개 데모 유지
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
-- **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
+- **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 서비스는 docker compose로 띄움(`compose.yaml`), 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) — 빌드 도구 없이 정적 서빙
 - **DB:** `db/schema_sqlite.sql` (13개 테이블)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. 프론트엔드 동적 문자열은 `esc()`로 이스케이프.
+- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 로컬 개발은 `python app.py` 그대로.
 - **환경 분리:** 스키마 변경 시 `README.md`에 기존 `goyo.db` 재생성/마이그레이션 방법을 명시한다.
 
 ## 4. Slop 회피 규칙 (필수)
@@ -51,6 +52,8 @@ pip install -r requirements.txt
 python app.py
 # 문법 검증
 python -m py_compile app.py database.py seed.py
+# 컨테이너로 띄우기 (저장소 루트에서)
+docker compose up -d --build
 ```
 
 ## 7. Kimi 개발 위임 및 품질 통제 프로토콜
@@ -68,6 +71,14 @@ python -m py_compile app.py database.py seed.py
 - **기존 테스트 우선:** 새 테스트 파일을 무분별하게 생성하지 말고, 기존 관련 테스트 스위트에 통합하여 실행 시간을 최소화한다.
 ### 4. 최종 검수 (메인 Claude 역할)
 - Kimi의 작업이 끝나면 메인은 반드시 `git diff`를 확인하여 **요구사항 외 변경(Slop)이나 과도한 테스트**가 포함되었는지 검수하고, 불필요한 코드를 정리한 뒤 사용자에게 최종 보고한다.
+
+## 8. 리뷰 후 머지 (필수)
+- **모든 작업은 리뷰를 거친 뒤에만 `main`에 머지한다.** 코드·설정·문서 변경 모두 해당하고 예외는 없다. `main`에 직접 커밋하거나 푸시하지 않는다.
+- 변경은 브랜치에서 만들어 PR로 올리고, 리뷰 판정을 PR 코멘트로 남긴 뒤에 머지한다. 지적이 0건이어도 판정을 남긴다.
+- 리뷰는 저자와 다른 패스가 한다. 구현한 에이전트가 같은 컨텍스트에서 자기 변경을 승인하지 않는다. 7장 4절의 최종 검수는 이 리뷰를 대신하지 않는다.
+- 판정에는 리뷰한 커밋을 적는다. 판정 뒤에 커밋이 더해지면 그 커밋도 판정을 받은 뒤에 머지한다.
+- 판정이 "머지 불가"이거나 게이트(개인정보·비밀값, 공개 API 계약, DB 스키마를 건드린 변경에 따로 붙이는 전담 점검)가 차단을 냈으면 머지하지 않는다. 고친 뒤 조치 코멘트를 새로 달고 다시 판정을 받는다.
+- CI(문법 검증과 스모크)가 통과하지 않은 PR은 리뷰 판정이 있어도 머지하지 않는다.
 
 <!-- ASTRYX:START -->
 Astryx v0.7.30 · 180 components
