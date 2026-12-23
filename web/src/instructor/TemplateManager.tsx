@@ -86,7 +86,7 @@ export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
 
   return (
     <VStack gap={3}>
-      <Heading level={2}>자주 쓰는 안내 문구 (기본 + 커스텀)</Heading>
+      <Heading level={2}>자주 쓰는 안내 문구</Heading>
       <ToneToggle tone={tone} onTone={onTone} />
       <Grid columns={columns} gap={3} align="start">
         {dashboard.templates
@@ -171,7 +171,7 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
     <VStack gap={2}>
       <TextInput label="문구 이름" value={title} onChange={(value) => setTitle(value.slice(0, 40))} />
       <Text type="supporting" color="secondary">
-        변수 칩 (탭해서 삽입)
+        넣을 수 있는 항목 (누르면 문구에 들어가요)
       </Text>
       <VarChips textarea={textarea} hasReason={t.code === 'RENEWAL_REJECT'} onInsert={setBody} />
       <TextArea
@@ -188,13 +188,13 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
           label="저장"
           variant="primary"
           isLoading={busy}
-          onClick={() => change('', { method: 'PUT', body: JSON.stringify({ title, body }) }, '템플릿이 저장됐어요.')}
+          onClick={() => change('', { method: 'PUT', body: JSON.stringify({ title, body }) }, '문구를 저장했어요.')}
         />
         {t.is_builtin ? (
           <Button
-            label="기본 복원"
+            label="기본 문구로 되돌리기"
             isDisabled={busy}
-            onClick={() => change('/reset', { method: 'POST' }, '기본 문구로 복원했어요.')}
+            onClick={() => change('/reset', { method: 'POST' }, '기본 문구로 되돌렸어요.')}
           />
         ) : (
           <Button label="삭제" variant="destructive" isDisabled={busy} onClick={() => setConfirming(true)} />
@@ -203,9 +203,9 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
       <AlertDialog
         isOpen={confirming}
         onOpenChange={() => setConfirming(false)}
-        title="이 사용자 문구를 삭제할까요?"
+        title="직접 만든 이 문구를 삭제할까요?"
         description=""
-        cancelLabel="취소"
+        cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {
           setConfirming(false);
@@ -231,14 +231,14 @@ function NewTemplate({ code, tone, reload }: { code: string; tone: string; reloa
         });
         setTitle('');
         setBody('');
-        notify('새 안내 문구가 추가됐어요.');
+        notify('새 안내 문구를 추가했어요.');
         await reload();
       });
     });
   return (
     <Card>
       <VStack gap={2}>
-        <Text weight="bold">+ 새 커스텀 문구 추가</Text>
+        <Text weight="bold">새 문구 만들기</Text>
         <TextInput
           label="문구 이름"
           placeholder="예: 1:1 개인레슨 안내"

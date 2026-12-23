@@ -10,7 +10,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { Token } from '@astryxdesign/core/Token';
 import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { won } from '../lib/format';
+import { dateText, won } from '../lib/format';
 import { navigate } from '../lib/route';
 import type { Studio, TrialApplication, TrialBooking } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -64,7 +64,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
       body:
         res.booking.payment_status === 'REFUND_NEEDED'
           ? '이미 취소된 신청이라 환불 대상으로 접수했어요.'
-          : '입금 완료 알림을 보냈어요! 강사님 확인 후 확정됩니다.',
+          : '입금 완료 알림을 보냈어요. 강사님이 확인하면 확정돼요.',
     });
   };
 
@@ -96,12 +96,19 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
       );
     }
     if (b.status === 'REJECTED' || b.status === 'CANCELLED' || b.status === 'EXPIRED') {
+      const refund = {
+        REFUND_NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요',
+        REFUNDED: '환불이 완료됐어요',
+      }[b.payment_status as string];
       return (
-        <Banner
-          status="info"
-          title="신청이 취소/마감되었어요 · 입금하셨다면 환불 안내를 드려요."
-          description={b.decision_note ? `거절 사유: ${b.decision_note}` : undefined}
-        />
+        <VStack gap={2}>
+          <Banner
+            status="info"
+            title={`신청이 마감됐어요 · ${refund ?? '다른 날짜로 다시 신청할 수 있어요'}`}
+            description={b.decision_note ? `거절 사유: ${b.decision_note}` : undefined}
+          />
+          <ContactButtons phone={studio.phone} />
+        </VStack>
       );
     }
     if (b.status === 'CONFIRMED') {
@@ -115,7 +122,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           <VStack gap={2}>
             <Banner
               status="info"
-              title={`${depositor ? `입금자명 ${depositor}으로 ` : ''}확인 요청되었습니다.`}
+              title={`${depositor ? `입금자명 ${depositor}으로 ` : ''}확인을 요청했어요.`}
               description={`${studio.instructor_name} 확인 후 문자로 확정 안내를 드려요!`}
             />
             <ContactButtons
@@ -147,7 +154,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           </HStack>
           <Heading level={1}>{b.class_title}</Heading>
           <Text color="secondary">
-            {b.target_date} {b.start_time} · {b.name}님 · 체험비 <Text weight="bold">{won(guide.price)}</Text>
+            {dateText(b.target_date)} {b.start_time} · {b.name}님 · 체험비 <Text weight="bold">{won(guide.price)}</Text>
           </Text>
         </VStack>
         {notice()}
@@ -171,10 +178,10 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
       <AlertDialog
         isOpen={isConfirmOpen}
         onOpenChange={setConfirmOpen}
-        title="신청 취소"
-        description="체험 신청을 취소할까요?"
-        cancelLabel="취소"
-        actionLabel="확인"
+        title="체험 신청을 취소할까요?"
+        description={`${dateText(b.target_date)} ${b.start_time} ${b.class_title}`}
+        cancelLabel="닫기"
+        actionLabel="신청 취소"
         onAction={() => {
           setConfirmOpen(false);
           cancel();

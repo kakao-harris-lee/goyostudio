@@ -54,7 +54,7 @@ export function PaymentGuide({ studio, amount, bankInfo }: Props) {
       {kakaopay && <Button label="카카오페이 송금" variant="ghost" href={kakaopay} target="_blank" rel="noopener" />}
       {toss && (
         <Text type="supporting" color="secondary">
-          토스 미설치/PC 환경에서는 위 [계좌 복사] 후 평소 쓰시는 은행 앱을 이용해 주세요.
+          토스 앱이 없거나 컴퓨터라면 [계좌 복사]를 누른 뒤 평소 쓰는 은행 앱을 이용해 주세요.
         </Text>
       )}
     </VStack>

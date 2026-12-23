@@ -8,7 +8,7 @@ import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { navigate, readRoute } from '../lib/route';
 import { studioLink } from '../lib/templates';
@@ -94,7 +94,7 @@ export function AboutSettings({ dashboard, visit, onEdit }: Props) {
             {link}
           </Text>
           <HStack gap={2} wrap="wrap">
-            <Button label="QR" variant="primary" onClick={() => setShowQr(true)} />
+            <Button label="QR 보기" variant="primary" onClick={() => setShowQr(true)} />
             <Button label="미리보기" onClick={() => navigate({ mode: 'about' })} />
             <Button label="링크 복사" onClick={() => copy(link, '소개 링크를 복사했어요.')} />
             <Button label="공유" onClick={() => send('SHARE', `[${studio.name}] 스튜디오 소개 링크입니다 :)\n${link}`)} />
@@ -140,6 +140,20 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
   const [studioBusy, runStudio] = useBusy(`photo:${code}:STUDIO`);
   const [deleting, runDelete] = useBusy(`photo-delete:${code}`);
   const [confirming, setConfirming] = useState<number>();
+  const profileRef = useRef<HTMLDivElement>(null);
+  const studioRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef<Kind>(undefined);
+
+  useLayoutEffect(() => {
+    if (!refocus.current || profileBusy || studioBusy || deleting) return;
+    const section = (refocus.current === 'PROFILE' ? profileRef : studioRef).current;
+    refocus.current = undefined;
+    // 누른 조작 요소가 사라지거나 잠겨 포커스를 잃었을 때만 되돌린다
+    if (!section || (document.activeElement !== document.body && document.activeElement?.getAttribute('tabindex') !== '-1'))
+      return;
+    const picker = section.querySelector<HTMLElement>('[tabindex="0"]');
+    (picker ?? [...section.querySelectorAll('button')].at(-1))?.focus();
+  }, [photos, profileBusy, studioBusy, deleting]);
 
   const upload = (kind: Kind, file: File) =>
     (kind === 'PROFILE' ? runProfile : runStudio)(async () => {
@@ -151,6 +165,7 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         if (code !== readRoute().studio) return;
         const res = await api<{ photos: Photos }>('/api/studio/photos', { method: 'POST', body: form });
         if (code !== readRoute().studio) return;
+        refocus.current = kind;
         onPhotos(res.photos);
         notify('사진을 올렸어요.');
       });
@@ -159,7 +174,9 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
     runDelete(async () => {
       await attempt(async () => {
         const res = await api<{ photos: Photos }>(`/api/studio/photos/${id}`, { method: 'DELETE' });
-        if (code === readRoute().studio) onPhotos(res.photos);
+        if (code !== readRoute().studio) return;
+        refocus.current = id === photos.profile ? 'PROFILE' : 'STUDIO';
+        onPhotos(res.photos);
       });
     });
 
@@ -186,12 +203,12 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
 
   return (
     <VStack gap={3}>
-      <VStack gap={2}>
+      <VStack ref={profileRef} gap={2}>
         <Text type="supporting" color="secondary">
           프로필 사진
         </Text>
         {/* 사진 유무로 FileInput의 트리 위치가 바뀌면 다시 마운트되어 포커스를 잃는다 */}
-        <Card variant={photos.profile ? 'muted' : 'transparent'} padding={photos.profile ? 2 : 0}>
+        <Card variant="muted" padding={2}>
           <HStack gap={2} align="center">
             {photos.profile && image(photos.profile, '프로필 사진')}
             <StackItem size="fill">
@@ -201,7 +218,7 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
           </HStack>
         </Card>
       </VStack>
-      <VStack gap={2}>
+      <VStack ref={studioRef} gap={2}>
         <Text type="supporting" color="secondary">
           {`스튜디오 사진 (${photos.studio.length}/${STUDIO_PHOTO_MAX})`}
         </Text>
@@ -224,7 +241,7 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         onOpenChange={() => setConfirming(undefined)}
         title="이 사진을 삭제할까요?"
         description=""
-        cancelLabel="취소"
+        cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {
           const id = confirming!;

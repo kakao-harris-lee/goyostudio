@@ -11,7 +11,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { isoDate, monthDay, PAY_LABELS, won } from '../lib/format';
+import { dateText, isoDate, monthDay, PAY_LABELS, won } from '../lib/format';
 import type { AdminTab } from '../lib/route';
 import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { CashReceipt, Dashboard, InstructorMember, Roster } from '../lib/types';
@@ -78,9 +78,9 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
       {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
       <Grid columns={4} gap={2}>
         <Count value={counts.renewals || 0} label="재등록" />
-        <Count value={counts.trials_pending || 0} label="체험대기" />
+        <Count value={counts.trials_pending || 0} label="체험 대기" />
         <Count value={counts.overdue} label="만료 후" />
-        <Count value={counts.today_checkins} label="오늘출석" />
+        <Count value={counts.today_checkins} label="오늘 출석" />
       </Grid>
       {pending_list.length > 0 && (
         <Card variant="muted">
@@ -88,11 +88,11 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
             <VStack gap={1}>
               <Text weight="bold" color="accent">{`신규 등록 카드 ${pending_list.length}건 도착`}</Text>
               <Text type="supporting" color="secondary">
-                {`회원 탭에서 수강권을 부여해 주세요.${paidPending ? ` 입금 확인 요청 ${paidPending}건` : ''}`}
+                {`회원 탭에서 승인하고 수강권을 정해 주세요.${paidPending ? ` 입금 확인 요청 ${paidPending}건` : ''}`}
               </Text>
             </VStack>
             <StackItem>
-              <Button label="확인" variant="primary" onClick={() => onTab('members')} />
+              <Button label="회원 탭 보기" variant="primary" onClick={() => onTab('members')} />
             </StackItem>
           </HStack>
         </Card>
@@ -104,7 +104,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
         )}
       {renewal_requests.length > 0 &&
         section(
-          '재등록 입금 확인',
+          '재등록 확인',
           renewal_requests.map((r) => (
             <RenewalCard key={r.id} dashboard={dashboard} request={r} reload={reload} onNotice={onNotice} />
           )),
@@ -241,7 +241,7 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
           body: JSON.stringify({ pass_status: 'ACTIVE' }),
         });
         notify(
-          res.held_days ? `쉰 ${res.held_days}일만큼 만료일이 ${res.pass.end_date}로 늘었어요` : '수강을 재개했어요.',
+          res.held_days ? `쉰 ${res.held_days}일만큼 만료일이 ${dateText(res.pass.end_date)}로 늘었어요.` : '수강을 재개했어요.',
         );
       });
       await reload();
@@ -303,8 +303,8 @@ function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
         onOpenChange={setConfirming}
         title="현금영수증을 발급하셨나요?"
         description={`${c.member_name} · ${detail}`}
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="발급 완료"
         actionVariant="primary"
         onAction={() => {
           setConfirming(false);

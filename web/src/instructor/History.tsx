@@ -16,7 +16,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { PAY_LABELS, shiftedMonth, thisMonth, won } from '../lib/format';
+import { dateText, monthText, PAY_LABELS, shiftedMonth, thisMonth, timeText, won } from '../lib/format';
 import { readRoute, type AdminTab } from '../lib/route';
 import type { AttendanceHistory, Dashboard, ItemHistory, PaySummary } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -25,6 +25,7 @@ import { useKept } from './kept';
 import { MEMBER_FILTERS } from './memberGroups';
 import { PAID_KIND_LABELS, PaySummaryCard } from './PaySummaryCard';
 import { useInstructorToast } from './toasts';
+import { TRIAL_STATUS_COLORS } from './TrialCard';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
 
@@ -34,8 +35,8 @@ type Kind = keyof typeof KINDS;
 const STATUS_FILTERS = [
   ['ALL', '전체'],
   ['NORMAL', '정상'],
-  ['OVERDUE_VISIT', '만료/초과'],
-  ['MAKEUP_APPROVED', '보강인정'],
+  ['OVERDUE_VISIT', '만료·초과'],
+  ['MAKEUP_APPROVED', '보강 인정'],
 ] as const;
 
 const CHECK = {
@@ -70,8 +71,6 @@ const REASON_LABELS: Record<string, string> = {
   MESSAGE: '메시지 탭',
   GUIDE: '안내',
 };
-
-const minute = (at: string) => at.slice(0, 16).replace('T', ' ');
 
 type Loaded = { pay: PaySummary } & (({ kind: 'attendance' } & AttendanceHistory) | ItemHistory);
 
@@ -138,7 +137,9 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
           icon={<Icon icon="chevronLeft" />}
           onClick={() => setMonth(shiftedMonth(month, -1))}
         />
-        <Heading level={2}>{`${shownMonth} ${shownKind === 'attendance' ? '출결' : KINDS[shownKind]} 기록`}</Heading>
+        <Heading level={4} accessibilityLevel={2}>
+          {`${monthText(shownMonth)} ${shownKind === 'attendance' ? '출결' : KINDS[shownKind]} 기록`}
+        </Heading>
         <IconButton
           label="다음 달"
           icon={<Icon icon="chevronRight" />}
@@ -193,7 +194,7 @@ function Items({ history }: { history: ItemHistory }) {
     history.kind === 'payments'
       ? history.items.map((i) => ({
           name: i.member_name,
-          when: minute(i.paid_at),
+          when: timeText(i.paid_at),
           detail: [
             PAID_KIND_LABELS[i.kind] || i.kind,
             i.product_title,
@@ -211,13 +212,13 @@ function Items({ history }: { history: ItemHistory }) {
       : history.kind === 'trials'
         ? history.items.map((i) => ({
             name: i.name,
-            when: `${i.target_date} ${i.start_time}`,
+            when: `${dateText(i.target_date)} ${i.start_time}`,
             detail: `${i.class_title} · ${won(i.price)} · ${TRIAL_PAY_LABELS[i.payment_status] || i.payment_status}`,
-            end: <Token label={TRIAL_STATUS_LABELS[i.status] || i.status} color="blue" />,
+            end: <Token label={TRIAL_STATUS_LABELS[i.status] || i.status} color={TRIAL_STATUS_COLORS[i.status]} />,
           }))
         : history.items.map((i) => ({
             name: i.member_name,
-            when: minute(i.sent_at),
+            when: timeText(i.sent_at),
             detail: `${CHANNEL_LABELS[i.channel] || i.channel} · ${REASON_LABELS[i.reason] || i.reason}`,
           }));
 
@@ -275,15 +276,15 @@ function Attendance({ dashboard, history, filter, onFilter, query, onQuery, relo
   const { copy } = useShare();
   const [draft, setDraft] = useState(query);
   const { kpi, logs, month } = history;
-  const summary = `[${dashboard.studio.name} ${month} 출결 요약]\n전체 ${kpi.total}건 / 정상 ${kpi.normal} / 만료·초과방문 ${kpi.overdue} / 보강인정 ${kpi.makeup}`;
+  const summary = `[${dashboard.studio.name} ${monthText(month)} 출결 요약]\n전체 ${kpi.total}건 / 정상 ${kpi.normal} / 만료·초과 방문 ${kpi.overdue} / 보강 인정 ${kpi.makeup}`;
 
   return (
     <VStack gap={3}>
       <Grid columns={4} gap={2}>
         <Count value={kpi.total} label="전체" />
         <Count value={kpi.normal} label="정상" />
-        <Count value={kpi.overdue} label="만료/초과" />
-        <Count value={kpi.makeup} label="보강인정" />
+        <Count value={kpi.overdue} label="만료·초과" />
+        <Count value={kpi.makeup} label="보강 인정" />
       </Grid>
       <HStack gap={2} align="center">
         <StackItem size="fill">
@@ -335,14 +336,14 @@ function LogRow({ code, log, reload }: LogProps) {
     run(async () => {
       await attempt(async () => {
         await api(`/api/attendance/${log.id}/makeup`, { method: 'POST' });
-        notify('보강 인정 처리됐어요.');
+        notify('보강으로 인정했어요.');
         await reload();
       });
     });
 
   return (
     <ListItem
-      label={<RowTitle name={log.member_name} when={minute(log.checked_at)} />}
+      label={<RowTitle name={log.member_name} when={timeText(log.checked_at)} />}
       description={
         log.note ? (
           <Text type="supporting" color="secondary">

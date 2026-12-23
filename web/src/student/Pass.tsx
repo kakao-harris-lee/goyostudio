@@ -10,6 +10,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
+import { dateText } from '../lib/format';
 import { navigate } from '../lib/route';
 import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { Candidate, Member, Product, Studio } from '../lib/types';
@@ -144,7 +145,7 @@ export function Pass({ studio, products }: Props) {
               <HStack justify="between">
                 <Text color="secondary">만료일</Text>
                 <Text weight="bold" hasTabularNumbers>
-                  {status.end_date}
+                  {dateText(status.end_date)}
                 </Text>
               </HStack>
             </VStack>
@@ -163,8 +164,7 @@ export function Pass({ studio, products }: Props) {
                 <Text weight="bold">홀딩 안내</Text>
                 {pausedAt && (
                   <Text>
-                    {Number(pausedAt.slice(5, 7))}월 {Number(pausedAt.slice(8, 10))}일부터 홀딩 중 · 해제하면 쉰 날만큼
-                    만료일이 늘어나요
+                    {dateText(pausedAt)}부터 홀딩 중 · 해제하면 쉰 날만큼 만료일이 늘어나요
                   </Text>
                 )}
                 {studio.hold_guide && <Text type="supporting">{studio.hold_guide}</Text>}
@@ -243,7 +243,7 @@ export function Pass({ studio, products }: Props) {
           status={error ? { type: 'error', message: error } : undefined}
         />
         <VStack gap={2}>
-          <Button label="확인" variant="primary" size="lg" isLoading={busy} onClick={submitLast4} />
+          <Button label="내 수강권 보기" variant="primary" size="lg" isLoading={busy} onClick={submitLast4} />
           <Button label="출석하러 가기" variant="ghost" onClick={() => navigate({ mode: 'qr' })} />
         </VStack>
       </VStack>

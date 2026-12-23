@@ -16,7 +16,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { VStack } from '@astryxdesign/core/VStack';
-import type { ComponentProps } from 'react';
+import { useContext, useEffect, type ComponentProps } from 'react';
 import { ApiError } from '../lib/api';
 import { useBusy } from '../lib/useBusy';
 import { errorStatus, PhoneInput } from '../student/formParts';
@@ -32,6 +32,7 @@ import {
   type ProgressChange,
   type Step,
 } from './flow';
+import { dismissToasts, ToastScopeContext } from './toasts';
 
 type Props = {
   flow: Flow;
@@ -51,6 +52,9 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
   const step = onSummary ? null : (steps.find((s) => s.key === cur) ?? steps[0]);
   const index = step ? steps.indexOf(step) : steps.length;
   const total = steps.length + (flow.noSummary ? 0 : 1);
+
+  const toasts = useContext(ToastScopeContext);
+  useEffect(() => dismissToasts(toasts), [toasts, cur]);
 
   const go = (key: string, patch?: Partial<Progress>) => onChange(id, { cur: key, error: '', ...patch });
 
@@ -145,7 +149,7 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
         ) : (
           <VStack gap={4}>
             <VStack gap={1}>
-              <Heading level={2}>이대로 저장할까요?</Heading>
+              <Heading level={2}>입력한 내용을 확인해 주세요</Heading>
               <Text color="secondary">고치려면 줄을 눌러 주세요.</Text>
             </VStack>
             <List hasDividers>
