@@ -2037,9 +2037,11 @@ def consent_check():
     call(owner, "POST", f"/api/trials/{owed}/decision", "agree-a", {"decision": "REJECTED"})
     past = trial("010-3131-0009")[1]["booking"]["id"]
     call(owner, "POST", f"/api/trials/{past}/decision", "agree-a", {"decision": "CONFIRMED"})
+    query("UPDATE trial_bookings SET target_date=? WHERE id=?", today_kst().isoformat(), past)
+    today_drop = drop(owner, "agree-a", past)
     query("UPDATE trial_bookings SET target_date=? WHERE id=?", (today_kst() - timedelta(days=1)).isoformat(), past)
-    settled = (drop(owner, "agree-a", owed), drop(owner, "agree-a", past))
-    check("체험 신청 삭제: 환불이 남은 거절 건은 409, 체험일이 지난 입금 확인 확정 건은 200", settled == (409, 200), settled)
+    settled = (drop(owner, "agree-a", owed), today_drop, drop(owner, "agree-a", past))
+    check("체험 신청 삭제: 환불이 남은 거절 건과 오늘인 확정 건은 409, 체험일이 지난 입금 확인 확정 건은 200", settled == (409, 409, 200), settled)
 
     linked = trial("010-3131-0007", memo="허리", health_agreed=True)[1]["booking"]["id"]
     call(owner, "POST", f"/api/trials/{linked}/decision", "agree-a", {"decision": "CONFIRMED"})

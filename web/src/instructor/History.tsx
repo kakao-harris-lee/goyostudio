@@ -30,7 +30,7 @@ import { TRIAL_STATUS_COLORS } from './TrialCard';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
 
-const KINDS = { attendance: '출석', payments: '결제', trials: '체험', contacts: '메시지' };
+const KINDS = { attendance: '출석', cancellations: '출석 취소', payments: '결제', trials: '체험', contacts: '메시지' };
 type Kind = keyof typeof KINDS;
 
 const STATUS_FILTERS = [
@@ -222,11 +222,19 @@ function Items({ code, today, history, reload }: ItemsProps) {
             detail: `${i.class_title} · ${won(i.price)} · ${TRIAL_PAY_LABELS[i.payment_status] || i.payment_status}`,
             end: <TrialEnd code={code} today={today} trial={i} reload={reload} />,
           }))
-        : history.items.map((i) => ({
-            name: i.member_name,
-            when: timeText(i.sent_at),
-            detail: `${CHANNEL_LABELS[i.channel] || i.channel} · ${REASON_LABELS[i.reason] || i.reason}`,
-          }));
+        : history.kind === 'cancellations'
+          ? history.items.map((i) => ({
+              name: i.member_name,
+              when: `${timeText(i.cancelled_at)} 취소`,
+              detail: [`${dateText(i.session_date)} 수업`, i.class_title, `${i.count_restored}회 되돌림`]
+                .filter(Boolean)
+                .join(' · '),
+            }))
+          : history.items.map((i) => ({
+              name: i.member_name,
+              when: timeText(i.sent_at),
+              detail: `${CHANNEL_LABELS[i.channel] || i.channel} · ${REASON_LABELS[i.reason] || i.reason}`,
+            }));
 
   if (!rows.length) {
     return (
@@ -276,6 +284,8 @@ function TrialEnd({ code, today, trial: t, reload }: TrialEndProps) {
   const warning = [
     '되돌릴 수 없어요. 결제 기록은 남아요.',
     t.status === 'ATTENDED' && '지우면 본 등록 전환을 할 수 없게 돼요.',
+    t.status === 'CONFIRMED' &&
+      '참석한 분이면 출석 처리를 먼저 해 주세요. 돌려줄 체험비가 없는지도 확인해 주세요.',
     t.payment_status === 'UNPAID' && '뒤늦게 송금된 것이 없는지 확인한 뒤 지워 주세요.',
   ]
     .filter(Boolean)
