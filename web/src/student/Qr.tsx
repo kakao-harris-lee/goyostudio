@@ -118,7 +118,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
     } catch (e) {
       update({ pin: '' });
       showError((e as Error).message);
-      if (e instanceof ApiError && e.status === 404) storeSet(savedKey, null);
+      if (e instanceof ApiError && e.status === 404 && savedId() === memberId) storeSet(savedKey, null);
     }
   };
 
@@ -129,8 +129,9 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           method: 'POST',
           body: JSON.stringify({ phone_last4: last4, include_trials: true }),
         });
-        if (list.length === 1 && list[0].kind === 'member' && saved?.id === list[0].id) {
-          await checkin(last4, saved.id);
+        const savedNow = storeGet<{ id: number }>(savedKey);
+        if (list.length === 1 && list[0].kind === 'member' && savedNow?.id === list[0].id) {
+          await checkin(last4, savedNow.id);
           return;
         }
         update({ pin: '', result: null, selection: null, trial: null, isChangingClass: false });
@@ -205,7 +206,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               <HStack>
                 <Token label={selection.reason === 'OVERLAP' ? '연강 전환 시간' : '수업 선택'} color="blue" />
               </HStack>
-              <Heading level={3}>
+              <Heading level={3} accessibilityLevel={1}>
                 {selection.member.name}님, {selection.message}
               </Heading>
               <Text type="supporting" color="secondary">
@@ -271,16 +272,26 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
                 <VStack gap={2}>
                   <Text type="supporting">다른 수업으로 변경하기</Text>
                   <HStack gap={2} wrap="wrap">
-                    {result.today_classes.map((c) => (
-                      <ToggleButton
-                        key={c.id}
-                        label={classLabel(c)}
-                        isPressed={result.matched_class?.id === c.id}
-                        isDisabled={busy}
-                        onPressedChange={() => changeClass(result, c.id)}
-                      />
-                    ))}
-                    <Button label="자율/기타" isDisabled={busy} onClick={() => changeClass(result, null)} />
+                    {result.today_classes.map((c) => {
+                      const isCurrent = result.matched_class?.id === c.id;
+                      return (
+                        <Button
+                          key={c.id}
+                          label={classLabel(c)}
+                          variant={isCurrent ? 'secondary' : 'ghost'}
+                          aria-current={isCurrent || undefined}
+                          isDisabled={busy}
+                          onClick={() => changeClass(result, c.id)}
+                        />
+                      );
+                    })}
+                    <Button
+                      label="자율/기타"
+                      variant={result.matched_class ? 'ghost' : 'secondary'}
+                      aria-current={!result.matched_class || undefined}
+                      isDisabled={busy}
+                      onClick={() => changeClass(result, null)}
+                    />
                   </HStack>
                 </VStack>
               </Card>
@@ -361,7 +372,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           {candidates.list.length === 0 ? (
             <VStack gap={4}>
               <VStack gap={2}>
-                <Heading level={3}>이 번호로 등록된 회원을 찾지 못했어요</Heading>
+                <Heading level={3} accessibilityLevel={1}>이 번호로 등록된 회원을 찾지 못했어요</Heading>
                 <Text type="supporting">처음 오셨다면 체험이나 등록 카드로 시작할 수 있어요.</Text>
               </VStack>
               <HStack gap={2} wrap="wrap">
@@ -373,7 +384,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           ) : candidates.list.length === 1 ? (
             <VStack gap={4}>
               <HStack gap={2} align="center" wrap="wrap">
-                <Heading level={3}>{candidates.list[0].name}님 맞으세요?</Heading>
+                <Heading level={3} accessibilityLevel={1}>{candidates.list[0].name}님 맞으세요?</Heading>
                 {candidates.list[0].kind === 'trial' && <Token label="체험" color="blue" />}
               </HStack>
               <VStack gap={2}>
@@ -389,7 +400,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
             </VStack>
           ) : (
             <VStack gap={4}>
-              <Heading level={3}>이름을 골라 주세요</Heading>
+              <Heading level={3} accessibilityLevel={1}>이름을 골라 주세요</Heading>
               <HStack gap={2} wrap="wrap">
                 {candidates.list.map((c) => (
                   <Button

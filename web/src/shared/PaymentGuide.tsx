@@ -50,8 +50,8 @@ export function PaymentGuide({ studio, amount, bankInfo }: Props) {
           </VStack>
         </Card>
       )}
-      {toss && <Button label="토스로 바로 송금" href={toss} />}
-      {kakaopay && <Button label="카카오페이 송금" href={kakaopay} target="_blank" rel="noopener" />}
+      {toss && <Button label="토스로 바로 송금" variant="ghost" href={toss} />}
+      {kakaopay && <Button label="카카오페이 송금" variant="ghost" href={kakaopay} target="_blank" rel="noopener" />}
       {toss && (
         <Text type="supporting" color="secondary">
           토스 미설치/PC 환경에서는 위 [계좌 복사] 후 평소 쓰시는 은행 앱을 이용해 주세요.
