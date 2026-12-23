@@ -17,7 +17,7 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (13개 테이블)
+│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (14개 테이블)
 ├── backend/
 │   ├── requirements.txt       # Flask, gunicorn
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
@@ -91,10 +91,11 @@ docker compose down                 # DB 볼륨은 남음
 - 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.
 - 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
 - 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
+- 출석 취소 이력을 위해 `attendance_cancellations`(회원·스튜디오 FK `ON DELETE CASCADE`, 날짜·수업명·원래 체크 시각·되돌린 횟수·취소 시각)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 강사가 출석을 취소하면 이력이 남고 `GET /api/history?kind=cancellations&month=YYYY-MM`과 백업 JSON에 실립니다. `POST /api/trials/<id>/decision`은 확정 전 신청의 `ATTENDED`·`NO_SHOW`를 400으로, 보강 인정은 이미 인정한 출석을 409로 거절합니다. 로그인은 접속 주소별로 10분에 30번까지입니다(넘으면 429).
 - 스키마 파일은 주석·공백만 바뀌어도 해시 값이 달라져 기존 DB로는 시작이 멈춥니다.
 - 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
 - 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
-- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다.
+- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다(승인·출석 같은 버튼 동작은 됩니다).
 
 ### 요청 제한 (로그인 없는 경로)
 접속 IP(`client_ip()`) 기준이며 강사 로그인이 된 요청은 대상이 아닙니다. 한도를 넘으면 429를 돌려줍니다.
@@ -122,6 +123,8 @@ python manage.py set-email <코드> <이메일>  # 로그인 이메일을 바꿈
 python manage.py reports [<코드>]        # 기한 지난 신고를 먼저 지우고, 접수 시각·스튜디오 코드·처리 여부(처리 날짜 또는 미처리)·사유(최근 순)
 python manage.py resolve-reports <코드>  # 실행 시점의 그 스튜디오 미처리 신고 전부에 처리 시각을 찍고 건수를 출력(`reports`로 읽은 직후에 실행)
 python manage.py purge-reports           # 처리 90일 또는 접수 1년이 지난 신고를 지우고 건수를 출력(매일 실행용)
+python manage.py purge                   # 매일 정리: 1년 지난 결제·출석 취소 이력 삭제, 90일 방치된 입금자명 비움, 기한 지난 신고 삭제. 건수만 출력
+python manage.py delete-studio <코드> [--yes]  # 스튜디오와 그 데이터 전부 삭제. --yes 없이는 지울 건수만 표시. 되돌릴 수 없음, 데모는 거절
 ```
 없는 코드는 오류 메시지와 종료 코드 1이고, 데모 스튜디오는 `suspend`·`reset-password`를 거절합니다. 임시 비밀번호는 안전한 경로로 강사에게 전하고 설정 탭에서 바꾸게 안내하세요.
 

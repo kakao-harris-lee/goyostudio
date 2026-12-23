@@ -13,9 +13,9 @@ DEFAULT_TEMPLATES = [
      "[{studio}] 신규 회원 등록 카드 작성 링크 안내드립니다.\n{link}"),
 
     ("TRIAL_ACCEPT", "체험 수락 · 확정 안내", "soft",
-     "[{studio}] {name}님, {target_date} {start_time} {class_title} 1회 체험이 확정되었어요 :) 입금 확인되었으며, {studio_guide} 편하게 오세요!"),
+     "[{studio}] {name}님, {target_date} {start_time} {class_title} 1회 체험이 확정되었어요 :) {studio_guide} 편하게 오세요!"),
     ("TRIAL_ACCEPT", "체험 수락 · 확정 안내", "plain",
-     "[{studio}] {name}님 {target_date} {start_time} {class_title} 체험 예약 확정 안내입니다. (입금 확인 완료)\n{studio_guide}"),
+     "[{studio}] {name}님 {target_date} {start_time} {class_title} 체험 예약 확정 안내입니다.\n{studio_guide}"),
 
     ("TRIAL_REJECT", "체험 거절 · 환불 안내", "soft",
      "[{studio}] {name}님, 죄송하지만 {target_date} {start_time} {class_title} 시간대는 진행이 어렵습니다. 이미 입금하신 경우 계좌 남겨주시면 바로 환불 도와드릴게요. 다른 편하신 시간 알려주시면 안내드릴게요!"),
@@ -28,7 +28,7 @@ DEFAULT_TEMPLATES = [
      "[{studio}] {name}님, 체험 수업 참여 감사합니다. 정규 등록 희망 시 아래 안내로 진행하실 수 있습니다.\n{bank_info}"),
 
     ("RENEWAL_DONE", "재등록 승인 완료", "soft",
-     "{name}님, 입금 확인되어 수강권 연장이 완료되었어요 :) (잔여 {remain} / 만료일 {end_date}) 다음 수업 때 뵐게요!"),
+     "{name}님, 수강권 연장이 완료되었어요 :) (잔여 {remain} / 만료일 {end_date}) 다음 수업 때 뵐게요!"),
     ("RENEWAL_DONE", "재등록 승인 완료", "plain",
      "[{studio}] {name}님 재등록 승인 완료 안내드립니다. (잔여 {remain} / 만료일 {end_date})"),
 
@@ -38,7 +38,7 @@ DEFAULT_TEMPLATES = [
      "[{studio}] {name}님, 재등록 요청이 반려되었습니다. 사유: {reason}. 기입금 건은 확인 후 환불 처리됩니다."),
 
     ("REGISTER_DONE", "등록 승인 완료", "soft",
-     "{name}님, 입금 확인되어 등록이 완료되었어요 :) 이제 QR로 바로 출석하실 수 있어요. (잔여 {remain} / 만료일 {end_date}) 첫 수업에서 뵐게요."),
+     "{name}님, 등록이 완료되었어요 :) 이제 QR로 바로 출석하실 수 있어요. (잔여 {remain} / 만료일 {end_date}) 첫 수업에서 뵐게요."),
     ("REGISTER_DONE", "등록 승인 완료", "plain",
      "[{studio}] {name}님 등록 승인 완료 안내드립니다. (잔여 {remain} / 만료일 {end_date})"),
 
@@ -122,7 +122,7 @@ def seed_demo_data(force=False):
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'VERIFIED', ?)
         """,
         (
-            "goyo-jeju", "고요 필라테스", "원장님", "필라테스,요가,바레", "01000000000", studio_guide,
+            "goyo-jeju", "고요 필라테스", "원장님", "필라테스, 요가, 바레", "01000000000", studio_guide,
             7, 7, 2,
             bank_info, bank_name, bank_account, bank_holder, 1, "",
             renewal_guide, msg_soft, msg_plain, now_kst().strftime("%Y-%m-%d %H:%M:%S"),

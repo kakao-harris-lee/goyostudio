@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (13 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (14 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,6 +169,23 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
 
 CREATE INDEX IF NOT EXISTS idx_logs_checked_at ON attendance_logs(studio_id, checked_at);
 CREATE INDEX IF NOT EXISTS idx_logs_slot ON attendance_logs(member_id, session_date, class_id);
+
+CREATE TABLE IF NOT EXISTS attendance_cancellations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id       INTEGER NOT NULL,
+    member_id       INTEGER NOT NULL,
+    class_id        INTEGER,                        -- 시간표 외 수업이거나 수업이 삭제되면 NULL
+    class_title     TEXT NOT NULL DEFAULT '',       -- 취소 시점 수업명 복사
+    session_date    TEXT NOT NULL,                  -- YYYY-MM-DD
+    checked_at      TEXT NOT NULL,                  -- 취소한 출석의 체크 시각
+    count_restored  INTEGER NOT NULL DEFAULT 0,     -- 수강권에 되돌린 횟수 (0이면 복원 없음)
+    cancelled_at    TEXT NOT NULL,
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cancellations_session ON attendance_cancellations(studio_id, session_date);
 
 CREATE TABLE IF NOT EXISTS contact_logs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
