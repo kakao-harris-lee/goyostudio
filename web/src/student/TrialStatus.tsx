@@ -90,7 +90,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           <Banner
             status="info"
             title="입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요"
-            description="이미 입금하셨다면 강사님께 알려 주세요"
+            description={guide.price > 0 ? '이미 입금하셨다면 강사님께 알려 주세요' : undefined}
           />
           <ContactButtons phone={studio.phone} />
         </VStack>
@@ -115,7 +115,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
             status="info"
             title={`${b.status === 'CANCELLED' ? '신청을 취소했어요' : '신청이 마감됐어요'} · ${refund ?? '다른 날짜로 다시 신청할 수 있어요'}`}
             description={
-              [b.decision_note && `거절 사유: ${b.decision_note}`, !refund && '이미 입금하셨다면 강사님께 알려 주세요']
+              [b.decision_note && `거절 사유: ${b.decision_note}`, !refund && guide.price > 0 && '이미 입금하셨다면 강사님께 알려 주세요']
                 .filter(Boolean)
                 .join(' · ') || undefined
             }

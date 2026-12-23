@@ -14,7 +14,7 @@
 | UI 라이브러리 | Astryx 0.7.30 (`@astryxdesign/core`, `theme-neutral`, `cli`). 세 패키지 버전을 똑같이 고정한다. |
 | 앱 위치 | 저장소의 `web/` (Vite + React 19 + TypeScript). 의존성은 `web/package.json`에 두고 홈 폴더 설치본에 기대지 않는다. |
 | 스타일 | Astryx의 Plain CSS 경로. StyleX 컴파일러와 Tailwind는 쓰지 않는다. 모양은 `goyo` 테마에서 바꾸고 화면마다 덮어쓰지 않는다. |
-| 주소 | `/?mode=…&studio=…&tab=…`을 그대로 지킨다. 인쇄된 QR 포스터에 박혀 있다. |
+| 주소 | `/<코드>/<화면>`(화면: 없으면 출석, `trial`, `register`, `about`, `pass`, `admin`; 강사 탭은 `?tab=…`). 2026-12-23에 이 형태로 바꿨다(`docs/04_launch_readiness.md` 3.6). 옛 `/?mode=…&studio=…&tab=…`도 읽어서 새 주소로 바꿔 준다. |
 | 라우터 | 라이브러리를 넣지 않는다. 쿼리를 읽고 쓰는 훅 하나로 처리하고, 화면 전환은 `pushState`로 남겨 뒤로 가기가 되게 한다. |
 | QR | `frontend/qr.js`의 인코더를 모듈로 옮겨 그대로 쓴다. 새 의존성을 넣지 않는다. |
 | 백엔드 | API는 바꾸지 않는다. 바뀌는 것은 Flask가 내주는 정적 폴더뿐이다. |
