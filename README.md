@@ -17,11 +17,12 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   └── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (14개 테이블)
+│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (14개 테이블)
+│   └── migrations/            # 기존 DB를 올리는 번호 붙은 SQL(`NNNN_이름.sql`, 0001은 동결)
 ├── backend/
 │   ├── requirements.txt       # Flask, gunicorn
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
-│   ├── database.py            # SQLite 연결 및 초기화
+│   ├── database.py            # SQLite 연결, 초기화, 마이그레이션
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
 │   └── app.py                 # Flask REST API + 빌드된 프런트(`web/dist`) 서빙
 └── web/                       # 프런트: Vite + React 19 + TypeScript + Astryx (`goyo` 테마)
@@ -59,7 +60,7 @@ docker compose down                 # DB 볼륨은 남음
 - 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
 - 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. HTTPS 프록시와 접속 IP 설정을 넣기 전에는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오갑니다.
 - DB는 named volume `data`(실제 이름은 `<프로젝트 이름>_data`)의 `/data/goyo.db`에 있습니다.
-- 스키마가 바뀌면 `docker compose down -v`로 볼륨을 지우고 다시 띄웁니다. **컨테이너 DB의 데이터가 모두 사라집니다.**
+- 스키마가 바뀐 이미지를 띄우면 시작할 때 자동으로 마이그레이션합니다(「스키마를 바꿀 때」). `docker compose down -v`는 볼륨을 지워 **DB와 볼륨 안의 백업이 모두 사라집니다.**
 - 리버스 프록시는 포함하지 않습니다. 앞에 두면 접속 IP로 세는 요청 제한이 프록시 IP 하나로 묶입니다.
 
 ### 환경 변수
@@ -79,24 +80,48 @@ docker compose down                 # DB 볼륨은 남음
 - 강사 관리 대시보드: `http://localhost:8000/<스튜디오 코드>/admin` (데모가 아니면 이메일+비밀번호 로그인)
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
-### 스키마 변경
-출시 전에는 기존 DB를 보존하지 않아 마이그레이션이 없습니다. `db/schema_sqlite.sql`이 유일한 스키마이며, 서버를 띄우면 `init_db()`가 DB가 없을 때만 이 파일로 새로 만들고 파일 내용에서 계산한 값을 `PRAGMA user_version`에 기록합니다.
+### 스키마를 바꿀 때
+1. `db/schema_sqlite.sql`(새 DB가 쓰는 최신 모양)을 고칩니다.
+2. 같은 변경을 다음 번호의 `db/migrations/NNNN_이름.sql`로 더합니다. 번호는 `0001`부터 빠짐없이 이어져야 하고(어긋나면 시작 거부), 가장 큰 번호가 현재 버전(`PRAGMA user_version`)입니다. 이미 있는 마이그레이션 파일은 고치지 않습니다.
+3. 새 파일의 SHA-256을 `backend/smoke.py`의 `MIGRATION_HASHES`에 더합니다(`shasum -a 256 db/migrations/NNNN_이름.sql`). 목록에 없는 파일이나 내용이 바뀐 옛 파일이 있으면 스모크가 실패합니다.
+4. `cd backend && python smoke.py`가 두 경로로 만든 DB의 모양이 같은지 확인합니다. 테이블·인덱스·트리거·뷰의 SQL과 열 순서를 비교하므로, `ALTER TABLE ... ADD COLUMN`으로 더한 열은 `schema_sqlite.sql`에서도 그 테이블의 마지막 열로 적습니다.
 
-- 스키마 파일이 바뀐 뒤 예전 DB로 시작하면 버전이 달라 서버가 오류로 멈추고 DB는 건드리지 않습니다. `backend/goyo.db`를 지우고 다시 시작하면 새 스키마와 데모 데이터로 만들어집니다.
-- 홀딩 기간 보정·연락처 공개를 위해 `passes.paused_at`, `studios.phone_public`, `studios.hold_guide`가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 다시 시작하세요.
-- 체험 정리를 위해 `trial_bookings.closed_at`이 추가됐습니다(`classes.capacity`는 의미만 체험 자리 수로 바뀌고 컬럼은 그대로). 기존 `backend/goyo.db`는 지우고 다시 시작하세요. 수업 삭제는 진행 중인 체험 신청(`REQUESTED`/`CONFIRMED`/환불 필요)이 있으면 409이고, 로그인 없는 체험 응답은 `REJECTED`일 때만 `decision_note`를 싣습니다.
-- 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요.
-- 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
-- 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
-- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)을 필수로, `verify_channels`(`https://` 링크 배열, 링크마다 300자 이하, 최대 6개)를 선택으로 받아 `studios.verify_channel`에 줄바꿈으로 구분해 저장합니다.
-- 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.
-- 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
-- 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
-- 출석 취소 이력을 위해 `attendance_cancellations`(회원·스튜디오 FK `ON DELETE CASCADE`, 날짜·수업명·원래 체크 시각·되돌린 횟수·취소 시각)가 추가됐습니다. 기존 `backend/goyo.db`는 지우고 새로 만드세요. 강사가 출석을 취소하면 이력이 남고 `GET /api/history?kind=cancellations&month=YYYY-MM`과 백업 JSON에 실립니다. `POST /api/trials/<id>/decision`은 확정 전 신청의 `ATTENDED`·`NO_SHOW`를 409로, 보강 인정은 이미 인정한 출석을 409로 거절합니다. 로그인은 접속 주소별로 10분에 30번까지입니다(넘으면 429, 「요청 제한」 참고).
-- 스키마 파일은 주석·공백만 바뀌어도 해시 값이 달라져 기존 DB로는 시작이 멈춥니다.
-- 스키마 변경 절차: `db/schema_sqlite.sql`만 고칩니다. 버전은 파일 내용에서 자동으로 계산되므로 번호를 올릴 필요가 없습니다.
-- 실데이터가 생기기 전에 번호 붙은 마이그레이션 구조를 다시 넣습니다(이전 구현은 git 이력 `d50852e`). 그때 `init_db()`의 "DB 파일을 지우라"는 멈춤 분기와 문구도 함께 없애고, 지금 `user_version`에는 스키마 해시가 들어 있으므로 번호 방식으로 돌아갈 때 기존 DB의 값을 다시 정해야 합니다.
-- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `backend/goyo.db`를 복사해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
+- 마이그레이션 파일에 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`이나 `PRAGMA user_version = ...`을 쓰면 거부하고 전부 되돌립니다(`CREATE TRIGGER ... BEGIN ... END`는 됩니다). 파일은 `;`로 끝나야 하고(뒤에 주석은 됩니다), 닫히지 않은 주석이 있거나 빈 파일이면 실행하지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
+- SQLite의 `ALTER TABLE`로 안 되는 변경(제약·타입 변경 등)은 테이블을 다시 만듭니다.
+  1. 그 테이블에 딸린 인덱스·트리거와, 그 테이블을 읽는 뷰의 정의를 적어 둡니다. 뷰는 먼저 `DROP VIEW` 합니다.
+  2. 새 정의로 `<테이블>_new`를 만들고 `INSERT INTO <테이블>_new (...) SELECT ... FROM <테이블>`로 옮깁니다.
+  3. `AUTOINCREMENT` 테이블은 지운 행의 번호가 다시 쓰이지 않게 `DROP` 전에 `sqlite_sequence` 값을 옮깁니다(`t`를 테이블 이름으로 바꿉니다).
+     ```sql
+     INSERT INTO sqlite_sequence(name,seq) SELECT 't_new',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='t_new');
+     UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='t') WHERE name='t_new';
+     ```
+  4. `DROP TABLE <테이블>` → `ALTER TABLE <테이블>_new RENAME TO <테이블>`
+  5. 인덱스·트리거·뷰를 다시 만듭니다.
+- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<지금 버전>`에 백업한 뒤 차례로 적용합니다. 같은 이름의 파일이 이미 있으면 덮어쓰지도 새로 뜨지도 않습니다. 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
+- 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 새 버전이 정상인 것을 확인하면 지웁니다. 남겨 두면 같은 버전에서 다시 올릴 때 새 백업을 뜨지 않습니다.
+- DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
+
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>`, `N`은 되돌아갈 버전. `/data/backups` 안이 아닙니다)을 **옛 이미지로** 복원합니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라집니다.
+
+1. `docker compose stop app`
+2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
+3. `docker compose run --rm app python manage.py restore /data/goyo.db.pre-migration-v<N> --yes`
+4. `docker compose start app`이 아니라 `docker compose up -d app`으로 띄웁니다(새 이미지의 컨테이너가 남아 있으면 `start`는 그것을 다시 켭니다).
+5. 다시 새 버전으로 올리기 전에 `/data/goyo.db.pre-migration-v<N>`을 다른 이름으로 옮깁니다. 남아 있으면 되돌린 뒤에 쌓인 데이터가 백업되지 않습니다.
+
+지금까지의 스키마·동작 변경 내역입니다.
+
+- 홀딩 기간 보정·연락처 공개를 위해 `passes.paused_at`, `studios.phone_public`, `studios.hold_guide`가 추가됐습니다.
+- 체험 정리를 위해 `trial_bookings.closed_at`이 추가됐습니다(`classes.capacity`는 의미만 체험 자리 수로 바뀌고 컬럼은 그대로). 수업 삭제는 진행 중인 체험 신청(`REQUESTED`/`CONFIRMED`/환불 필요)이 있으면 409이고, 로그인 없는 체험 응답은 `REJECTED`일 때만 `decision_note`를 싣습니다.
+- 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다.
+- 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
+- 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
+- 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)을 필수로, `verify_channels`(`https://` 링크 배열, 링크마다 300자 이하, 최대 6개)를 선택으로 받아 `studios.verify_channel`에 줄바꿈으로 구분해 저장합니다.
+- 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.
+- 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
+- 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
+- 출석 취소 이력을 위해 `attendance_cancellations`(회원·스튜디오 FK `ON DELETE CASCADE`, 날짜·수업명·원래 체크 시각·되돌린 횟수·취소 시각)가 추가됐습니다. 강사가 출석을 취소하면 이력이 남고 `GET /api/history?kind=cancellations&month=YYYY-MM`과 백업 JSON에 실립니다. `POST /api/trials/<id>/decision`은 확정 전 신청의 `ATTENDED`·`NO_SHOW`를 409로, 보강 인정은 이미 인정한 출석을 409로 거절합니다. 로그인은 접속 주소별로 10분에 30번까지입니다(넘으면 429, 「요청 제한」 참고).
+- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `python manage.py backup <폴더>`로 백업해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
 
 ### 요청 제한 (로그인 없는 경로)
 접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다.
@@ -109,7 +134,7 @@ docker compose down                 # DB 볼륨은 남음
 | `POST /api/renewals` | 같은 IP + 스튜디오의 저장된 재등록 요청 | 20건 | 1시간 |
 | `GET /api/studios/search` | 같은 IP의 요청 | 30번 | 1분 |
 | `POST /api/public/report` | 같은 IP + 스튜디오의 저장된 신고 | 3건 | 1시간 |
-| `POST /api/auth/login` | 같은 IP의 로그인 시도(성공도 셈). 로그인하려는 스튜디오의 유효한 기기 쿠키가 있는 요청은 세지도 막지도 않음 | 30번 | 10분 |
+| `POST /api/auth/login` | 같은 IP의 로그인 시도(성공도 셈). 로그인하려는 스튜디오의 유효한 기기 쿠키가 있는 요청은 IP 대신 그 기기 쿠키별로 따로 셈 | 30번 | 10분 |
 
 프로세스 메모리 방식이라 서버를 재시작하면 초기화되고, 프로세스를 여러 개 띄우면 프로세스마다 따로 셉니다.
 
@@ -127,8 +152,32 @@ python manage.py resolve-reports <코드>  # 실행 시점의 그 스튜디오 �
 python manage.py purge-reports           # 처리 90일 또는 접수 1년이 지난 신고를 지우고 건수를 출력(매일 실행용)
 python manage.py purge                   # 매일 정리: 1년 지난 결제·출석 취소 이력 삭제, 90일 방치된 입금자명 비움, 기한 지난 신고 삭제. 건수만 출력
 python manage.py delete-studio <코드> [--yes]  # 스튜디오와 그 데이터 전부 삭제. --yes 없이는 지울 건수만 표시. 되돌릴 수 없음, 데모는 거절
+python manage.py backup <폴더> [--keep N]  # <폴더>/goyo-YYYYmmdd-HHMMSS.db(한국 시각)를 만들고 최근 N개(기본 14)만 남김
+python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀. 서버를 멈춘 뒤 실행. --yes 없이는 덮어쓸 대상만 표시
 ```
 없는 코드는 오류 메시지와 종료 코드 1이고, 데모 스튜디오는 `suspend`·`reset-password`를 거절합니다. 임시 비밀번호는 안전한 경로로 강사에게 전하고 설정 탭에서 바꾸게 안내하세요.
+
+### 백업·복원
+- DB는 WAL 모드라 DB 파일 옆에 `-wal`·`-shm` 파일이 생깁니다. DB 파일 하나만 복사하면 최근 내용이 빠질 수 있으니 `backup` 명령을 씁니다. 서버를 켠 채 실행할 수 있습니다.
+- `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다. DB 파일이 없거나 고요 스튜디오 DB가 아니면 아무것도 만들지 않고 종료 코드 1입니다.
+- `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌립니다.
+- 복원하면 백업 뒤에 지운 기록, 삭제한 스튜디오, 바꾸기 전의 비밀번호가 되살아납니다. 복원한 뒤 `python manage.py purge`를 실행하고, 그 사이에 한 삭제와 비밀번호 재설정을 다시 합니다.
+- WAL 모드는 네트워크 파일시스템에서 쓸 수 없으므로 DB는 로컬 디스크(볼륨)에 둡니다.
+- `purge`·`delete-studio`가 「지웠지만 WAL 파일을 비우지 못했어요」를 내고 종료 코드 1로 끝나면 삭제는 반영됐지만 지운 값이 `-wal` 파일에 남아 있습니다. 서버가 한가할 때 `python manage.py purge`를 다시 실행합니다(삭제한 스튜디오는 `delete-studio`를 다시 실행해도 WAL을 비우지 않습니다).
+- 지금 DB가 손상돼 `restore`가 실패하면 서버를 멈추고 `goyo.db`·`goyo.db-wal`·`goyo.db-shm`을 다른 곳으로 옮긴 뒤 다시 실행합니다.
+- 백업 파일과 `.before-restore`·`.pre-migration-v<N>` 사본에는 회원 정보뿐 아니라 비밀번호 해시와 신고 사유가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
+- `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본은 운영자가 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
+
+Docker Compose에서는 다음과 같이 합니다.
+```bash
+docker compose exec app python manage.py backup /data/backups
+docker compose cp app:/data/backups ~/goyo-backups    # 볼륨 밖, 저장소 밖에도 보관
+
+docker compose stop app
+docker compose run --rm app python manage.py restore /data/backups/goyo-YYYYmmdd-HHMMSS.db --yes
+docker compose start app
+```
+밖에 둔 파일을 다시 넣어 복원할 때는 `docker compose cp <파일> app:/data/backups/` 뒤에 `docker compose exec -u root app chown goyo /data/backups/<파일 이름>`을 실행하고 서버를 멈춥니다.
 
 ### 스모크 검증
 ```bash
@@ -156,7 +205,7 @@ cd backend && python smoke.py
 | 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정(`phone_public` 연락처 공개, `hold_guide` 홀딩 규칙 300자 포함, 입력 규칙은 아래)·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history?month=&kind=`(`kind`는 `attendance`(기본)·`payments`·`trials`·`contacts`·`cancellations`이고 나머지는 `{month, kind, items}`로 주며 모르는 값은 400, 체험 줄에는 연락처·메모·입금자명·거절 사유를 싣지 않음) | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 이미 인정한 출석의 보강 인정은 409. 출석은 `member_id`+`phone_last4`가 맞을 때만 받고(`member_id` 없으면 400, 불일치 404), 같은 뒤 4자리 회원은 `/api/pass/lookup` 후보에서 고릅니다(출석 화면은 `include_trials: true`로 불러 오늘 확정된 체험자도 `kind: "trial"` 후보로 받고, 그 후보는 `POST /api/checkin/trial`(`trial_id`+`phone_last4`)로 출석합니다. 오늘 날짜의 `CONFIRMED` 신청만 `ATTENDED`로 바뀌고 이미 출석했으면 200, 확정 전이면 409, 그 밖은 404이며 회원 수강권·출석 기록은 건드리지 않습니다). 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
-| 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |
+| 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. `PUT`의 `closed_dates`는 실제 `YYYY-MM-DD` 날짜를 쉼표로 이은 문자열이 아니면 400이고 아무것도 저장하지 않습니다. 만들기(`POST /api/classes`)는 잘못된 날짜를 버리고 나머지만 저장합니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |
 | 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`, 같은 연락처의 회원이나 대기 카드가 있으면 409이고 본인 확인 실패로 셈), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/pass/cancel`(`refund_amount` 0~9,999,999, 0보다 크면 `payment_method` 필수)·`pass/restore`(취소한 수강권만, 이용 중·만료·홀딩만 취소되고 나머지는 409), `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 회원 추가(`POST`)는 휴대폰 번호(아래 입력 규칙), `end_date`는 오늘 기준 5년 이내, 횟수권이면 선택 `remaining_count`(0~총 횟수)를 받습니다. 수정(`PUT`)은 이름 비움·휴대폰 번호가 아니면 400이고, 승인된 회원의 가장 최근 수강권에 `end_date`(시작일 이상 오늘+5년 이하)와 횟수권의 `remaining_count`(0~총 횟수, `used_count`로 환산)를 보낼 수 있으며(승인 대기 회원은 409), 하나라도 400이면 아무것도 저장하지 않습니다. 등록 카드·승인·홀딩(`pass_status`는 `ACTIVE`/`PAUSED`만, 해제하면 쉰 날수만큼 `end_date` 연장하고 응답에 `held_days`)·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`·`cancel`(신청 연락처 필요, 취소는 `REQUESTED`/`CONFIRMED`이고 수업 시작 전일 때만이며 입금한 건은 `REFUND_NEEDED`로 남음), `POST /api/trials/<id>/close`(`ATTENDED` 완료 건을 할 일 목록에서 내림, 상태는 그대로), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기, 확정 전 신청의 `ATTENDED`·`NO_SHOW`는 409)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
@@ -171,7 +220,6 @@ cd backend && python smoke.py
 - 로그인 없이 부르는 `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/renewals`는 본문의 `member_id`를 같은 본문의 `phone_last4`가 그 회원과 일치할 때만 받고(불일치 404), 응답의 회원 객체에 전화번호·메모·비상 연락처를 넣지 않습니다. 
 - 입력 규칙: 회원·등록 카드·체험 신청의 연락처는 휴대폰 번호(`+82 10-…`도 받음)만 받아 숫자만 저장하고(`01012345678`), 중복·본인 확인 비교도 같은 형식으로 합니다. 보이지 않는 서식 문자(제로 너비 공백·방향 제어 등, 결합 이모지용 U+200D만 제외)는 거절하지 않고 저장 전에 지웁니다. 이름·입금자명은 줄바꿈 없이 1~30자, 메모는 300자, 등록 카드의 비상 연락처의 관계는 20자 이하, 번호는 전화번호(숫자 9~11자리, 유선 포함, 빈 값 허용)이며 넘거나 틀리면 자르지 않고 400과 어느 항목이 틀렸는지 알려 줍니다. `class_id`는 정수 또는 `null`, `class_id_explicit`는 불리언만 받습니다. 등록 카드 연락처에 글자가 섞이면(숫자·공백·`()+.-` 외) 400입니다. 스튜디오 개설에서 강사 호칭을 빈 값으로 보내면 400이고(안 보내면 `원장님`), 안내 문구(`msg_soft`·`msg_plain`)는 빈 값으로 저장할 수 없습니다. 본문이 JSON 객체가 아니거나 없는 경로·허용하지 않는 메서드·서버 오류는 `/api/` 아래에서 모두 `{"error": "한국어 메시지"}` JSON입니다. 형식 오류 400은 본인 확인 실패로 세지 않습니다.
 - 강사 입력 규칙(`POST /api/studio`·`/api/studios`, 보내지 않은 항목은 그대로 두고 틀리면 저장 없이 400): 스튜디오 이름 1~60자, 강사 호칭 1~30자(빈 값 불가), 종목 60자, 위치·주차·복장 안내 500자, 연장 기준 안내 300자, 은행 20자, 예금주 30자, 안내 문구(`msg_soft`·`msg_plain`) 1~1000자. 대표 연락처는 `0`으로 시작하는 9~11자리(`+82`는 국내 형식으로)로 숫자만, 계좌번호는 7~16자리로 숫자만 저장하며 비워 둘 수 있습니다. 카카오페이 링크는 비우거나 `https://qr.kakaopay.com/`·`https://link.kakaopay.com/`으로 시작해야 합니다. 임박 기준 일수 0~60, 임박 기준 횟수 0~50, 유예 일수 0~365는 정수만 받고, 토스 버튼·연락처 공개는 불리언만, 휴무일은 `YYYY-MM-DD`를 쉼표로 이어 보냅니다(틀린 항목이 있으면 400). 수업명 1~40자, 템플릿 제목 1~40자·본문 1~1000자·말투 `soft`/`plain`, 연락 기록 `channel`은 `SMS`/`SHARE`/`COPY`, `month`는 실제 `YYYY-MM`입니다.
-- 저장 형식이 바뀌었으므로 기존 `backend/goyo.db`는 지우고 새로 만드세요.
 - 로그인은 이메일 기준 5회 실패 시 5분 잠금(429, IP를 바꿔도 같음)이며, 비밀번호가 맞은 브라우저는 기기 쿠키(`goyo_dev_<스튜디오 id>`, 180일, 비밀번호가 바뀌면 무효)로 자기만의 카운터를 써서 이메일을 아는 다른 사람의 실패에 막히지 않습니다. 또한 계좌 변경·비밀번호 변경의 현재 비밀번호 실패도 같은 횟수에 더해지며 잠긴 동안 두 경로도 429입니다. 송금 받는 곳(은행·계좌·예금주·계좌 안내·카카오페이 링크)이 바뀌는 `POST /api/studio`는 본문의 `current_password`가 없거나 틀리면 403 `PASSWORD_REQUIRED`이고 계좌번호가 있으면 예금주가 필수입니다. 개설은 IP당 시간당 5건(429, 이메일 중복으로 거절된 시도도 셈)이며 프로세스 메모리로 관리합니다.
 
 ## 배포 메모 (v5 참고)

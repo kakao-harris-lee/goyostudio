@@ -2,9 +2,13 @@ __pycache__/
 backend/goyo.db
 backend/goyo.db.bak-*
 backend/goyo.db-*
+backend/goyo.db.*
 .playwright-mcp/
 .env
 .env.*
 !.env.example
 web/node_modules/
 web/dist/
+goyo-*.db*
+goyo-backups/
+backups/
