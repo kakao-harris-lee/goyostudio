@@ -53,13 +53,13 @@
 cd web && npm ci
 npm run build && npx astryx doctor --built .
 # 서버
-cd backend
+cd ../backend
 pip install -r requirements.txt
 python app.py
 # 문법 검증
 python -m py_compile app.py database.py seed.py
 # 프런트를 고치는 동안: dev 서버가 /api를 python app.py로 넘긴다
-cd web && npm run dev
+cd ../web && npm run dev
 # 컨테이너로 띄우기 (저장소 루트에서, 이미지 빌드가 web/도 빌드한다)
 docker compose up -d --build
 ```

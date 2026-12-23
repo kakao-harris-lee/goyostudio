@@ -38,7 +38,9 @@ app.config.update(
 
 @app.after_request
 def cache_hashed_assets(response):
-    if request.endpoint == "static" and request.path.startswith("/assets/") and response.status_code in (200, 206, 304):
+    # /assets/../index.html은 해시 없는 파일을 내주므로 오래 캐시하면 안 된다
+    hashed = request.path.startswith("/assets/") and ".." not in request.path
+    if request.endpoint == "static" and hashed and response.status_code in (200, 206, 304):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return response
 

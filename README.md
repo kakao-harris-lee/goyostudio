@@ -131,7 +131,7 @@ cd backend && python smoke.py
 ```
 임시 DB를 쓰므로 `goyo.db`는 건드리지 않습니다. 항목별 PASS/FAIL을 출력하고 실패가 있으면 종료 코드 1을 반환합니다.
 
-`main`에 올라가는 커밋과 모든 PR에서 GitHub Actions(`.github/workflows/ci.yml`)가 Python 문법 검증과 이 스모크, 그리고 `web/`의 빌드(테마 빌드, 타입 검사, 번들)와 `astryx doctor` 점검을 돌립니다. Docker 이미지 빌드는 CI에서 돌리지 않습니다.
+`main`에 올라가는 커밋과 모든 PR에서 GitHub Actions(`.github/workflows/ci.yml`)가 Python 문법 검증과 이 스모크, 그리고 `web/`의 빌드(테마 빌드, 타입 검사, 번들)와 `astryx doctor` 점검을 돌립니다. 또 Docker 이미지를 빌드해 컨테이너가 새 프런트를 내주는지 확인합니다.
 
 ## 샘플 테스트 시나리오 (뒤 4자리, 데모 스튜디오 `goyo-jeju` 기준)
 

@@ -57,3 +57,20 @@ jobs:
         run: npx astryx doctor
       - name: 빌드 결과 점검
         run: npx astryx doctor --built .
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: 이미지 빌드
+        run: docker compose build
+      - name: 컨테이너가 새 프런트를 내주는지
+        run: |
+          docker compose up -d --wait
+          curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          asset=$(curl -fsS http://127.0.0.1:8000/ | grep -o '/assets/[^"]*\.js' | head -1)
+          curl -fsSI "http://127.0.0.1:8000$asset" | grep -qi 'cache-control: .*immutable'
+      - name: 컨테이너 로그
+        if: failure()
+        run: docker compose logs
