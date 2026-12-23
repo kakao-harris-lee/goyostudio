@@ -196,8 +196,8 @@ function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
           <HStack gap={2} align="center">
             {x.check_status !== 'NORMAL' && <Token label={label} color={color} />}
             <Button label={`${x.name} 취소`} variant="ghost" isLoading={busy} onClick={() => setConfirming(true)}>
-취소
-</Button>
+              취소
+            </Button>
           </HStack>
         }
       />

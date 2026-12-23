@@ -10,9 +10,9 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { api } from '../lib/api';
-import { navigate, readRoute, type AdminTab } from '../lib/route';
+import { navigate, type AdminTab } from '../lib/route';
 import { storeSet, studioKey } from '../lib/storage';
 import { studioLink } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
@@ -22,7 +22,7 @@ import { shownValue } from './flow';
 import { QrCode, QrPoster } from './QrPoster';
 import { productSummary, STUDIO_STEPS } from './settingsFlow';
 import { useSettingsWizard } from './SettingsWizard';
-import { useInstructorToast } from './toasts';
+import { ToastScopeContext, useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
 import { SummaryRow } from './Wizard';
@@ -211,6 +211,7 @@ function PasswordCard({ code, email }: { code: string; email: string }) {
 function DataCard({ dashboard, reload }: { dashboard: Dashboard; reload: () => Promise<void> }) {
   const { studio, today } = dashboard;
   const { notify } = useInstructorToast();
+  const scope = useContext(ToastScopeContext);
   const attempt = useAction();
   const [downloading, runBackup] = useBusy(`backup:${studio.code}`);
   const [resetting, runReset] = useBusy(`reset:${studio.code}`);
@@ -221,8 +222,7 @@ function DataCard({ dashboard, reload }: { dashboard: Dashboard; reload: () => P
       await attempt(async () => {
         const data = await api('/api/backup');
         // 받는 사이에 강사 화면을 벗어났으면 회원 정보가 담긴 파일을 만들지 않는다
-        const route = readRoute();
-        if (route.studio !== studio.code || route.mode !== 'admin') return;
+        if (!scope.isOpen) return;
         const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
         const anchor = document.createElement('a');
         anchor.href = url;

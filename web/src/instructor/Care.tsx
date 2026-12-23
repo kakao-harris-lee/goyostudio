@@ -258,8 +258,8 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
         </Text>
         <HStack>
           <Button label={`${m.name} 홀딩 해제`} variant="primary" isLoading={busy} onClick={resume}>
-홀딩 해제
-</Button>
+            홀딩 해제
+          </Button>
         </HStack>
       </VStack>
     </Card>
@@ -294,8 +294,8 @@ function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
         </HStack>
         <HStack>
           <Button label={`${c.member_name} 발급 완료`} variant="primary" isLoading={busy} onClick={() => setConfirming(true)}>
-발급 완료
-</Button>
+            발급 완료
+          </Button>
         </HStack>
       </VStack>
       <AlertDialog

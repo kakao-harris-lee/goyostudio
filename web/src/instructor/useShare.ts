@@ -1,10 +1,12 @@
+import { useContext } from 'react';
 import { api } from '../lib/api';
-import { useInstructorToast } from './toasts';
+import { ToastScopeContext, useInstructorToast } from './toasts';
 
 type Recipient = { phone?: string; memberId?: number; reason?: string };
 
 export function useShare() {
   const { notify, showError } = useInstructorToast();
+  const scope = useContext(ToastScopeContext);
   const copy = async (text: string, done = '복사됐어요.') => {
     try {
       await navigator.clipboard?.writeText(text);
@@ -30,6 +32,8 @@ export function useShare() {
         showError((e as Error).message);
         return false;
       }
+      // 기다리는 사이 강사 화면이 닫혔으면 회원의 번호와 문구를 밖으로 내보내지 않는다
+      if (!scope.isOpen) return false;
     }
     if (channel === 'SMS') location.href = `sms:${phone.replace(/\D/g, '')}?body=${encodeURIComponent(message)}`;
     // 공유 창을 사용자가 닫아도 오류로 알리지 않는다

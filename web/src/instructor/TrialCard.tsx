@@ -168,11 +168,11 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                 variant="destructive"
                 isLoading={deciding}
                 onClick={() => decide('REJECTED', rejectReason)}>
-거절 확정
-</Button>
+                거절 확정
+              </Button>
               <Button label={`${t.name} 취소`} variant="ghost" onClick={() => setRejectReason(undefined)}>
-취소
-</Button>
+                취소
+              </Button>
             </HStack>
           </VStack>
         ) : (
@@ -184,37 +184,37 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                   variant={main}
                   isLoading={deciding}
                   onClick={() => decide('CONFIRMED', '입금 확인')}>
-수락 · 확정
-</Button>
+                  수락 · 확정
+                </Button>
                 <Button label={`${t.name} 거절`} onClick={() => setRejectReason(REJECT_REASONS[0])}>
-거절
-</Button>
+                  거절
+                </Button>
               </>
             )}
             {t.status === 'CONFIRMED' && (
               <>
                 <Button label={`${t.name} 출석 완료`} variant={main} isLoading={deciding} onClick={() => decide('ATTENDED', '')}>
-출석 완료
-</Button>
+                  출석 완료
+                </Button>
                 <Button label={`${t.name} 노쇼`} isDisabled={deciding} onClick={() => decide('NO_SHOW', '노쇼')}>
-노쇼
-</Button>
+                  노쇼
+                </Button>
                 <Button
                   label={`${t.name} 노쇼 문자`}
                   variant="ghost"
                   onClick={() => sms(renderTpl(dashboard, 'TRIAL_NOSHOW', 'soft', trialVars(t)))}>
-노쇼 문자
-</Button>
+                  노쇼 문자
+                </Button>
               </>
             )}
             {t.status === 'ATTENDED' && (
               <>
                 <Button label={`${t.name} 본 등록 전환`} variant="primary" onClick={onConvert}>
-본 등록 전환
-</Button>
+                  본 등록 전환
+                </Button>
                 <Button label={`${t.name} 목록에서 내리기`} isLoading={closing} onClick={() => setConfirming(true)}>
-목록에서 내리기
-</Button>
+                  목록에서 내리기
+                </Button>
               </>
             )}
             {closedDay && (
@@ -229,8 +229,8 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                     }),
                   )
                 }>
-휴강 안내 문자
-</Button>
+                휴강 안내 문자
+              </Button>
             )}
             {t.payment_status === 'REFUND_NEEDED' && (
               <Button
@@ -246,15 +246,15 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                     });
                   })
                 }>
-환불 완료
-</Button>
+                환불 완료
+              </Button>
             )}
             <Button label={`${t.name} ${smsLabel}`} variant="ghost" onClick={() => sms(preview)}>
               {smsLabel}
             </Button>
             <Button label={`${t.name} 복사`} variant="ghost" onClick={() => copy(preview)}>
-복사
-</Button>
+              복사
+            </Button>
           </HStack>
         )}
       </VStack>

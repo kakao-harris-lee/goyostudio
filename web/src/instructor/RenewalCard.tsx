@@ -68,8 +68,8 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
                   });
                 })
               }>
-환불 완료
-</Button>
+              환불 완료
+            </Button>
           </HStack>
         </VStack>
       </Card>
@@ -174,21 +174,21 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             />
             <HStack gap={2} wrap="wrap">
               <Button label={`${r.member_name} 반려 확정`} variant="destructive" isLoading={rejecting} onClick={reject}>
-반려 확정
-</Button>
+                반려 확정
+              </Button>
               <Button label={`${r.member_name} 취소`} variant="ghost" onClick={() => setForm(undefined)}>
-취소
-</Button>
+                취소
+              </Button>
             </HStack>
           </VStack>
         ) : (
           <HStack gap={2} wrap="wrap">
             <Button label={`${r.member_name} 입금 확인 · 연장 승인`} variant="primary" isLoading={approving} onClick={approve}>
-입금 확인 · 연장 승인
-</Button>
+              입금 확인 · 연장 승인
+            </Button>
             <Button label={`${r.member_name} 반려`} onClick={() => setForm({ reason: REASONS[0], note: '', refund: false, error: '' })}>
-반려
-</Button>
+              반려
+            </Button>
           </HStack>
         )}
       </VStack>

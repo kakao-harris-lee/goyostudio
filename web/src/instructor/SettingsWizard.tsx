@@ -53,7 +53,11 @@ export function useSettingsWizard(dashboard: Dashboard, reload: () => Promise<vo
   };
   const change: ProgressChange = (id, patch) => {
     const kept = readKept<Open>(DRAFT);
-    if (kept?.progress.id === id) keep(DRAFT, { ...kept, progress: patched(kept.progress, patch) });
+    if (kept?.progress.id === id) {
+      const next = patched(kept.progress, patch);
+      // 닫고 다시 연 사람이 비밀번호를 모른 채 저장할 수 없어야 한다
+      keep(DRAFT, { ...kept, progress: { ...next, draft: { ...next.draft, current_password: '' } } });
+    }
     setWizard((prev) => (prev?.progress.id === id ? { ...prev, progress: patched(prev.progress, patch) } : prev));
   };
 

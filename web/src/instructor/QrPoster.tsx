@@ -48,7 +48,7 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
       padding={4}
       className="qr-poster"
     >
-      <VStack gap={4} align="center">
+      <VStack gap={4} align="center" className="qr-poster-sheet">
         <Text weight="bold" color="accent">
           {studio.name}
         </Text>

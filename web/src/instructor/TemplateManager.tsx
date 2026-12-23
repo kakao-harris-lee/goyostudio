@@ -97,7 +97,7 @@ export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
               code={code}
               template={t}
               isEditing={editing === t.id}
-              onEdit={(on) => setEditing(on ? t.id : undefined)}
+              onEdit={(on) => setEditing((cur) => (on ? t.id : cur === t.id ? undefined : cur))}
               reload={reload}
             />
           ))}
@@ -124,7 +124,7 @@ function TemplateCard({ code, template: t, isEditing, onEdit, reload }: CardProp
           <StackItem size="fill">
             <HStack gap={2} align="center" wrap="wrap">
               <Text weight="bold">{t.title}</Text>
-              {!!t.is_custom && <Token label="수정됨" color="blue" />}
+              {!!t.is_custom && !!t.is_builtin && <Token label="수정됨" color="blue" />}
             </HStack>
           </StackItem>
           <HStack gap={1}>

@@ -14,9 +14,19 @@ body {
     visibility: hidden;
   }
 
+  /* 열린 모달 안으로 옮겨 오는 토스트에 회원 이름이 들 수 있어, 포스터 내용만 골라 보인다 */
   body .qr-poster,
-  body .qr-poster * {
+  body .qr-poster-sheet,
+  body .qr-poster-sheet * {
     visibility: visible;
+  }
+
+  /* 등장 애니메이션 첫 프레임에 인쇄가 불려도 빈 쪽이 나오지 않게 한다 */
+  body .qr-poster {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .qr-poster button {

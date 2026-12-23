@@ -258,8 +258,8 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
             <HStack gap={1} wrap="wrap">
               {isPending ? (
                 <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
-승인
-</Button>
+                  승인
+                </Button>
               ) : isCancelled ? (
                 <>
                   <Button
@@ -267,34 +267,34 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                     variant="primary"
                     isLoading={restoreBusy}
                     onClick={() => setConfirming('restore')}>
-복원
-</Button>
+                    복원
+                  </Button>
                   <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
-+연장
-</Button>
+                    +연장
+                  </Button>
                 </>
               ) : (
                 <>
                   <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
-+연장
-</Button>
+                    +연장
+                  </Button>
                   <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
                     {paused ? '홀딩 해제' : '홀딩'}
                   </Button>
                   <Button label={`${m.name} 수강권 취소`} onClick={onCancel}>
-수강권 취소
-</Button>
+                    수강권 취소
+                  </Button>
                 </>
               )}
               <Button label={`${m.name} 수정`} variant="ghost" onClick={onEdit}>
-수정
-</Button>
+                수정
+              </Button>
               <Button label={`${m.name} 메시지`} variant="ghost" onClick={onMessage}>
-메시지
-</Button>
+                메시지
+              </Button>
               <Button label={`${m.name} 삭제`} variant="ghost" isLoading={deleteBusy} onClick={() => setConfirming('delete')}>
-삭제
-</Button>
+                삭제
+              </Button>
             </HStack>
           </VStack>
         }
