@@ -285,7 +285,7 @@ function TrialEnd({ code, today, trial: t, reload }: TrialEndProps) {
     '되돌릴 수 없어요. 결제 기록은 남아요.',
     t.status === 'ATTENDED' && '지우면 본 등록 전환을 할 수 없게 돼요.',
     t.status === 'CONFIRMED' &&
-      '지우면 출석 처리와 본 등록 전환을 할 수 없게 돼요. 돌려줄 체험비가 없는지도 확인해 주세요.',
+      '출석 처리가 안 된 신청이에요. 돌려줄 체험비가 없는지 확인해 주세요.',
     t.payment_status === 'UNPAID' && '뒤늦게 송금된 것이 없는지 확인한 뒤 지워 주세요.',
   ]
     .filter(Boolean)
