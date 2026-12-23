@@ -1,0 +1,106 @@
+import { defineTheme } from '@astryxdesign/core/theme';
+import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+
+export const colorModes = ['light'] as const;
+
+const sage = {
+  50: '#f1f5f3',
+  100: '#e2eae6',
+  200: '#c7d5ce',
+  400: '#7d978b',
+  600: '#4c655a',
+};
+const card = '#ffffff';
+const line = '#e3e6e2';
+const text = '#1f2422';
+const textSecondary = '#5f6863';
+
+const status = {
+  success: ['#1f6f43', '#e7f4ec'],
+  warning: ['#8a5a00', '#fff6e0'],
+  error: ['#b42318', '#fdecec'],
+  info: ['#255a7c', '#eef4f8'],
+};
+
+const scale = { base: 17, ratio: 1.18 };
+const fontSizes = {
+  '--font-size-sm': '0.9375rem',
+  '--font-size-base': '1.0625rem',
+  '--font-size-lg': '1.25rem',
+  '--font-size-xl': '1.5rem',
+  '--font-size-2xl': '1.75rem',
+};
+const font = {
+  family: 'Pretendard Variable',
+  fallbacks: '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
+};
+
+export const goyoTheme = defineTheme({
+  name: 'goyo',
+  extends: neutralTheme,
+  typography: { scale, body: font, heading: font },
+  // neutral의 터치·좁은 화면 규칙이 본문을 16px로 되돌리므로 같은 조건으로 다시 덮는다
+  adaptations: {
+    rules: [
+      {
+        when: { pointer: 'coarse', width: { below: 'lg' } },
+        value: { typography: { scale }, tokens: fontSizes },
+      },
+    ],
+  },
+  tokens: {
+    ...fontSizes,
+
+    '--color-accent': sage[600],
+    '--color-accent-muted': sage[100],
+    '--color-on-accent': card,
+    '--color-text-accent': sage[600],
+    '--color-icon-accent': sage[600],
+
+    '--color-background-body': '#f6f7f5',
+    '--color-background-surface': card,
+    '--color-background-card': card,
+    '--color-background-popover': card,
+    '--color-background-muted': sage[50],
+
+    '--color-border': line,
+    '--color-border-emphasized': sage[200],
+    '--color-border-control': sage[400],
+
+    '--color-text-primary': text,
+    '--color-text-secondary': textSecondary,
+    '--color-icon-primary': text,
+    '--color-icon-secondary': textSecondary,
+
+    '--color-success': status.success[0],
+    '--color-text-success': status.success[0],
+    '--color-success-muted': status.success[1],
+    '--color-on-success': card,
+    '--color-on-success-muted': status.success[0],
+
+    '--color-warning': status.warning[0],
+    '--color-text-warning': status.warning[0],
+    '--color-warning-muted': status.warning[1],
+    '--color-on-warning': card,
+    '--color-on-warning-muted': status.warning[0],
+
+    '--color-error': status.error[0],
+    '--color-text-error': status.error[0],
+    '--color-error-muted': status.error[1],
+    '--color-on-error': card,
+    '--color-on-error-muted': status.error[0],
+
+    '--color-info': status.info[0],
+    '--color-text-info': status.info[0],
+    '--color-info-muted': status.info[1],
+    '--color-on-info': card,
+    '--color-on-info-muted': status.info[0],
+
+    '--radius-element': '0.875rem',
+    '--radius-container': '1rem',
+
+    '--size-element-sm': '2.75rem',
+    '--size-element-md': '2.75rem',
+    '--size-element-lg': '3.25rem',
+  },
+});

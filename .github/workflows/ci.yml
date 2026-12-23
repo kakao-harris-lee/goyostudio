@@ -36,3 +36,25 @@ jobs:
       - name: 통합 스모크
         working-directory: backend
         run: python smoke.py
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 의존성 설치
+        run: npm ci
+      - name: 빌드
+        run: npm run build
+      - name: Astryx 점검
+        run: npx astryx doctor
+      - name: 빌드 결과 점검
+        run: npx astryx doctor --built dist

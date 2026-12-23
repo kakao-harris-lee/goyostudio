@@ -1,0 +1,35 @@
+import { readRoute } from './route';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let authRequiredListener: (message: string) => void = () => {};
+
+export function onAuthRequired(listener: (message: string) => void) {
+  authRequiredListener = listener;
+}
+
+export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
+  const { studio } = readRoute();
+  if (studio) headers['X-Studio-Code'] = studio;
+  const res = await fetch(path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
+      authRequiredListener(data.error);
+      // 안내는 위에서 한 번만 하므로 호출부의 토스트가 겹치지 않게 메시지를 비운다
+      throw new ApiError('', res.status, data.code);
+    }
+    throw new ApiError(data.error || '요청 실패', res.status, data.code);
+  }
+  return data as T;
+}

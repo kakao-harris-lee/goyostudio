@@ -1,0 +1,25 @@
+{
+  "name": "goyo-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "astryx theme build src/themes/goyo/goyoTheme.ts && tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.30",
+    "@astryxdesign/theme-neutral": "0.7.30",
+    "@stylexjs/stylex": "^0.19.2",
+    "pretendard": "^1.3.9",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "0.7.30",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.5"
+  }
+}

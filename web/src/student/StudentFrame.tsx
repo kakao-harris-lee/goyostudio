@@ -1,0 +1,39 @@
+import { AppShell } from '@astryxdesign/core/AppShell';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
+import { VStack } from '@astryxdesign/core/VStack';
+import type { ReactNode } from 'react';
+import { navigate, type Mode } from '../lib/route';
+import { BrandButton } from '../shared/BrandButton';
+
+type Props = { studioName?: string; mode: Mode; children: ReactNode };
+
+export function StudentFrame({ studioName, mode, children }: Props) {
+  return (
+    <AppShell height="auto" mobileNav={false} variant="wash">
+      <Layout
+        height="auto"
+        contentWidth={640}
+        padding={4}
+        header={
+          <LayoutHeader hasDivider>
+            <VStack gap={2}>
+              <HStack>
+                <BrandButton studioName={studioName} />
+              </HStack>
+              {studioName && (
+                <TabList value={mode} onChange={(value) => navigate({ mode: value as Mode })} layout="fill">
+                  <Tab value="qr" label="출석" />
+                  <Tab value="trial" label="체험" />
+                  <Tab value="register" label="등록" />
+                </TabList>
+              )}
+            </VStack>
+          </LayoutHeader>
+        }
+        content={<LayoutContent isScrollable={false}>{children}</LayoutContent>}
+      />
+    </AppShell>
+  );
+}
