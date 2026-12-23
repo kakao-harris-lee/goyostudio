@@ -4,6 +4,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { navigate, type Mode } from '../lib/route';
 import type { Product, Studio } from '../lib/types';
+import { LegalLinks } from '../shared/LegalLinks';
 import { lazyScreen, LoadBoundary } from '../shared/LoadBoundary';
 import { ReportFooter } from '../shared/ReportFooter';
 import { Pass } from './Pass';
@@ -50,6 +51,7 @@ export function StudentScreens({ studio, products, isInstructor, mode }: Props) 
         )}
       </LoadBoundary>
       {!studio.is_demo && <ReportFooter />}
+      <LegalLinks isNewTab />
     </VStack>
   );
 }

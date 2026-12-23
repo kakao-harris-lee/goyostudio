@@ -10,6 +10,7 @@ import { PROVIDER_NAMES, useSocialStatus, type Provider } from '../lib/social';
 import type { Studio } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
+import { LegalLinks } from '../shared/LegalLinks';
 
 type Props = { hasStudio: boolean; onLogin: (studio: Studio) => void; onBack: () => void };
 
@@ -81,6 +82,7 @@ export function Login({ hasStudio, onLogin, onBack }: Props) {
       <Text type="supporting" color="secondary">
         비밀번호를 잊으셨다면 운영자에게 문의해 주세요.
       </Text>
+      <LegalLinks />
     </VStack>
   );
 }

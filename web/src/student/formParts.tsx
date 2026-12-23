@@ -3,6 +3,8 @@ import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
 import { FieldStatus } from '@astryxdesign/core/FieldStatus';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Link } from '@astryxdesign/core/Link';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -17,6 +19,12 @@ export const NAME_REQUIRED_MESSAGE = '이름을 입력해 주세요.';
 export const MOBILE_MESSAGE = '휴대폰 번호(010-1234-5678)로 입력해 주세요.';
 
 export const errorStatus = (message?: string) => (message ? ({ type: 'error', message } as const) : undefined);
+
+export function withSubject(word: string) {
+  const last = word.slice(-1);
+  const hasBatchim = /[013678]/.test(last) || (last >= '가' && last <= '힣' && (last.charCodeAt(0) - 0xac00) % 28 > 0);
+  return word + (hasBatchim ? '이' : '가');
+}
 
 export function ClosedStudioNotice() {
   return <Banner status="info" title="스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 강사님께 직접 문의해 주세요." />;
@@ -51,6 +59,8 @@ export function PhoneInput({ onChange, ...props }: PhoneProps) {
 }
 
 type HealthProps = {
+  agreed: boolean;
+  onAgreedChange: (agreed: boolean) => void;
   label: string;
   options: string[];
   symptoms: string[];
@@ -63,7 +73,19 @@ type HealthProps = {
 export function HealthFields(props: HealthProps) {
   return (
     <VStack gap={2}>
-      <CheckboxList label={props.label} value={props.symptoms} onChange={props.onSymptomsChange} density="compact">
+      <CheckboxInput
+        label="[선택] 건강 정보 수집·이용 동의"
+        description="불편한 부위, 임신·출산, 수술 이력을 수업 중 안전을 위해 강사가 참고해요. 동의하지 않아도 신청할 수 있어요."
+        value={props.agreed}
+        onChange={props.onAgreedChange}
+      />
+      <CheckboxList
+        label={props.label}
+        value={props.symptoms}
+        onChange={props.onSymptomsChange}
+        density="compact"
+        isDisabled={!props.agreed}
+      >
         {props.options.map((option) => (
           <CheckboxListItem key={option} value={option} label={option} />
         ))}
@@ -75,6 +97,7 @@ export function HealthFields(props: HealthProps) {
         placeholder={props.placeholder}
         rows={2}
         htmlMaxLength={240}
+        isDisabled={!props.agreed}
         value={props.memo}
         onChange={props.onMemoChange}
       />
@@ -87,16 +110,27 @@ export const composeMemo = (symptoms: string[], memo: string) =>
 
 export type Consent = { privacy: boolean; liability: boolean };
 
-type ConsentProps = { privacyLabel: string; value: Consent; onChange: (value: Consent) => void };
+type ConsentProps = {
+  privacyLabel: string;
+  privacySummary: string;
+  value: Consent;
+  onChange: (value: Consent) => void;
+};
 
-export function ConsentFields({ privacyLabel, value, onChange }: ConsentProps) {
+export function ConsentFields({ privacyLabel, privacySummary, value, onChange }: ConsentProps) {
   return (
     <VStack gap={2}>
       <CheckboxInput
         label={privacyLabel}
+        description={privacySummary}
         value={value.privacy}
         onChange={(privacy) => onChange({ ...value, privacy })}
       />
+      <HStack>
+        <Link href="/privacy" target="_blank" type="supporting" hasUnderline>
+          자세히 보기
+        </Link>
+      </HStack>
       <CheckboxInput
         label="[필수] 수업 중 통증/어지러움 시 즉시 알리는 등 안전 유의사항 동의"
         value={value.liability}

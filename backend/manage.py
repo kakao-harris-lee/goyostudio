@@ -100,6 +100,8 @@ def purge():
     counts = {
         "1년 지난 결제 이력 삭제": conn.execute("DELETE FROM payments WHERE paid_at < ?", (year_ago,)).rowcount,
         "1년 지난 출석 취소 이력 삭제": conn.execute("DELETE FROM attendance_cancellations WHERE cancelled_at < ?", (year_ago,)).rowcount,
+        # payments.trial_booking_id에는 외래 키가 없고 번호가 재사용되지 않아, 결제 줄은 자기 보유 기간까지 그대로 남는다
+        "체험일 1년 지난 체험 신청 삭제": conn.execute("DELETE FROM trial_bookings WHERE target_date < ?", (year_ago[:10],)).rowcount,
         "방치된 등록 카드 입금자명 비움": conn.execute(
             "UPDATE members SET register_depositor='' WHERE register_depositor <> '' AND register_paid_at < ?", (stale,)
         ).rowcount,

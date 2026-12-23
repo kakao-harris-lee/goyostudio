@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS studios (
     owner_phone       TEXT NOT NULL DEFAULT '',       -- 강사 휴대폰 (운영자 본인 확인용, 공개 안 함)
     owner_email       TEXT NOT NULL DEFAULT '',       -- 강사 로그인 아이디, 소문자 저장 (데모는 빈 값, 공개 안 함)
     verify_channel    TEXT NOT NULL DEFAULT '',       -- 스튜디오를 확인할 https:// 주소 0~6개, 줄바꿈 구분 (공개 안 함)
-    created_at        TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+    terms_agreed_at   TEXT,                           -- 개설 때 약관에 동의한 시각 (데모·시드는 NULL)
+    legal_version     TEXT NOT NULL DEFAULT ''        -- 동의한 약관 판
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_studios_owner_email ON studios(owner_email) WHERE owner_email <> '';
@@ -57,6 +59,9 @@ CREATE TABLE IF NOT EXISTS members (
     liability_agreed  INTEGER NOT NULL DEFAULT 0,
     registered_via    TEXT NOT NULL DEFAULT 'INSTRUCTOR', -- 'INSTRUCTOR' | 'SELF_CARD' | 'TRIAL_CONVERT'
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+    health_agreed     INTEGER NOT NULL DEFAULT 0,      -- 수강생이 직접 낸 건강 정보 동의
+    agreed_at         TEXT,                            -- 수강생이 동의한 시각 (강사가 추가한 회원은 NULL)
+    legal_version     TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
     FOREIGN KEY (preferred_product_id) REFERENCES pass_products(id) ON DELETE SET NULL
 );
@@ -120,6 +125,9 @@ CREATE TABLE IF NOT EXISTS trial_bookings (
     requested_at        TEXT NOT NULL,
     updated_at          TEXT,
     closed_at           TEXT,                       -- 강사가 완료 건을 할 일 목록에서 내린 시각 (NULL이면 목록에 보임)
+    health_agreed       INTEGER NOT NULL DEFAULT 0,
+    agreed_at           TEXT,
+    legal_version       TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
     FOREIGN KEY (converted_member_id) REFERENCES members(id) ON DELETE SET NULL

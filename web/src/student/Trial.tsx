@@ -28,6 +28,7 @@ import {
   MOBILE_MESSAGE,
   NAME_REQUIRED_MESSAGE,
   PhoneInput,
+  withSubject,
 } from './formParts';
 import type { TrialState } from './savedState';
 import { TrialStatus } from './TrialStatus';
@@ -133,7 +134,7 @@ export function Trial({ studio, state, setState }: Props) {
         slotsFailed={slotsFailed}
         onBooked={async (result) => {
           save(result);
-          setState((prev) => ({ ...prev, symptoms: [] }));
+          setState((prev) => ({ ...prev, symptoms: [], healthAgreed: false }));
           await loadSlots();
         }}
       />
@@ -207,7 +208,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
   const [memo, setMemo] = useState('');
   const [consent, setConsent] = useState({ privacy: false, liability: false });
   const [errors, setErrors] = useState<Errors>({});
-  const { slots, date, slot: selected, symptoms } = state;
+  const { slots, date, slot: selected, symptoms, healthAgreed } = state;
 
   const clear = (field?: keyof Errors) => setErrors((prev) => ({ ...prev, ...(field && { [field]: '' }), form: '' }));
   const pick = (patch: Partial<TrialState>) => {
@@ -248,6 +249,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
             target_date: selected.target_date,
             ...trimmed,
             memo: composeMemo(symptoms, memo),
+            health_agreed: healthAgreed,
             privacy_agreed: consent.privacy,
             liability_agreed: consent.liability,
           }),
@@ -354,6 +356,11 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
           status={errorStatus(errors.phone)}
         />
         <HealthFields
+          agreed={healthAgreed}
+          onAgreedChange={(agreed) => {
+            pick({ healthAgreed: agreed, ...(!agreed && { symptoms: [] }) });
+            if (!agreed) setMemo('');
+          }}
           label="주의 부위 / 경험 여부"
           options={SYMPTOMS}
           symptoms={symptoms}
@@ -367,6 +374,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
         />
         <ConsentFields
           privacyLabel="[필수] 체험 예약 및 안내를 위한 개인정보 수집·이용 동의"
+          privacySummary={`${withSubject(studio.name)} 이름·연락처를 체험 예약과 안내에 쓰고, 체험일부터 1년 뒤에 지워요. 만 14세 이상만 이용할 수 있어요.`}
           value={consent}
           onChange={(value) => {
             setConsent(value);
