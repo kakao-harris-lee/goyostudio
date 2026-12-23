@@ -3,7 +3,7 @@ services:
     build: .
     image: ${COMPOSE_PROJECT_NAME}-app
     environment:
-      GOYO_ENV: ${GOYO_ENV:-}
+      GOYO_ENV: ${GOYO_ENV:-${GOYO_DOMAIN:+production}}
       GOYO_SECRET_KEY: ${GOYO_SECRET_KEY:-}
       GOYO_BASE_URL: ${GOYO_BASE_URL:-}
       # compose에는 프로필별 환경 변수가 없어, 도메인을 넣은 배포에서만 1이 되게 한다
@@ -31,11 +31,12 @@ services:
     profiles: [deploy]
     environment:
       GOYO_DOMAIN: ${GOYO_DOMAIN:-}
+      # GOYO_CADDY_TLS와 두 포트 변수는 CI가 로컬 인증서와 다른 포트로 띄울 때만 쓴다
       GOYO_CADDY_TLS: ${GOYO_CADDY_TLS:-}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${GOYO_HTTP_PORT:-80}:80"
+      - "${GOYO_HTTPS_PORT:-443}:443"
+      - "${GOYO_HTTPS_PORT:-443}:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

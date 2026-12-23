@@ -68,14 +68,14 @@ docker compose down                 # DB 볼륨은 남음
 | 변수 | 설명 |
 | :--- | :--- |
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
-| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
+| `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). |
-| `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). compose에서는 비우면 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. |
-| `GOYO_JOBS_AT` | 매일 작업 시각, 한국 시각 `HH:MM`(기본 `04:30`). |
+| `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). 비우면 직접 실행할 때는 0, compose에서는 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. 1 이상은 `GOYO_ENV=production`이어야 뜹니다. `deploy` 구성은 프록시가 하나라 2를 쓰지 않습니다. |
+| `GOYO_JOBS_AT` | 매일 작업 시각, 한국 시각 `HH:MM`(기본 `04:30`). 형식이 틀리면 `jobs`가 오류를 남기고 종료를 되풀이합니다. |
 | `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). |
-| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
+| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`. `deploy` 구성에서는 `www` 없이 적습니다. `www`를 넣으면 프록시와 앱이 서로 넘깁니다). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
 | `GOYO_KAKAO_CLIENT_ID`·`GOYO_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. ID와 SECRET이 둘 다 있는 제공자만 켜지고, 하나만 있거나 키가 있는데 Authlib이 없으면 기동을 거부합니다(네이버·구글도 같음). 카카오 콘솔의 클라이언트 시크릿을 켜야 합니다. |
 | `GOYO_NAVER_CLIENT_ID`·`GOYO_NAVER_CLIENT_SECRET` | 네이버 로그인 키. |
 | `GOYO_GOOGLE_CLIENT_ID`·`GOYO_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. |
@@ -85,13 +85,16 @@ docker compose down                 # DB 볼륨은 남음
 ### 배포
 서버 한 대에서 HTTPS 프록시(Caddy), 앱, 매일 작업을 함께 띄웁니다.
 
-1. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. 서버의 80·443(TCP, UDP 443은 HTTP/3용)을 엽니다. Docker의 IPv6를 설정하지 않았다면 AAAA 레코드는 만들지 않습니다(IPv6 접속자가 모두 같은 IP로 보일 수 있습니다).
-2. `.env.example`을 `.env`로 복사해 `GOYO_ENV=production`, `GOYO_SECRET_KEY`, `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_DOMAIN=goyostudio.kr`을 채웁니다. `GOYO_PUBLISH`는 비워 둡니다.
+Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연 포트가 같은 네트워크의 다른 장비에서 닿을 수 있다고 알려져 있습니다.
+
+1. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. 서버의 80·443(TCP, UDP 443은 HTTP/3용)을 엽니다. 이 구성에서는 AAAA 레코드를 만들지 않습니다(IPv6 접속자가 모두 같은 IP로 보일 수 있습니다).
+2. `.env.example`을 `.env`로 복사해 `GOYO_ENV=production`, `GOYO_SECRET_KEY`, `GOYO_BASE_URL=https://goyostudio.kr`(`www` 없이), `GOYO_DOMAIN=goyostudio.kr`을 채웁니다. `GOYO_PUBLISH`는 비워 둡니다.
 3. `docker compose --profile deploy up -d --build`. 인증서는 Caddy가 받아 `caddy_data` 볼륨에 둡니다.
 4. 확인합니다.
    - `docker compose --profile deploy ps`에서 `app`·`jobs`가 healthy, `proxy`가 running
    - `curl -sI https://goyostudio.kr/api/health`에 `strict-transport-security`와 `cache-control: no-store`
    - `curl -sI http://goyostudio.kr/`이 `https://`로 넘김
+   - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음
    - 접속 IP: PC에서 `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429일 때, 다른 회선의 휴대폰(와이파이 끔)에서는 스튜디오 검색이 돼야 합니다. 휴대폰도 막히면 앱이 접속자 IP를 못 보는 것입니다.
 
 - 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 뺍니다.
@@ -100,9 +103,9 @@ docker compose down                 # DB 볼륨은 남음
 - 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
 - 내릴 때는 `docker compose --profile deploy down`입니다.
 
-**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개)하고 `purge`를 실행합니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
+**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있으면(직접 실행한 것 포함) 백업은 건너뜁니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
 
-`jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나 첫 실행이 실패한 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결), 고친 뒤 `docker compose --profile deploy restart jobs`로 다시 실행합니다. unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
+`jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`

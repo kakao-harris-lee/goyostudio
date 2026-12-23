@@ -59,6 +59,8 @@ app.config.update(
 PROXY_HOPS = os.environ.get("GOYO_PROXY_HOPS") or "0"
 if PROXY_HOPS not in ("0", "1", "2"):
     raise RuntimeError("GOYO_PROXY_HOPS는 0, 1, 2 중 하나여야 해요.")
+if PROXY_HOPS != "0" and not IS_PRODUCTION:
+    raise RuntimeError("GOYO_PROXY_HOPS가 1 이상이면(HTTPS 프록시 뒤) GOYO_ENV=production이 필요해요.")
 # 대표 주소 판정이 Host에 기대므로 접속 주소만 믿는다. x_proto는 기본값이 1이라 0을 적어야 꺼진다
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=int(PROXY_HOPS), x_proto=0)
 

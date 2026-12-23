@@ -7,7 +7,7 @@ import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from werkzeug.security import generate_password_hash
 
@@ -339,6 +339,15 @@ def succeeded(job):
         return False
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+# 따라가면 https 검사를 지나 http 주소로도 요청이 나간다
+ping_opener = build_opener(NoRedirect)
+
+
 def send_ping():
     url = os.environ.get("GOYO_JOBS_PING_URL")
     if not url:
@@ -347,7 +356,7 @@ def send_ping():
         print("GOYO_JOBS_PING_URL은 https:// 주소만 써요. 핑을 보내지 않았어요.", file=sys.stderr)
         return
     try:
-        urlopen(url, timeout=5).close()
+        ping_opener.open(url, timeout=5).close()
     except Exception as e:
         # 예외 문구에는 핑 주소가 실릴 수 있다
         print(f"핑을 보내지 못했어요. ({type(e).__name__})", file=sys.stderr)
@@ -355,9 +364,12 @@ def send_ping():
 
 def daily_tick(at, now, sleep=time.sleep):
     done = read_time("daily-success")
-    if now.time() < at or (done and done.date() >= now.date()):
+    # 미래의 성공 시각을 믿으면 시계가 돌아온 뒤 그 날짜까지 작업이 멈춘다
+    if now.time() < at or (done and done <= now and done.date() == now.date()):
         return False
-    backed_up = succeeded(lambda: backup(data_path("backups"), BACKUP_KEEP))
+    # 실패한 날의 재시작마다 백업을 새로 뜨면 옛 백업이 밀려난다
+    backed_up = bool(glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db")))
+    backed_up = backed_up or succeeded(lambda: backup(data_path("backups"), BACKUP_KEEP))
     purged = succeeded(purge)
     for _ in range(PURGE_RETRIES):
         if purged:
@@ -365,22 +377,30 @@ def daily_tick(at, now, sleep=time.sleep):
         sleep(PURGE_RETRY_SEC)
         purged = succeeded(purge)
     if backed_up and purged:
-        write_time("daily-success", now)
-        send_ping()
+        try:
+            write_time("daily-success", now)
+            send_ping()
+        except OSError as e:
+            print(f"성공 시각을 쓰지 못했어요. {type(e).__name__}: {e}", file=sys.stderr)
     print(f"매일 작업 {now:%Y-%m-%d %H:%M}: 백업 {'성공' if backed_up else '실패'}, 정리 {'성공' if purged else '실패'}")
     return True
 
 
 def daily_check(now):
     done = read_time("daily-success")
-    if done:
+    if done and done <= now:
         return 0 if now - done < timedelta(hours=26) else 1
     first = read_time("daily-first-run")
     return 0 if first and now < first else 1
 
 
 def daily():
-    at = datetime.strptime(os.environ.get("GOYO_JOBS_AT") or "04:30", "%H:%M").time()
+    value = os.environ.get("GOYO_JOBS_AT") or "04:30"
+    try:
+        at = datetime.strptime(value, "%H:%M").time()
+    except ValueError:
+        print(f"GOYO_JOBS_AT은 00:00~23:59의 HH:MM 형식이어야 해요: {value}", file=sys.stderr)
+        return 1
     if not read_time("daily-first-run"):
         now = now_kst()
         write_time("daily-first-run", max(now, datetime.combine(now.date(), at)))
