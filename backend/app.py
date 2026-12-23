@@ -1396,10 +1396,10 @@ def social_start(provider):
     path = f"/api/auth/social/{provider}/callback"
     try:
         response = social_redirect(provider, (BASE_URL or request.url_root.rstrip("/")) + path)
+        flow["state"] = parse_qs(urlsplit(response.headers["Location"]).query)["state"][0]
     except Exception as e:
         app.logger.warning("소셜 로그인 시작 실패: %s %s", provider, type(e).__name__)
         return redirect(failed_to)
-    flow["state"] = parse_qs(urlsplit(response.headers["Location"]).query)["state"][0]
     session["social_flow"] = flow
     return response
 
