@@ -14,6 +14,7 @@ import {
   useLoginOpened,
   useRoute,
 } from './lib/route';
+import type { PendingSocial } from './lib/social';
 import { LAST_STUDIO_KEY, RECENT_STUDIOS_KEY, recentStudios, storeSet } from './lib/storage';
 import type { DashboardStudio, Product, Studio } from './lib/types';
 import { useErrorToast } from './lib/useErrorToast';
@@ -46,7 +47,7 @@ export function App() {
   }, [isLoading, titleName, mode]);
   const studio = current?.studio;
   const loginOpened = useLoginOpened();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<{ social?: PendingSocial } | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(false);
 
   const setInstructor = useCallback((target: string, isInstructor: boolean) => {
@@ -138,8 +139,8 @@ export function App() {
 
   // 화면이 바뀌어도 입력이 남도록 모든 분기에서 첫 자식으로 둔다
   const createWizard = creating && (
-    <LoadBoundary onHome={() => setCreating(false)}>
-      <CreateStudio onClose={() => setCreating(false)} onCreated={enterAsInstructor} />
+    <LoadBoundary onHome={() => setCreating(null)}>
+      <CreateStudio social={creating.social} onClose={() => setCreating(null)} onCreated={enterAsInstructor} />
     </LoadBoundary>
   );
 
@@ -158,7 +159,7 @@ export function App() {
       <>
         {createWizard}
         <StudentFrame mode={mode}>
-          {loginOpened ? login : <Home onCreate={() => setCreating(true)} onLogin={openLogin} />}
+          {loginOpened ? login : <Home onCreate={(social) => setCreating({ social })} onLogin={openLogin} />}
         </StudentFrame>
       </>
     );
@@ -202,7 +203,7 @@ export function App() {
             onCreate={() => {
               // 데모로 돌아올 수 있게 마지막 스튜디오는 지우지 않는다
               navigate({ studio: '' });
-              setCreating(true);
+              setCreating({});
             }}
           />
         </LoadBoundary>

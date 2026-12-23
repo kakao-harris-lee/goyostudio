@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { themes, defaultThemeSlug } from './astryx-themes';
 import { navigate, readRoute } from './lib/route';
+import { captureSocialResult } from './lib/social';
 import { LAST_STUDIO_KEY, storeGet, storeSet } from './lib/storage';
 
 // 토스트가 대화상자의 아래 버튼을 가리지 않게 위에 띄우고, 머리줄만큼 내린다
@@ -17,7 +18,9 @@ const toastInset = { blockStart: 'calc(var(--size-element-lg) + var(--spacing-4)
 // 코드가 붙지 않은 옛 키에는 이름과 전화 뒤 4자리가 남아 있을 수 있다
 for (const key of ['goyo_last_member', 'goyo_trial']) storeSet(key, null);
 
-navigate({ studio: readRoute().studio || String(storeGet(LAST_STUDIO_KEY) ?? '') }, true);
+// 소셜 로그인에서 홈으로 돌아온 사람을 마지막 스튜디오로 보내면 안내를 못 본다
+const lastStudio = captureSocialResult() ? '' : String(storeGet(LAST_STUDIO_KEY) ?? '');
+navigate({ studio: readRoute().studio || lastStudio }, true);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

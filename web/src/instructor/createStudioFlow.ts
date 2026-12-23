@@ -1,5 +1,6 @@
 import { api } from '../lib/api';
 import { fmtPhone, isMobile } from '../lib/format';
+import { PROVIDER_NAMES, type PendingSocial } from '../lib/social';
 import type { Studio } from '../lib/types';
 import type { Flow } from './flow';
 
@@ -15,10 +16,10 @@ const VERIFY_CHANNELS = [
 export const linkCheck = (v: string) =>
   /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v) && v.length <= 300 ? '' : 'https://로 시작하는 주소를 300자 이내로 입력해 주세요.';
 
-export const createStudioFlow = (onCreated: (studio: Studio) => void): Flow => ({
+export const createStudioFlow = (onCreated: (studio: Studio) => void, social?: PendingSocial): Flow => ({
   key: 'create',
   title: '스튜디오 만들기',
-  draft: { name: '', code: '', owner_email: '', password: '', password2: '', owner_phone: '', verify_kinds: '' },
+  draft: { name: '', code: '', owner_email: social?.email ?? '', password: '', password2: '', owner_phone: '', verify_kinds: '' },
   noSummary: true,
   submitLabel: '스튜디오 만들기',
   steps: [
@@ -45,7 +46,9 @@ export const createStudioFlow = (onCreated: (studio: Studio) => void): Flow => (
     {
       key: 'password',
       title: '비밀번호를 정해 주세요',
-      hint: '8자 이상이에요.',
+      hint: social
+        ? `${PROVIDER_NAMES[social.provider]} 계정으로 로그인할 수 있게 연결돼요. 계정을 잃어도 들어올 수 있게 비밀번호도 정해 주세요. 8자 이상이에요.`
+        : '8자 이상이에요.',
       kind: 'password',
       maxlength: 128,
       check: (v) => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.'),
@@ -98,6 +101,7 @@ export const createStudioFlow = (onCreated: (studio: Studio) => void): Flow => (
         owner_email: d.owner_email,
         owner_phone: d.owner_phone,
         verify_channels,
+        social: social ? true : undefined,
       }),
     });
     onCreated(res.studio);

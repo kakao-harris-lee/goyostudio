@@ -87,7 +87,7 @@ web/
 
 1. **주소:** `mode` 값 `qr|trial|register|about|pass|admin`, 모르는 값은 `qr`. `tab` 값 `care|schedule|members|message|history|settings`. `studio`가 없으면 마지막 스튜디오로, 그것도 없으면 홈.
 2. **요청:** 스튜디오가 정해지면 모든 API 요청에 `X-Studio-Code`를 붙인다. `401 AUTH_REQUIRED`면 로그인 화면으로 간다. 400은 해당 입력 아래에, 그 밖의 오류는 토스트로 보인다.
-3. **저장 키:** `goyo_last_studio`, `goyo_recent_studios`, `goyo_trial:<코드>`, `goyo_register:<코드>`, `goyo_last_member:<코드>`, `goyo_qr_opened:<코드>`. 이름과 값의 모양을 바꾸지 않는다. 이미 방문한 수강생의 상태가 이어져야 한다.
+3. **저장 키:** `goyo_last_studio`, `goyo_recent_studios`, `goyo_trial:<코드>`, `goyo_register:<코드>`, `goyo_last_member:<코드>`, `goyo_qr_opened:<코드>`. 이름과 값의 모양을 바꾸지 않는다. 소셜 계정 연결 중에는 `sessionStorage`에 `goyo_social_linking`(제공자 이름)을 잠깐 둔다. 이미 방문한 수강생의 상태가 이어져야 한다.
 4. **데모:** `goyo-jeju`는 강사 인증 없이 들어가고, 배너를 띄우고, 출석 요청에 `debug_time`을 붙일 수 있다.
 5. **입력 검사:** 위저드 단계마다 있던 검사(이메일, 스튜디오 코드, 휴대폰 번호, 숫자 범위)를 그대로 옮긴다. 서버 검사가 기준이고 프런트 검사는 그보다 느슨해지지 않는다.
 6. **중복 방지:** 승인·출석·환불 같은 버튼은 응답이 올 때까지 다시 눌리지 않는다.
