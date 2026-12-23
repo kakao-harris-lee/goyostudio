@@ -2,8 +2,34 @@
 @import '@astryxdesign/core/astryx.css';
 @import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 
-/* 테마는 부품 단위로만 걸 수 있어, 부품 밖(토스트 등)까지 상속되게 여기 둔다 */
+/* 테마는 부품 단위로만 걸 수 있어 body는 여기 둔다. 토스트·대화상자는 상속이 끊겨 goyoTheme에서 따로 준다 */
 body {
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+/* 대화상자를 열어도 뒤의 화면이 문서에 남아 있어, 인쇄에서는 QR 포스터만 남긴다 */
+@media print {
+  body:has(.qr-poster) * {
+    visibility: hidden;
+  }
+
+  /* 열린 모달 안으로 옮겨 오는 토스트에 회원 이름이 들 수 있어, 포스터 내용만 골라 보인다 */
+  body .qr-poster,
+  body .qr-poster-sheet,
+  body .qr-poster-sheet * {
+    visibility: visible;
+  }
+
+  /* 등장 애니메이션 첫 프레임에 인쇄가 불려도 빈 쪽이 나오지 않게 한다 */
+  body .qr-poster {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .qr-poster button {
+    display: none;
+  }
 }

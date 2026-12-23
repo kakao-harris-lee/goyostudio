@@ -381,6 +381,10 @@ export const goyoTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "var(--text-display-3-leading)"
+      },
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
       }
     },
     "item": {
@@ -501,7 +505,10 @@ export const goyoTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
@@ -541,9 +548,37 @@ export const goyoTheme = {
         "padding": "var(--spacing-3)"
       }
     },
+    "stack": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "grid": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "list": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "side-nav-item": {
+      "selected": {
+        "backgroundColor": "#e2eae6",
+        "color": "var(--color-text-accent)"
+      }
+    },
     "toggle-button": {
       "base": {
-        "boxShadow": "inset 0 0 0 var(--border-width) var(--color-border-emphasized)"
+        "boxShadow": "inset 0 0 0 var(--border-width) var(--color-border-emphasized)",
+        "minWidth": "var(--size-element-md)"
       },
       "isPressed:true": {
         "backgroundColor": "var(--color-accent)",
@@ -555,9 +590,22 @@ export const goyoTheme = {
         "color": "var(--color-text-accent)"
       }
     },
+    "toast": {
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
+      }
+    },
+    "dialog": {
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
+      }
+    },
     "token": {
       "base": {
-        "borderRadius": "var(--radius-full)"
+        "borderRadius": "var(--radius-full)",
+        "flexShrink": "0"
       }
     },
     "radio-list-item": {

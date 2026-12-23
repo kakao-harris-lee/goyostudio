@@ -9,14 +9,13 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { won } from '../lib/format';
+import { won, PAY_LABELS } from '../lib/format';
 import type { Member, PaymentMethod, PendingRenewal, Product, Studio } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
 import { ContactButtons } from '../shared/ContactButtons';
 import { PaymentGuide } from '../shared/PaymentGuide';
 
-const PAY_LABELS: Record<PaymentMethod, string> = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 const PAY_CHOICES: [PaymentMethod, string][] = [
   ['TRANSFER', '계좌이체'],
   ['CARD', '현장 카드'],

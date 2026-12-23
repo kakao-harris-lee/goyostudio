@@ -4,13 +4,18 @@ import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
-import logoLockup from '../assets/logo-lockup.svg';
 import { navigate, type Mode } from '../lib/route';
-import { BrandButton } from '../shared/BrandButton';
+import { BrandButton, Wordmark } from '../shared/BrandButton';
 
-type Props = { studioName?: string; mode: Mode; children: ReactNode };
+type Props = {
+  hasStudio?: boolean;
+  studioName?: string;
+  mode: Mode;
+  isInstructor?: boolean;
+  children: ReactNode;
+};
 
-export function StudentFrame({ studioName, mode, children }: Props) {
+export function StudentFrame({ hasStudio, studioName, mode, isInstructor, children }: Props) {
   return (
     <AppShell height="auto" mobileNav={false} variant="wash">
       <Layout
@@ -20,13 +25,13 @@ export function StudentFrame({ studioName, mode, children }: Props) {
         header={
           <LayoutHeader hasDivider>
             <VStack gap={2}>
-              {studioName ? (
+              {hasStudio ? (
                 <HStack>
                   <BrandButton studioName={studioName} />
                 </HStack>
               ) : (
-                <HStack height="var(--size-element-md)">
-                  <img src={logoLockup} alt="고요 스튜디오" height="100%" />
+                <HStack align="center" height="var(--size-element-md)">
+                  <Wordmark />
                 </HStack>
               )}
               {studioName && (
@@ -34,6 +39,7 @@ export function StudentFrame({ studioName, mode, children }: Props) {
                   <Tab value="qr" label="출석" />
                   <Tab value="trial" label="체험" />
                   <Tab value="register" label="등록" />
+                  {isInstructor && <Tab value="admin" label="강사" />}
                 </TabList>
               )}
             </VStack>

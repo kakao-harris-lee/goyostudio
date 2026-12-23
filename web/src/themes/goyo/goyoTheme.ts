@@ -23,6 +23,9 @@ const status = {
   info: ['#255a7c', '#eef4f8'],
 };
 
+// 레이어(토스트·대화상자) 루트는 body의 줄바꿈 상속을 초기화한다
+const wordWrap = { wordBreak: 'keep-all', overflowWrap: 'anywhere' };
+
 const scale = { base: 17, ratio: 1.18 };
 const fontSizes = {
   '--font-size-sm': '0.9375rem',
@@ -35,6 +38,9 @@ const font = {
   family: 'Pretendard Variable',
   fallbacks: '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
 };
+
+// 대화상자를 연 요소가 사라지면 Astryx가 조상에 임시 tabindex="-1"을 주고 포커스를 돌려, 큰 영역 전체에 링이 그려진다
+const noTemporaryRing = { ':where([tabindex="-1"]):focus-visible': { outline: 'none' } };
 
 export const goyoTheme = defineTheme({
   name: 'goyo',
@@ -50,20 +56,35 @@ export const goyoTheme = defineTheme({
     ],
   },
   components: {
+    stack: { base: noTemporaryRing },
+    grid: { base: noTemporaryRing },
+    list: { base: noTemporaryRing },
+    'side-nav-item': {
+      selected: { backgroundColor: sage[100], color: 'var(--color-text-accent)' },
+    },
     button: {
       'variant:secondary': { backgroundColor: sage[100], color: sage[800] },
     },
     'toggle-button': {
-      base: { boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border-emphasized)' },
+      base: {
+        boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border-emphasized)',
+        minWidth: 'var(--size-element-md)',
+      },
       'isPressed:true': { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' },
     },
     tab: {
       selected: { color: 'var(--color-text-accent)' },
     },
+    // Text의 기본값 break-word는 flex 안의 최소 폭을 줄이지 않아, 공백 없는 긴 이름이 옆의 상태 표시를 밀어낸다
+    text: { base: wordWrap },
+    toast: { base: wordWrap },
+    dialog: { base: wordWrap },
     token: {
-      base: { borderRadius: 'var(--radius-full)' },
+      // 옆의 긴 글이 상태 표시를 말줄임으로 밀지 않게 한다
+      base: { borderRadius: 'var(--radius-full)', flexShrink: '0' },
     },
     card: {
+      base: noTemporaryRing,
       'variant:seal': {
         backgroundColor: 'var(--color-success-muted)',
         borderColor: 'transparent',

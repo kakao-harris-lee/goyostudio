@@ -11,10 +11,13 @@ export class ApiError extends Error {
   }
 }
 
-let authRequiredListener: (message: string) => void = () => {};
+type AuthRequiredListener = (message: string, studio: string) => void;
 
-export function onAuthRequired(listener: (message: string) => void) {
-  authRequiredListener = listener;
+const authRequiredListeners = new Set<AuthRequiredListener>();
+
+export function onAuthRequired(listener: AuthRequiredListener) {
+  authRequiredListeners.add(listener);
+  return () => void authRequiredListeners.delete(listener);
 }
 
 export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
@@ -25,7 +28,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
-      authRequiredListener(data.error);
+      authRequiredListeners.forEach((listener) => listener(data.error, studio));
       // 안내는 리스너가 맡으므로 호출부가 같은 문구를 다시 띄우지 않게 메시지를 비운다
       throw new ApiError('', res.status, data.code);
     }

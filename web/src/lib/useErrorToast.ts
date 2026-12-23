@@ -5,7 +5,7 @@ export function useErrorToast() {
   const toast = useToast();
   return useCallback(
     (message: string, uniqueID?: string) => {
-      if (message) toast({ body: message, type: 'error', isAutoHide: true, uniqueID });
+      if (message) return toast({ body: message, type: 'error', isAutoHide: true, uniqueID });
     },
     [toast],
   );

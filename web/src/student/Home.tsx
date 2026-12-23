@@ -3,7 +3,6 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
@@ -20,14 +19,12 @@ function pickStudio(code: string) {
   else openStudioAbout(code);
 }
 
-export function Home() {
-  const toast = useToast();
+export function Home({ onCreate, onLogin }: { onCreate: () => void; onLogin: () => void }) {
   const showError = useErrorToast();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FoundStudio[] | null>(null);
   const [recents] = useState(recentStudios);
   const q = query.trim();
-  const notReady = () => toast({ body: '준비 중인 화면이에요' });
 
   useEffect(() => {
     if (q.length < 2) {
@@ -84,9 +81,9 @@ export function Home() {
         </List>
       )}
       <VStack gap={2}>
-        <Button label="스튜디오 만들기" variant="primary" size="lg" onClick={notReady} />
+        <Button label="스튜디오 만들기" variant="primary" size="lg" onClick={onCreate} />
         <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
-        <Button label="강사 로그인" variant="ghost" size="lg" onClick={notReady} />
+        <Button label="강사 로그인" variant="ghost" size="lg" onClick={onLogin} />
       </VStack>
     </VStack>
   );

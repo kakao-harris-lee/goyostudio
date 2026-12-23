@@ -1,18 +1,18 @@
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
-import { lazy, useState } from 'react';
+import { useState } from 'react';
 import { navigate, type Mode } from '../lib/route';
 import type { Product, Studio } from '../lib/types';
-import { LoadBoundary } from '../shared/LoadBoundary';
+import { lazyScreen, LoadBoundary } from '../shared/LoadBoundary';
 import { ReportFooter } from '../shared/ReportFooter';
 import { Pass } from './Pass';
 import { EMPTY_CHECKIN, Qr } from './Qr';
 import { initialRegister, initialTrial } from './savedState';
 
-const About = lazy(() => import('./About').then((m) => ({ default: m.About })));
-const Register = lazy(() => import('./Register').then((m) => ({ default: m.Register })));
-const Trial = lazy(() => import('./Trial').then((m) => ({ default: m.Trial })));
+const About = lazyScreen(() => import('./About').then((m) => m.About));
+const Register = lazyScreen(() => import('./Register').then((m) => m.Register));
+const Trial = lazyScreen(() => import('./Trial').then((m) => m.Trial));
 
 type Props = { studio: Studio; products: Product[]; isInstructor: boolean; mode: Mode };
 

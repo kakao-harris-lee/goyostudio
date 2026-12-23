@@ -1,3 +1,17 @@
+export const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
+
+export const isoDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export const thisMonth = () => isoDate(new Date()).slice(0, 7);
+
+export const shiftedMonth = (month: string, delta: number) => {
+  const [y, m] = month.split('-').map(Number);
+  return isoDate(new Date(y, m - 1 + delta, 1)).slice(0, 7);
+};
+
+export const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 
 export function fmtPhone(value: string) {
@@ -28,3 +42,14 @@ export function isPhone(value: string) {
 }
 
 export const WEEKDAYS = ['', '월', '화', '수', '목', '금', '토', '일'];
+
+export function wdText(csv: string) {
+  const days = csv
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter(Boolean)
+    .sort((a, b) => a - b);
+  if (days.join(',') === '1,2,3,4,5,6') return '매일(월~토)';
+  if (days.join(',') === '1,2,3,4,5') return '평일(월~금)';
+  return days.map((n) => WEEKDAYS[n] || '').join('·');
+}
