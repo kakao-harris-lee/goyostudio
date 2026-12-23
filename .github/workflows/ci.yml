@@ -55,7 +55,9 @@ jobs:
       - name: 빌드
         run: npm run build
       - name: 생성 파일 최신 여부
-        run: git diff --exit-code -- src
+        run: |
+          git status --porcelain -- src
+          test -z "$(git status --porcelain -- src)"
       - name: Astryx 점검
         run: npx astryx doctor
       - name: 빌드 결과 점검

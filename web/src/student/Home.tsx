@@ -7,7 +7,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { navigate } from '../lib/route';
+import { navigate, openStudioAbout } from '../lib/route';
 import { recentStudios, storeGet, studioKey } from '../lib/storage';
 import { useErrorToast } from '../lib/useErrorToast';
 
@@ -16,7 +16,8 @@ const DEMO_STUDIO_CODE = 'goyo-jeju';
 type FoundStudio = { code: string; name: string; categories: string };
 
 function pickStudio(code: string) {
-  navigate({ studio: code, mode: storeGet(studioKey('goyo_last_member', code)) ? 'qr' : 'about' });
+  if (storeGet(studioKey('goyo_last_member', code))) navigate({ studio: code, mode: 'qr' });
+  else openStudioAbout(code);
 }
 
 export function Home() {
@@ -85,7 +86,7 @@ export function Home() {
       <VStack gap={2}>
         <Button label="스튜디오 만들기" variant="primary" size="lg" onClick={notReady} />
         <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
-        <Button label="강사 로그인" size="lg" onClick={notReady} />
+        <Button label="강사 로그인" variant="ghost" size="lg" onClick={notReady} />
       </VStack>
     </VStack>
   );
