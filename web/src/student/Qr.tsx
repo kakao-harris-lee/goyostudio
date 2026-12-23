@@ -1,8 +1,10 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { Center } from '@astryxdesign/core/Center';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
@@ -64,6 +66,14 @@ function resultBadge(result: CheckinResult) {
 
 const classLabel = (c: ClassSlot) => `${c.start_time} ${c.title}`;
 
+const seal = (
+  <Card variant="seal" padding={0} width="var(--size-element-lg)" height="var(--size-element-lg)">
+    <Center height="100%">
+      <Icon icon="check" color="success" size="lg" />
+    </Center>
+  </Card>
+);
+
 type Props = {
   studio: Studio;
   products: Product[];
@@ -83,7 +93,8 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
   const update = (patch: Partial<CheckinState>) => setState((prev) => ({ ...prev, ...patch }));
 
   const checkin = async (last4: string, memberId: number, opts: object = {}) => {
-    const hadSaved = !!storeGet(savedKey);
+    const savedId = () => storeGet<{ id: number }>(savedKey)?.id;
+    const savedIdAtRequest = savedId();
     try {
       const res = await api<CheckinResult | ClassSelection>('/api/checkin', {
         method: 'POST',
@@ -100,8 +111,8 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
         return;
       }
       update({ pin: '', trial: null, selection: null, result: { ...res, seq: Date.now() }, isChangingClass: false });
-      // 응답을 기다리는 동안 "다른 사람이에요"로 지운 회원은 되살리지 않는다
-      if (!hadSaved || storeGet(savedKey)) {
+      // 응답을 기다리는 동안 저장된 회원이 지워지거나 바뀌었으면 덮어쓰지 않는다
+      if (savedId() === savedIdAtRequest) {
         storeSet(savedKey, { id: res.member.id, name: res.member.name, last4: res.member.phone_last4 });
       }
     } catch (e) {
@@ -238,86 +249,91 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
       )}
 
       {result && badge && (
-        <Card>
-          <VStack gap={4}>
-            <VStack gap={2}>
-              <HStack justify="between" align="center" gap={2}>
-                <Token label={badge.label} color={badge.color} />
-                <Text type="supporting" color="secondary">
-                  {result.matched_class ? classLabel(result.matched_class) : '자율/기타 수업'}
-                </Text>
-              </HStack>
-              <Heading level={2}>{result.member.name}님</Heading>
-              <Text color="secondary">{result.message}</Text>
-            </VStack>
-            {result.check_status === 'OVERDUE_VISIT' && <ContactButtons phone={studio.phone} />}
-            <CarryNotice status={result.member.status} />
-            {result.log_id && result.today_classes.length > 0 ? (
-              isChangingClass ? (
-                <Card variant="muted">
-                  <VStack gap={2}>
-                    <Text type="supporting">다른 수업으로 변경하기</Text>
-                    <HStack gap={2} wrap="wrap">
-                      {result.today_classes.map((c) => (
-                        <Button
-                          key={c.id}
-                          label={classLabel(c)}
-                          variant={result.matched_class?.id === c.id ? 'primary' : 'secondary'}
-                          isDisabled={busy}
-                          onClick={() => changeClass(result, c.id)}
-                        />
-                      ))}
-                      <Button label="자율/기타" isDisabled={busy} onClick={() => changeClass(result, null)} />
-                    </HStack>
-                  </VStack>
-                </Card>
-              ) : (
-                <HStack>
-                  <Button label="다른 수업으로 변경" variant="ghost" onClick={() => update({ isChangingClass: true })} />
-                </HStack>
-              )
-            ) : null}
-            <RenewalSection
-              key={result.seq}
-              studio={studio}
-              member={result.member}
-              products={products}
-              canRenew={result.check_status === 'EXPIRING' || result.check_status === 'OVERDUE_VISIT'}
-              onChange={(member) =>
-                setState((prev) =>
-                  prev.result?.member.id === member.id ? { ...prev, result: { ...prev.result, member } } : prev,
-                )
-              }
-            />
-            <Button label="닫기" onClick={() => update({ result: null, isChangingClass: false })} />
+        <VStack gap={4}>
+          <VStack gap={2} hAlign="center">
+            {(result.check_status === 'NORMAL' || result.check_status === 'EXPIRING') && seal}
+            <Token label={badge.label} color={badge.color} />
+            <Heading level={1} justify="center">
+              {result.member.name}님
+            </Heading>
+            <Text color="secondary">
+              {result.matched_class ? classLabel(result.matched_class) : '자율/기타 수업'}
+            </Text>
+            <Text color="secondary" justify="center">
+              {result.message}
+            </Text>
           </VStack>
-        </Card>
+          {result.check_status === 'OVERDUE_VISIT' && <ContactButtons phone={studio.phone} />}
+          <CarryNotice status={result.member.status} />
+          {result.log_id && result.today_classes.length > 0 ? (
+            isChangingClass ? (
+              <Card variant="muted">
+                <VStack gap={2}>
+                  <Text type="supporting">다른 수업으로 변경하기</Text>
+                  <HStack gap={2} wrap="wrap">
+                    {result.today_classes.map((c) => (
+                      <ToggleButton
+                        key={c.id}
+                        label={classLabel(c)}
+                        isPressed={result.matched_class?.id === c.id}
+                        isDisabled={busy}
+                        onPressedChange={() => changeClass(result, c.id)}
+                      />
+                    ))}
+                    <Button label="자율/기타" isDisabled={busy} onClick={() => changeClass(result, null)} />
+                  </HStack>
+                </VStack>
+              </Card>
+            ) : (
+              <HStack>
+                <Button label="다른 수업으로 변경" variant="ghost" onClick={() => update({ isChangingClass: true })} />
+              </HStack>
+            )
+          ) : null}
+          <RenewalSection
+            key={result.seq}
+            studio={studio}
+            member={result.member}
+            products={products}
+            canRenew={result.check_status === 'EXPIRING' || result.check_status === 'OVERDUE_VISIT'}
+            onChange={(member) =>
+              setState((prev) =>
+                prev.result?.member.id === member.id ? { ...prev, result: { ...prev.result, member } } : prev,
+              )
+            }
+          />
+          <Button
+            label="닫기"
+            variant="ghost"
+            size="lg"
+            onClick={() => update({ result: null, isChangingClass: false })}
+          />
+        </VStack>
       )}
 
       {trial && (
-        <Card>
-          <VStack gap={4}>
-            <VStack gap={2}>
-              <HStack>
-                <Token label={trial.already ? '이미 체험 출석했어요' : '체험 출석 완료'} color="green" />
-              </HStack>
-              <Heading level={2}>{trial.trial.name}님</Heading>
-              <Text color="secondary">
-                {trial.trial.start_time} {trial.trial.class_title}
-              </Text>
-            </VStack>
-            <Button
-              label="이어서 등록 카드 작성"
-              variant="primary"
-              size="lg"
-              onClick={() => {
-                update({ trial: null });
-                navigate({ mode: 'register' });
-              }}
-            />
-            <Button label="닫기" onClick={() => update({ trial: null })} />
+        <VStack gap={4}>
+          <VStack gap={2} hAlign="center">
+            {seal}
+            <Token label={trial.already ? '이미 체험 출석했어요' : '체험 출석 완료'} color="green" />
+            <Heading level={1} justify="center">
+              {trial.trial.name}님
+            </Heading>
+            <Text color="secondary">
+              {trial.trial.start_time} {trial.trial.class_title}
+            </Text>
           </VStack>
-        </Card>
+          <Button
+            label="이어서 등록 카드 작성"
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              update({ trial: null });
+              navigate({ mode: 'register' });
+            }}
+          />
+          <Button label="닫기" variant="ghost" size="lg" onClick={() => update({ trial: null })} />
+        </VStack>
       )}
 
       {saved && (
@@ -331,7 +347,8 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
             </VStack>
             <Button
               label="1탭 출석"
-              variant="primary"
+              variant={result || selection || trial || candidates ? 'secondary' : 'primary'}
+              size="lg"
               isDisabled={busy}
               onClick={() => run(() => checkin(saved.last4, saved.id))}
             />
@@ -359,7 +376,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
                 <Heading level={3}>{candidates.list[0].name}님 맞으세요?</Heading>
                 {candidates.list[0].kind === 'trial' && <Token label="체험" color="blue" />}
               </HStack>
-              <HStack gap={2}>
+              <VStack gap={2}>
                 <Button
                   label="출석하기"
                   variant="primary"
@@ -367,8 +384,8 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
                   isLoading={busy}
                   onClick={() => pick(candidates.list[0], candidates.last4)}
                 />
-                <Button label="다시 입력" size="lg" isDisabled={busy} onClick={retype} />
-              </HStack>
+                <Button label="다시 입력" variant="ghost" isDisabled={busy} onClick={retype} />
+              </VStack>
             </VStack>
           ) : (
             <VStack gap={4}>
@@ -391,13 +408,13 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           )}
         </Card>
       ) : (
-        <Card>
+        <Card variant="transparent" padding={0}>
           <VStack gap={4}>
             <VStack gap={1} hAlign="center">
               <Text type="supporting" weight="bold" color="accent">
                 {studio.name} · QR 출석
               </Text>
-              <Heading level={2}>전화번호 뒤 4자리</Heading>
+              <Heading level={result || selection || trial ? 2 : 1}>전화번호 뒤 4자리</Heading>
               <Text type="supporting" color="secondary">
                 앱 설치 없이 출석 · 수업 전/후 자유 체크
               </Text>
@@ -411,37 +428,39 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               ))}
             </Grid>
             {studio.is_demo && (
-              <VStack gap={2} hAlign="center">
-                <Text type="supporting">데모 회원 (1탭 테스트)</Text>
-                <HStack gap={2} wrap="wrap" justify="center">
-                  {DEMO_MEMBERS.map(([last4, label]) => (
-                    <Button key={last4} label={`${last4} ${label}`} isDisabled={busy} onClick={() => lookup(last4)} />
-                  ))}
-                </HStack>
-                <Text type="supporting">데모 시각 (슬롯 매칭 테스트)</Text>
-                <HStack gap={2} wrap="wrap" justify="center">
-                  {DEMO_TIMES.map(([value, label]) => (
-                    <ToggleButton
-                      key={label}
-                      label={label}
-                      isPressed={debugTime === value}
-                      onPressedChange={() => update({ debugTime: value })}
-                    />
-                  ))}
-                </HStack>
-              </VStack>
+              <Card variant="muted">
+                <VStack gap={2} hAlign="center">
+                  <Text type="supporting">데모 회원 (1탭 테스트)</Text>
+                  <HStack gap={2} wrap="wrap" justify="center">
+                    {DEMO_MEMBERS.map(([last4, label]) => (
+                      <Button key={last4} label={`${last4} ${label}`} isDisabled={busy} onClick={() => lookup(last4)} />
+                    ))}
+                  </HStack>
+                  <Text type="supporting">데모 시각 (슬롯 매칭 테스트)</Text>
+                  <HStack gap={2} wrap="wrap" justify="center">
+                    {DEMO_TIMES.map(([value, label]) => (
+                      <ToggleButton
+                        key={label}
+                        label={label}
+                        isPressed={debugTime === value}
+                        onPressedChange={() => update({ debugTime: value })}
+                      />
+                    ))}
+                  </HStack>
+                </VStack>
+              </Card>
             )}
           </VStack>
         </Card>
       )}
 
-      <Card>
+      <Card variant="transparent" padding={0}>
         <VStack gap={2} hAlign="center">
           <Text weight="bold">처음 오셨나요?</Text>
           <HStack gap={2} wrap="wrap" justify="center">
             <Button label="1회 체험 신청" onClick={() => navigate({ mode: 'trial' })} />
             <Button label="등록 카드 작성" onClick={() => navigate({ mode: 'register' })} />
-            <Button label="다른 스튜디오 선택" onClick={showHome} />
+            <Button label="다른 스튜디오 선택" variant="ghost" onClick={showHome} />
             <Button label="시간표 · 소개" variant="ghost" onClick={() => navigate({ mode: 'about' })} />
             <Button label="내 수강권" variant="ghost" onClick={() => navigate({ mode: 'pass' })} />
             {!isInstructor && (

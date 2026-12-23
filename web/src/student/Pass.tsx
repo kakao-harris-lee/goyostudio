@@ -118,7 +118,7 @@ export function Pass({ studio, products }: Props) {
                 {member.pass?.title}
               </Text>
             </HStack>
-            <Heading level={2}>{member.name}님</Heading>
+            <Heading level={1}>{member.name}님</Heading>
           </VStack>
           {pending ? (
             <Text color="secondary">등록 카드를 확인하고 있어요. 승인되면 바로 출석할 수 있어요.</Text>
@@ -135,12 +135,12 @@ export function Pass({ studio, products }: Props) {
             </Card>
           ) : (
             <VStack gap={2}>
-              <HStack justify="between">
+              <VStack gap={1}>
                 <Text color="secondary">이용 현황</Text>
-                <Text weight="bold" hasTabularNumbers>
+                <Text size="3xl" weight="bold" hasTabularNumbers>
                   {status.remain_text}
                 </Text>
-              </HStack>
+              </VStack>
               <HStack justify="between">
                 <Text color="secondary">만료일</Text>
                 <Text weight="bold" hasTabularNumbers>
@@ -178,8 +178,8 @@ export function Pass({ studio, products }: Props) {
           ) : cancelled ? null : (
             <ContactButtons phone={studio.phone} />
           )}
-          <HStack gap={2} wrap="wrap">
-            <Button label="다른 사람이에요" onClick={forget} />
+          <HStack gap={2} wrap="wrap" justify="between">
+            <Button label="다른 사람이에요" variant="ghost" onClick={forget} />
             {toCheckin}
           </HStack>
         </VStack>
@@ -192,8 +192,8 @@ export function Pass({ studio, products }: Props) {
       <Card>
         {candidates.length === 1 ? (
           <VStack gap={4}>
-            <Heading level={2}>{candidates[0].name}님 맞으세요?</Heading>
-            <HStack gap={2}>
+            <Heading level={1}>{candidates[0].name}님 맞으세요?</Heading>
+            <VStack gap={2}>
               <Button
                 label="맞아요"
                 variant="primary"
@@ -201,12 +201,12 @@ export function Pass({ studio, products }: Props) {
                 isLoading={busy}
                 onClick={() => choose(candidates[0].id)}
               />
-              <Button label="아니에요" size="lg" isDisabled={busy} onClick={retype} />
-            </HStack>
+              <Button label="아니에요" variant="ghost" isDisabled={busy} onClick={retype} />
+            </VStack>
           </VStack>
         ) : (
           <VStack gap={4}>
-            <Heading level={2}>이름을 골라 주세요</Heading>
+            <Heading level={1}>이름을 골라 주세요</Heading>
             <HStack gap={2} wrap="wrap">
               {candidates.map((c) => (
                 <Button key={c.id} label={c.name} size="lg" isDisabled={busy} onClick={() => choose(c.id)} />
@@ -242,10 +242,10 @@ export function Pass({ studio, products }: Props) {
           }}
           status={error ? { type: 'error', message: error } : undefined}
         />
-        <HStack gap={2}>
+        <VStack gap={2}>
           <Button label="확인" variant="primary" size="lg" isLoading={busy} onClick={submitLast4} />
-          <Button label="출석하러 가기" size="lg" onClick={() => navigate({ mode: 'qr' })} />
-        </HStack>
+          <Button label="출석하러 가기" variant="ghost" onClick={() => navigate({ mode: 'qr' })} />
+        </VStack>
       </VStack>
     </Card>
   );

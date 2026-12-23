@@ -145,14 +145,14 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           <HStack>
             <Token label={badge.label} color={badge.color} />
           </HStack>
-          <Heading level={2}>{b.class_title}</Heading>
+          <Heading level={1}>{b.class_title}</Heading>
           <Text color="secondary">
             {b.target_date} {b.start_time} · {b.name}님 · 체험비 <Text weight="bold">{won(guide.price)}</Text>
           </Text>
         </VStack>
         {notice()}
         {(b.status === 'REQUESTED' || b.status === 'CONFIRMED') && (
-          <Button label="신청 취소" isLoading={busy} onClick={() => setConfirmOpen(true)} />
+          <Button label="신청 취소" variant="ghost" isLoading={busy} onClick={() => setConfirmOpen(true)} />
         )}
         {b.status === 'ATTENDED' && (
           <Button
@@ -162,7 +162,11 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
             onClick={() => navigate({ mode: 'register' })}
           />
         )}
-        <Button label={b.status === 'EXPIRED' ? '다시 신청하기' : '다른 체험 신청하기'} onClick={onReset} />
+        <Button
+          label={b.status === 'EXPIRED' ? '다시 신청하기' : '다른 체험 신청하기'}
+          variant={b.status === 'EXPIRED' ? 'secondary' : 'ghost'}
+          onClick={onReset}
+        />
       </VStack>
       <AlertDialog
         isOpen={isConfirmOpen}

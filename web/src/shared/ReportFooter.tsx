@@ -1,6 +1,5 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { Link } from '@astryxdesign/core/Link';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
@@ -33,9 +32,7 @@ export function ReportFooter() {
   return (
     <VStack gap={2}>
       <VStack align="center">
-        <Link type="supporting" color="secondary" onClick={() => setOpen(!isOpen)}>
-          이 스튜디오 신고
-        </Link>
+        <Button label="이 스튜디오 신고" variant="ghost" onClick={() => setOpen(!isOpen)} />
       </VStack>
       {isOpen && (
         <VStack gap={2}>

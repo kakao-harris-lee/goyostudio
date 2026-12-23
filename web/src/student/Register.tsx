@@ -108,7 +108,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
           <HStack>
             <Token label={badge.label} color={badge.color} />
           </HStack>
-          <Heading level={2}>등록 카드를 받았어요 · 아직 등록 전이에요</Heading>
+          <Heading level={1}>등록 카드를 받았어요 · 아직 등록 전이에요</Heading>
           <Text type="supporting" color="secondary">
             ① 카드 제출 ✓ → ② 입금 → ③ 강사 확인 후 등록 완료
           </Text>
@@ -143,7 +143,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
           size="lg"
           onClick={() => navigate({ mode: 'pass' })}
         />
-        <Button label="새 등록 카드 작성" onClick={forget} />
+        <Button label="새 등록 카드 작성" variant="ghost" onClick={forget} />
       </VStack>
     </Card>
   );
@@ -223,7 +223,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
           <Text type="supporting" weight="bold" color="accent">
             {studio.name} · 신규 회원 등록 카드
           </Text>
-          <Heading level={2}>반가워요 :)</Heading>
+          <Heading level={1}>반가워요 :)</Heading>
           <Text type="supporting" color="secondary">
             안전한 수업을 위해 아래 정보를 1분만 입력해 주세요.
           </Text>

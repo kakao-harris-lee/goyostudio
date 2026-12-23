@@ -46,7 +46,7 @@ export function PaymentGuide({ studio, amount, bankInfo }: Props) {
                 {account}
               </Text>
             </VStack>
-            <Button label="계좌 복사" variant="primary" onClick={copy} />
+            <Button label="계좌 복사" onClick={copy} />
           </VStack>
         </Card>
       )}

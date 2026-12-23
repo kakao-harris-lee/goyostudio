@@ -42,7 +42,7 @@ function classToken(c: AboutClass, weekday: number) {
 function TextSection({ title, body }: { title: string; body: string }) {
   if (!body) return null;
   return (
-    <Card>
+    <Card variant="transparent">
       <VStack gap={2}>
         <Text weight="bold">{title}</Text>
         <Text>
@@ -136,12 +136,12 @@ export function About({ studio }: { studio: Studio }) {
 
   return (
     <VStack gap={4}>
-      <Card>
+      <Card variant="transparent">
         <VStack gap={2} hAlign="center">
           {about.photos.profile && (
             <Avatar size={96} src={photoUrl(about.photos.profile)} alt={`${studio.name} 프로필 사진`} />
           )}
-          <Heading level={2}>{studio.name}</Heading>
+          <Heading level={1}>{studio.name}</Heading>
           {about.intro_tagline && <Text>{about.intro_tagline}</Text>}
           {studio.categories && (
             <Text type="supporting" color="secondary">

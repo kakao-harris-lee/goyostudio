@@ -407,6 +407,10 @@ export const goyoTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
+      },
+      "variant:secondary": {
+        "backgroundColor": "#e2eae6",
+        "color": "#2e3d37"
       }
     },
     "badge": {
@@ -525,11 +529,45 @@ export const goyoTheme = {
       },
       "variant:yellow": {
         "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
+      },
+      "variant:seal": {
+        "backgroundColor": "var(--color-success-muted)",
+        "borderColor": "transparent",
+        "borderRadius": "var(--radius-full)"
       }
     },
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "toggle-button": {
+      "base": {
+        "boxShadow": "inset 0 0 0 var(--border-width) var(--color-border-emphasized)"
+      },
+      "isPressed:true": {
+        "backgroundColor": "var(--color-accent)",
+        "color": "var(--color-on-accent)"
+      }
+    },
+    "tab": {
+      "selected": {
+        "color": "var(--color-text-accent)"
+      }
+    },
+    "token": {
+      "base": {
+        "borderRadius": "var(--radius-full)"
+      }
+    },
+    "radio-list-item": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
+      }
+    },
+    "list-item": {
+      "base": {
+        "minHeight": "var(--size-element-md)"
       }
     }
   },

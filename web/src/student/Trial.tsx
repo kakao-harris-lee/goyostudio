@@ -1,6 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { FieldStatus } from '@astryxdesign/core/FieldStatus';
+import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
@@ -167,7 +168,7 @@ function TrialLookup({ studioCode, onFound }: LookupProps) {
   };
 
   return (
-    <Card>
+    <Card variant="muted">
       <VStack gap={2}>
         <Text type="supporting">이미 신청하셨나요?</Text>
         <PhoneInput
@@ -266,7 +267,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
           <Text type="supporting" weight="bold" color="accent">
             {studio.name} · 1회 체험 신청
           </Text>
-          <Heading level={2}>수업을 먼저 경험해 보세요</Heading>
+          <Heading level={1}>수업을 먼저 경험해 보세요</Heading>
           <Text type="supporting" color="secondary">
             날짜와 수업을 고르면 다음 화면에서 송금 안내를 바로 볼 수 있어요.
           </Text>
@@ -279,7 +280,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
           <VStack gap={4}>
             <VStack gap={2}>
               <Text weight="semibold">날짜 *</Text>
-              <HStack gap={2} wrap="wrap">
+              <Grid columns={3} gap={2}>
                 {dates.map(([day, weekday]) => (
                   <ToggleButton
                     key={day}
@@ -288,7 +289,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
                     onPressedChange={() => selectDate(day)}
                   />
                 ))}
-              </HStack>
+              </Grid>
             </VStack>
             <VStack gap={2}>
               <Text weight="semibold">수업 *</Text>

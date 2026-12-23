@@ -86,7 +86,7 @@ export function Home() {
       <VStack gap={2}>
         <Button label="스튜디오 만들기" variant="primary" size="lg" onClick={notReady} />
         <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
-        <Button label="강사 로그인" size="lg" onClick={notReady} />
+        <Button label="강사 로그인" variant="ghost" size="lg" onClick={notReady} />
       </VStack>
     </VStack>
   );

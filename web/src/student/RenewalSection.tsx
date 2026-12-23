@@ -157,10 +157,10 @@ export function RenewalSection({ studio, member, products, canRenew, onChange }:
               }}
             />
             {error && <FieldStatus type="error" message={error} variant="detached" />}
-            <HStack gap={2}>
+            <VStack gap={2}>
               <Button label="입금/재등록 확인 요청" variant="primary" size="lg" isLoading={busy} onClick={submit} />
-              <Button label="취소" size="lg" isDisabled={busy} onClick={closeGuide} />
-            </HStack>
+              <Button label="취소" variant="ghost" isDisabled={busy} onClick={closeGuide} />
+            </VStack>
           </VStack>
         </Card>
       )}

@@ -502,6 +502,11 @@
     color: var(--color-on-error-muted);
   }
 
+  .astryx-button[data-variant="secondary"] {
+    background-color: #e2eae6;
+    color: #2e3d37;
+  }
+
   .astryx-badge[data-variant="neutral"] {
     background-color: var(--color-background-gray);
     color: var(--color-text-gray);
@@ -638,8 +643,48 @@
     --color-text-secondary: light-dark(#474747, #b9b9b9);
   }
 
+  .astryx-card[data-variant="seal"] {
+    background-color: var(--color-success-muted);
+    border-color: transparent;
+    border-radius: var(--radius-full);
+    --_card-radius: var(--radius-full);
+    --_container-radius-top-left: var(--radius-full);
+    --_container-radius-top-right: var(--radius-full);
+    --_container-radius-bottom-right: var(--radius-full);
+    --_container-radius-bottom-left: var(--radius-full);
+    --_container-radius-start-start: initial;
+    --_container-radius-start-end: initial;
+    --_container-radius-end-start: initial;
+    --_container-radius-end-end: initial;
+  }
+
   .astryx-section {
     --astryx-section-padding: var(--spacing-3);
+  }
+
+  .astryx-toggle-button {
+    box-shadow: inset 0 0 0 var(--border-width) var(--color-border-emphasized);
+  }
+
+  .astryx-toggle-button[data-is-pressed="true"] {
+    background-color: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  .astryx-tab[data-selected="selected"] {
+    color: var(--color-text-accent);
+  }
+
+  .astryx-token {
+    border-radius: var(--radius-full);
+  }
+
+  .astryx-radio-list-item {
+    min-height: var(--size-element-md);
+  }
+
+  .astryx-list-item {
+    min-height: var(--size-element-md);
   }
 
   .astryx-text[data-color="primary"] { color: var(--color-text-primary); }
