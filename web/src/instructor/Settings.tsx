@@ -14,6 +14,7 @@ import { useContext, useState } from 'react';
 import { api } from '../lib/api';
 import { navigate, type AdminTab } from '../lib/route';
 import { storeSet, studioKey } from '../lib/storage';
+import { useSocialStatus } from '../lib/social';
 import { studioLink } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -22,6 +23,7 @@ import { shownValue } from './flow';
 import { QrCode, QrPoster } from './QrPoster';
 import { productSummary, STUDIO_STEPS } from './settingsFlow';
 import { useSettingsWizard } from './SettingsWizard';
+import { SocialCard } from './SocialCard';
 import { ToastScopeContext, useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
@@ -38,6 +40,7 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
   const { studio, products } = dashboard;
   const wizard = useSettingsWizard(dashboard, reload);
   const values = studio as unknown as Record<string, unknown>;
+  const [social, reloadSocial] = useSocialStatus();
 
   return (
     <VStack gap={4}>
@@ -117,7 +120,17 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
           <Button label="메시지 탭 열기" variant="primary" onClick={() => onTab('message')} />
         </HStack>
       </Card>
-      {!studio.is_demo && <PasswordCard code={studio.code} email={studio.owner_email} />}
+      {!studio.is_demo && social && (social.providers.length > 0 || !!social.linked?.length) && (
+        <SocialCard code={studio.code} status={social} reload={reloadSocial} />
+      )}
+      {!studio.is_demo && (
+        <PasswordCard
+          code={studio.code}
+          email={studio.owner_email}
+          hasSocialLink={!!social?.linked?.length}
+          onChanged={reloadSocial}
+        />
+      )}
       <DataCard dashboard={dashboard} reload={reload} />
       {wizard.element}
     </VStack>
@@ -160,7 +173,9 @@ function CheckinQr({ dashboard }: { dashboard: Dashboard }) {
   );
 }
 
-function PasswordCard({ code, email }: { code: string; email: string }) {
+type PasswordProps = { code: string; email: string; hasSocialLink: boolean; onChanged: () => Promise<void> };
+
+function PasswordCard({ code, email, hasSocialLink, onChanged }: PasswordProps) {
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`password:${code}`);
@@ -177,6 +192,7 @@ function PasswordCard({ code, email }: { code: string; email: string }) {
         setCurrent('');
         setNext('');
         notify('비밀번호를 변경했어요.');
+        await onChanged();
       });
     });
   return (
@@ -186,6 +202,11 @@ function PasswordCard({ code, email }: { code: string; email: string }) {
         <Text type="supporting" color="secondary" wordBreak="break-all">
           {`로그인 이메일: ${email}`}
         </Text>
+        {hasSocialLink && (
+          <Text type="supporting" color="secondary">
+            비밀번호를 바꾸면 소셜 로그인 연결이 모두 끊겨요. 바꾼 뒤 다시 연결할 수 있어요.
+          </Text>
+        )}
         <Grid columns={columns} gap={2}>
           <TextInput
             label="현재 비밀번호"

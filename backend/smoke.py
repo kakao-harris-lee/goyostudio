@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import database
 import manage
@@ -23,6 +25,8 @@ database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
 
 SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
 os.environ.pop("GOYO_PROXY_HOPS", None)
+for name in [n for n in os.environ if n.startswith("GOYO_") and n.endswith(("_CLIENT_ID", "_CLIENT_SECRET"))]:
+    del os.environ[name]
 import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
 if SHELL_BASE_URL is not None:
     os.environ["GOYO_BASE_URL"] = SHELL_BASE_URL
@@ -33,6 +37,7 @@ BANNED_KEYS = ("password_hash",)
 # 배포된 DB는 이미 지난 번호를 다시 실행하지 않으므로 옛 파일을 고치면 그 변경을 영영 받지 못한다
 MIGRATION_HASHES = {
     "0001_baseline.sql": "3166a281921ac4c05898d3d17a07b359160e470a9a890911f406804da0db754d",
+    "0002_social_links.sql": "169bd4ebea6c2d48e23a7c7341dde96a7008764b9bb916520c5c3518e79d1c3f",
 }
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"]}
 
@@ -40,7 +45,7 @@ OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instag
 def check(name, ok, detail=""):
     RESULTS.append(bool(ok))
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -> {detail}" if not ok and detail else ""))
-    for log in (goyo.VERIFY_FAILS, goyo.WRITE_LOG, goyo.SEARCH_LOG, goyo.LOGIN_IP_LOG):
+    for log in (goyo.VERIFY_FAILS, goyo.WRITE_LOG, goyo.SEARCH_LOG, goyo.LOGIN_IP_LOG, goyo.SOCIAL_LOG):
         log.clear()
 
 
@@ -1938,6 +1943,470 @@ def delete_studio_check():
           and removed == [1, 1, 1, 5, 22, 1] and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
 
 
+def social_login_check():
+    pw = "pass-1234-ok"
+    keys = {p: (f"{p}-id", f"{p}-secret") for p in ("kakao", "naver", "google")}
+    real = goyo.SOCIAL_KEYS, goyo.OAUTH, goyo.social_redirect, goyo.social_identity
+    who = [None]
+    issued, states = [], {}
+
+    def fake_identity(provider):
+        if isinstance(who[0], Exception):
+            raise who[0]
+        return who[0]
+
+    def refusal(fn, *args):
+        try:
+            fn(*args)
+        except RuntimeError as e:
+            return str(e)
+
+    def fake_redirect(provider, redirect_uri):
+        issued.append(f"s{len(issued)}")
+        goyo.session[f"_state_{provider}_{issued[-1]}"] = {"data": {}}
+        return goyo.redirect(f"https://{provider}.test/authorize?redirect_uri={redirect_uri}&state={issued[-1]}")
+
+    def start(client, provider="kakao", intent="login"):
+        location = client.get(f"/api/auth/social/{provider}/start?intent={intent}").headers.get("Location")
+        states[client] = parse_qs(urlsplit(location).query).get("state", [""])[0]
+        return location
+
+    def finish(client, provider="kakao", query_string="code=c", state=None):
+        state = states.get(client, "") if state is None else state
+        return client.get(f"/api/auth/social/{provider}/callback?{query_string}&state={state}").headers.get("Location")
+
+    def social(client, identity, provider="kakao", intent="login"):
+        who[0] = identity
+        start(client, provider, intent)
+        return finish(client, provider)
+
+    def session_of(client):
+        with client.session_transaction() as s:
+            return dict(s)
+
+    def link(client, code, identity, provider="kakao", password=pw):
+        status = call(client, "POST", f"/api/auth/social/{provider}/link", code, {"password": password})[0]
+        return social(client, identity, provider, "link") if status == 200 else status
+
+    def rows(code):
+        return query("SELECT l.provider, l.provider_uid FROM studio_social_links l JOIN studios s ON s.id = l.studio_id WHERE s.code=? ORDER BY l.provider", code)
+
+    def studio(code, name):
+        goyo.SIGNUP_LOG.clear()
+        return create_studio(code, name)[0]
+
+    def signed_up(client, code, **extra):
+        goyo.SIGNUP_LOG.clear()
+        return call(client, "POST", "/api/studios", body={"name": code, "code": code, "password": pw, "owner_email": email_of(code), **OWNER, **extra})
+
+    def authenticated(client, code):
+        return call(client, "GET", "/api/auth/me", code)[1]["authenticated"]
+
+    def expire(client, key):
+        with client.session_transaction() as s:
+            s[key] = {**s[key], "exp": time.time() - 1}
+
+    def grant(client, code, password=pw):
+        return call(client, "POST", "/api/auth/social/kakao/link", code, {"password": password})[0]
+
+    def admin(code, result):
+        return f"/{code}/admin?tab=settings&social={result}"
+
+    half = [refusal(goyo.parse_social_keys, {f"GOYO_KAKAO_CLIENT_{k}": "x"}) for k in ("ID", "SECRET")]
+    both = goyo.parse_social_keys({"GOYO_GOOGLE_CLIENT_ID": "i", "GOYO_GOOGLE_CLIENT_SECRET": "s", "GOYO_NAVER_CLIENT_ID": ""})
+    saved_module = sys.modules.get("authlib.integrations.flask_client")
+    sys.modules["authlib.integrations.flask_client"] = None
+    try:
+        no_library = refusal(goyo.build_oauth, keys)
+    finally:
+        sys.modules.pop("authlib.integrations.flask_client")
+        if saved_module:
+            sys.modules["authlib.integrations.flask_client"] = saved_module
+    check("소셜 키는 ID·SECRET이 둘 다 있어야 켜지고 하나뿐이거나 Authlib이 없으면 기동 거부",
+          all(half) and both == {"google": ("i", "s")} and "Authlib" in (no_library or ""), (half, both, no_library))
+
+    goyo.SOCIAL_KEYS = {p: keys[p] for p in ("google", "kakao")}
+    goyo.social_redirect = fake_redirect
+    goyo.social_identity = fake_identity
+    try:
+        goyo.LOGIN_FAILS.clear()
+        anon = new_client()
+        listed = call(anon, "GET", "/api/auth/social")[1]
+        status = lambda path: anon.get(path).status_code
+        refused = [status(f"/api/auth/social/{p}") for p in ("naver/start?intent=login", "naver/callback?code=c", "kakao/start?intent=other", "kakao/start?intent=signup", "kakao/start", "kakao/start?intent=link")]
+        refused_to = anon.get("/api/auth/social/kakao/start?intent=link").headers.get("Location")
+        first_start = anon.get("/api/auth/social/kakao/start?intent=login")
+        goyo.BASE_URL, base = "https://goyostudio.kr", goyo.BASE_URL
+        try:
+            based = anon.get("/api/auth/social/google/start?intent=login").headers["Location"]
+        finally:
+            goyo.BASE_URL = base
+        check("소셜 제공자 목록은 켜진 것만 고정 순서, 꺼진 제공자 404·모르는 intent 400·허가 없는 link는 제공자 대신 화면으로, 돌아올 주소는 대표 주소 우선",
+              listed == {"providers": ["kakao", "google"]} and refused == [404, 404, 400, 400, 400, 302] and refused_to == "/?social=failed" and first_start.status_code == 302
+              and first_start.headers["Location"].startswith("https://kakao.test/authorize?redirect_uri=http://localhost/api/auth/social/kakao/callback&")
+              and based.startswith("https://google.test/authorize?redirect_uri=https://goyostudio.kr/api/auth/social/google/callback&"),
+              (listed, refused, refused_to, first_start.headers.get("Location"), based))
+
+        ca, cb = studio("soc-a", "소셜에이"), studio("soc-b", "소셜비")
+        goyo.LOGIN_FAILS.clear()
+        ask = lambda body: call(ca, "POST", "/api/auth/social/kakao/link", "soc-a", body)
+        missing = ask({})
+        uncounted = dict(goyo.LOGIN_FAILS)
+        wrong = [ask({"password": "nope-nope"}) for _ in range(5)]
+        locked = ask({"password": pw})[0], call(ca, "POST", "/api/auth/password", "soc-a", {"current_password": pw, "new_password": "brand-new-pass"})[0]
+        goyo.LOGIN_FAILS.clear()
+        nobody = call(new_client(), "POST", "/api/auth/social/kakao/link", "soc-a", {"password": pw})[0]
+        demo = new_client()
+        demo_link = call(demo, "POST", "/api/auth/social/kakao/link", DEMO, {"password": pw})
+        demo_refused = (demo_link[0], demo_link[1].get("code"), call(demo, "DELETE", "/api/auth/social/kakao", DEMO)[0])
+        check("연결은 현재 비밀번호 필요(없음·틀림 403 PASSWORD_REQUIRED, 틀린 것만 계좌 변경과 같이 세고 5회면 비밀번호 변경까지 잠김), 로그인 없으면 401, 데모 403",
+              (missing[0], missing[1].get("code"), uncounted, [(s, d.get("code")) for s, d in wrong], locked, nobody, demo_refused)
+              == (403, "PASSWORD_REQUIRED", {}, [(403, "PASSWORD_REQUIRED")] * 5, (429, 429), 401, (403, None, 403)),
+              (missing, uncounted, wrong, locked, nobody, demo_refused))
+
+        owner = ("uid-a", "soc@example.com")
+        granted = call(ca, "POST", "/api/auth/social/kakao/link", "soc-a", {"password": pw})[1]
+        done = social(ca, owner, intent="link")
+        used_up = ca.get("/api/auth/social/kakao/start?intent=link").headers.get("Location")
+        mine = call(ca, "GET", "/api/auth/social")[1]
+        twice = ask({"password": pw})[0]
+        call(ca, "POST", "/api/auth/logout")
+        gone = "linked" in call(ca, "GET", "/api/auth/social")[1]
+        entered = social(ca, owner)
+        cookie = ca.get_cookie(f"goyo_dev_{goyo.load_studio_by_code('soc-a')['id']}")
+        check("연결 → 로그아웃 → 소셜 로그인 성공(기기 쿠키 발급), 허가는 한 번만, 이미 연결된 제공자는 409, linked는 강사 세션에만",
+              granted == {"url": "/api/auth/social/kakao/start?intent=link"} and done == admin("soc-a", "linked") and used_up == admin("soc-a", "failed")
+              and [(r["provider"], bool(r["linked_at"])) for r in mine["linked"]] == [("kakao", True)] and twice == 409 and not gone
+              and entered == "/soc-a/admin" and authenticated(ca, "soc-a") and cookie is not None,
+              (granted, done, used_up, mine, twice, gone, entered, cookie))
+
+        other = new_client()
+        stranger = social(other, ("uid-other", email_of("soc-a")))
+        pending = call(other, "GET", "/api/auth/social/pending")[1]
+        check("이메일이 같아도 고유 ID가 다르면 로그인되지 않고 개설 대기, pending 응답에 고유 ID 없음",
+              stranger == "/?social=signup" and not authenticated(other, "soc-a") and pending == {"provider": "kakao", "email": email_of("soc-a")}, (stranger, pending))
+
+        taken = link(cb, "soc-b", owner)
+        check("다른 스튜디오에 연결된 소셜 계정은 taken이고 기존 연결 유지",
+              taken == admin("soc-b", "taken") and rows("soc-a") == [("kakao", "uid-a")] and rows("soc-b") == [], (taken, rows("soc-a"), rows("soc-b")))
+
+        grant(cb, "soc-b")
+        expire(cb, "social_link")
+        who[0] = ("uid-b", None)
+        expired = start(cb, intent="link")
+        grant(cb, "soc-b")
+        start(cb, intent="link")
+        expire(cb, "social_flow")
+        late = finish(cb)
+        grant(cb, "soc-b")
+        start(cb, intent="link")
+        with cb.session_transaction() as s:
+            s["social_flow"] = {**s["social_flow"], "studio_id": s["social_flow"]["studio_id"] - 1}
+        swapped = finish(cb)
+        grant(cb, "soc-b")
+        with cb.session_transaction() as s:
+            s["social_link"] = {**s["social_link"], "studio_id": s["social_link"]["studio_id"] - 1}
+        borrowed = start(cb, intent="link")
+        grant(cb, "soc-b")
+        wrong_provider = start(cb, "google", "link"), start(cb, intent="link")
+        grant(cb, "soc-b")
+        start(cb, intent="link")
+        crossed = finish(cb, "google")
+        grant(cb, "soc-b")
+        start(cb, intent="link")
+        stale_hash = query("SELECT password_hash FROM studios WHERE code='soc-b'")[0][0]
+        query("UPDATE studios SET password_hash='changed' WHERE code='soc-b'")
+        stale = finish(cb)
+        query("UPDATE studios SET password_hash=? WHERE code='soc-b'", stale_hash)
+        check("만료·다른 스튜디오·다른 제공자의 허가와 흐름, 그 사이 비밀번호가 바뀐 세션은 연결하지 않는다",
+              [expired, late, swapped, borrowed, *wrong_provider, crossed] == [admin("soc-b", "failed")] * 7
+              and stale == "/?social=failed" and rows("soc-b") == [],
+              (expired, late, swapped, borrowed, wrong_provider, crossed, stale, rows("soc-b")))
+
+        asked = []
+        goyo.social_identity = lambda provider: asked.append(provider) or fake_identity(provider)
+        who[0] = ("uid-b", None)
+        tabs = new_client()
+        call(tabs, "POST", "/api/auth/login", body={"email": email_of("soc-b"), "password": pw})
+        grant(tabs, "soc-b")
+        start(tabs, intent="link")
+        first = states[tabs]
+        start(tabs)
+        link_then_login = finish(tabs, state=first), list(asked), rows("soc-b"), finish(tabs), list(asked)
+        call(tabs, "POST", "/api/auth/logout")
+        call(tabs, "POST", "/api/auth/login", body={"email": email_of("soc-b"), "password": pw})
+        asked.clear()
+        start(tabs)
+        first = states[tabs]
+        grant(tabs, "soc-b")
+        start(tabs, intent="link")
+        login_then_link = finish(tabs, state=first), list(asked), rows("soc-b"), finish(tabs), finish(tabs), list(asked)
+        check("진행 중인 흐름은 하나: 먼저 시작한 탭의 콜백은 제공자에게 묻지 않고 failed, 나중 것만 한 번 처리",
+              link_then_login == (admin("soc-b", "failed"), [], [], "/?social=signup", ["kakao"])
+              and login_then_link == (admin("soc-b", "failed"), [], [], admin("soc-b", "linked"), admin("soc-b", "failed"), ["kakao"]),
+              (link_then_login, login_then_link))
+        goyo.social_identity = fake_identity
+        call(tabs, "DELETE", "/api/auth/social/kakao", "soc-b")
+
+        grant(tabs, "soc-b")
+        start(tabs)
+        dropped_grant = "social_link" in session_of(tabs), start(tabs, intent="link")
+        for _ in range(3):
+            start(tabs)
+        kept = [k for k in session_of(tabs) if k.startswith("_state_")]
+        check("login으로 시작하면 남은 연결 허가가 지워지고, 이전 Authlib state 항목은 쌓이지 않는다",
+              dropped_grant == (False, admin("soc-b", "failed")) and kept == [f"_state_kakao_{states[tabs]}"], (dropped_grant, kept))
+
+        def broken_redirect(provider, redirect_uri):
+            raise ValueError("leak")
+
+        grant(tabs, "soc-b")
+        goyo.social_redirect = broken_redirect
+        unreachable = [start(new_client()), start(tabs, intent="link")]
+        goyo.social_redirect = fake_redirect
+        check("start에서 제공자 쪽 예외는 500이 아니라 failed, 연결이면 설정 탭",
+              unreachable == ["/?social=failed", admin("soc-b", "failed")], unreachable)
+
+        def leftovers(key):
+            client = new_client()
+            who[0] = ("uid-left", "left@example.com")
+            if key == "social_pending":
+                social(client, who[0])
+            else:
+                call(client, "POST", "/api/auth/login", body={"email": email_of("soc-b"), "password": pw})
+                grant(client, "soc-b")
+                if key == "social_flow":
+                    start(client, intent="link")
+            had = key in session_of(client)
+            expire(client, key)
+            client.get("/api/health")
+            return had, key in session_of(client), "uid-left" in json.dumps(session_of(client)) or "left@example.com" in json.dumps(session_of(client))
+
+        swept = [leftovers(k) for k in ("social_pending", "social_flow", "social_link")]
+        check("만료된 대기 신원·흐름·허가는 아무 요청이나 한 번 하면 세션 쿠키에서 지워진다", swept == [(True, False, False)] * 3, swept)
+
+        def refused_code(client, code):
+            status, body = signed_up(client, code, social=True)
+            return status, body.get("code")
+
+        newcomer = new_client()
+        social(newcomer, ("uid-new", "Not An Email"), )
+        unusable = call(newcomer, "GET", "/api/auth/social/pending")[1]
+        mistyped = [signed_up(newcomer, "soc-new", social=v)[0] for v in ("true", 1, None)]
+        dropped = call(newcomer, "DELETE", "/api/auth/social/pending")[0], call(newcomer, "GET", "/api/auth/social/pending")[1], refused_code(newcomer, "soc-new")
+        social(newcomer, ("uid-new", None), )
+        expire(newcomer, "social_pending")
+        stale_pending = call(newcomer, "GET", "/api/auth/social/pending")[1], refused_code(newcomer, "soc-new")
+        social(newcomer, ("uid-new", None), )
+        no_password = signed_up(newcomer, "soc-new", social=True, password="")[0]
+        made = signed_up(newcomer, "soc-new", social=True)[0]
+        cleared = call(newcomer, "GET", "/api/auth/social/pending")[1]
+        next_login = social(new_client(), ("uid-new", None))
+        check("social은 불리언만 받는다", mistyped == [400] * 3, mistyped)
+        check("대기 신원: 쓸 수 없는 이메일은 null, 삭제·만료 뒤 social 개설 400 SOCIAL_EXPIRED, 비밀번호는 필수, social 개설은 연결되고 다음 소셜 로그인이 그 스튜디오로",
+              unusable == {"provider": "kakao", "email": None} and dropped == (200, {"provider": None}, (400, "SOCIAL_EXPIRED")) and stale_pending == ({"provider": None}, (400, "SOCIAL_EXPIRED"))
+              and no_password == 400 and made == 201 and cleared == {"provider": None} and rows("soc-new") == [("kakao", "uid-new")] and next_login == "/soc-new/admin",
+              (unusable, dropped, stale_pending, no_password, made, cleared, next_login))
+
+        plain, racer = new_client(), new_client()
+        social(plain, ("uid-plain", None), )
+        social(racer, ("uid-race", None), )
+        unlinked = signed_up(plain, "soc-plain")[0], rows("soc-plain")
+        link(cb, "soc-b", ("uid-race", None))
+        lost = refused_code(racer, "soc-race"), query("SELECT COUNT(*) FROM studios WHERE code='soc-race'")
+        check("social 없이 개설하면 연결 안 됨, 그 사이 다른 스튜디오에 연결된 계정으로 개설하면 409이고 만들지 않음",
+              unlinked == (201, []) and lost == ((409, "SOCIAL_TAKEN"), [(0,)]), (unlinked, lost))
+
+        real_owner, goyo.social_link_owner = goyo.social_link_owner, lambda conn, provider, uid: None
+        try:
+            unchecked = refused_code(racer, "soc-race"), link(plain, "soc-plain", ("uid-race", None))
+        finally:
+            goyo.social_link_owner = real_owner
+        check("사전 확인이 빠져도 DB 제약이 남의 연결을 지키고 409·taken으로 답한다",
+              unchecked == ((409, "SOCIAL_TAKEN"), admin("soc-plain", "taken")) and rows("soc-b") == [("kakao", "uid-race")]
+              and rows("soc-plain") == [] and query("SELECT COUNT(*) FROM studios WHERE code='soc-race'") == [(0,)],
+              (unchecked, rows("soc-plain"), rows("soc-b")))
+
+        link(ca, "soc-a", ("uid-a-google", None), "google")
+        other_device = new_client()
+        social(other_device, owner)
+        call(ca, "POST", "/api/auth/social/kakao/link", "soc-a", {"password": pw})
+        before = len(rows("soc-a"))
+        changed = call(ca, "POST", "/api/auth/password", "soc-a", {"current_password": pw, "new_password": "brand-new-pass"})[0]
+        after_change = rows("soc-a"), social(new_client(), owner), authenticated(other_device, "soc-a"), authenticated(ca, "soc-a")
+        run_manage("reset-password", "soc-b")
+        after_reset = rows("soc-b"), social(new_client(), ("uid-race", None)), rows("soc-new")
+        check("비밀번호 변경·reset-password는 그 스튜디오의 소셜 연결을 모두 끊고 소셜로 로그인한 다른 기기도 풀린다",
+              before == 2 and changed == 200 and after_change == ([], "/?social=signup", False, True)
+              and after_reset == ([], "/?social=signup", [("kakao", "uid-new")]), (before, changed, after_change, after_reset))
+
+        grant(ca, "soc-a", "brand-new-pass")
+        start(ca, intent="link")
+        call(ca, "POST", "/api/auth/password", "soc-a", {"current_password": "brand-new-pass", "new_password": "brand-new-pass"})
+        who[0] = owner
+        interrupted = finish(ca)
+        check("비밀번호를 바꾸면 진행 중이던 연결도 이어지지 않는다", interrupted == admin("soc-a", "failed") and rows("soc-a") == [], (interrupted, rows("soc-a")))
+
+        link(ca, "soc-a", owner, password="brand-new-pass")
+        link(ca, "soc-a", ("uid-a-google", None), "google", "brand-new-pass")
+        unlink = lambda client, code: call(client, "DELETE", "/api/auth/social/kakao", code)[0]
+        unlinking = unlink(new_client(), "soc-a"), unlink(ca, "soc-a"), unlink(ca, "soc-a"), rows("soc-a"), social(new_client(), owner)
+        check("연결 끊기: 로그인 필요, 그 제공자만 지우고 없으면 404, 끊은 계정으로는 로그인 안 됨",
+              unlinking == (401, 200, 404, [("google", "uid-a-google")], "/?social=signup"), unlinking)
+
+        run_manage("suspend", "soc-new")
+        suspended = new_client()
+        by_password = new_client()
+        password_status = call(by_password, "POST", "/api/auth/login", body={"email": email_of("soc-new"), "password": pw})[0]
+        check("정지 스튜디오의 소셜 로그인은 비밀번호 로그인과 같다",
+              password_status == 200 and social(suspended, ("uid-new", None)) == "/soc-new/admin" and authenticated(suspended, "soc-new") == authenticated(by_password, "soc-new") is True,
+              password_status)
+
+        goyo.SOCIAL_LOG.clear()
+        leak = "leak<script>"
+        trouble = new_client()
+
+        def returned(client, query_string, intent="login"):
+            if intent == "link":
+                grant(client, "soc-a", "brand-new-pass")
+            start(client, intent=intent)
+            return finish(client, query_string=query_string)
+
+        records = []
+        handler = logging.Handler()
+        handler.emit = lambda record: records.append(record.getMessage())
+        goyo.app.logger.addHandler(handler)
+        try:
+            outcomes = [social(trouble, ValueError(leak)),
+                        returned(trouble, f"error=access_denied&error_description={leak}"),
+                        returned(trouble, f"error=invalid_scope&error_description={leak}"),
+                        returned(trouble, f"error={leak}"),
+                        returned(ca, "error=server_error", "link"),
+                        returned(ca, "error=access_denied", "link")]
+            who[0] = ValueError(leak)
+            outcomes.append(returned(ca, "code=c", "link"))
+        finally:
+            goyo.app.logger.removeHandler(handler)
+        check("access_denied만 cancelled, 다른 error와 예외는 failed, 연결 흐름이면 설정 탭, 로그에는 오류 코드 모양만",
+              outcomes == ["/?social=failed", "/?social=cancelled", "/?social=failed", "/?social=failed",
+                           admin("soc-a", "failed"), admin("soc-a", "cancelled"), admin("soc-a", "failed")]
+              and [r.split(": ", 1)[1] for r in records] == ["kakao ValueError", "kakao invalid_scope", "kakao unknown", "kakao server_error", "kakao ValueError"]
+              and not authenticated(trouble, "soc-a"), (outcomes, records))
+
+        goyo.SOCIAL_LOG.clear()
+        blocked, asked = new_client(), []
+        start(blocked)
+        who[0] = ("uid-new", None)
+        goyo.social_identity = lambda provider: asked.append(provider) or fake_identity(provider)
+        limited = [new_client().get("/api/auth/social/kakao/callback?error=x").headers.get("Location") for _ in range(20)]
+        limited.append(finish(blocked))
+        elsewhere = new_client().get("/api/auth/social/kakao/callback?error=x", environ_overrides={"REMOTE_ADDR": "10.7.0.1"}).status_code
+        check("callback은 접속 주소별 10분 20번 뒤 제공자에게 묻지 않고 failed, 세션을 만들지 않는다",
+              limited == ["/?social=failed"] * 21 and elsewhere == 302 and not asked and not authenticated(blocked, "soc-new"),
+              (limited, elsewhere, asked))
+        goyo.social_identity = fake_identity
+        goyo.SOCIAL_LOG.clear()
+
+        columns = [r[1] for r in query("PRAGMA table_info(studio_social_links)")]
+        had = rows("soc-new")
+        run_manage("delete-studio", "soc-new", "--yes")
+        orphans = query("SELECT COUNT(*) FROM studio_social_links WHERE studio_id NOT IN (SELECT id FROM studios)")
+        check("연결 테이블에는 제공자·고유 ID·시각만 남고 스튜디오를 지우면 함께 지워진다",
+              columns == ["id", "studio_id", "provider", "provider_uid", "linked_at"] and had == [("kakao", "uid-new")]
+              and rows("soc-new") == [] and orphans == [(0,)], (columns, had, orphans))
+    finally:
+        goyo.SOCIAL_KEYS, goyo.OAUTH, goyo.social_redirect, goyo.social_identity = real
+
+    try:
+        import authlib.integrations.flask_client  # noqa: F401
+    except ImportError:
+        if os.environ.get("CI"):
+            check("진짜 Authlib으로 소셜 로그인", False, "CI인데 Authlib이 없어요")
+        else:
+            print("SKIP  진짜 Authlib으로 소셜 로그인 (Authlib 없음)")
+        return
+
+    token, sent = "provider-access-token", []
+    replies = {
+        "https://accounts.google.com/.well-known/openid-configuration": {
+            "issuer": "https://accounts.google.com", "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+            "token_endpoint": "https://oauth2.googleapis.com/token", "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs"},
+        "https://kauth.kakao.com/oauth/token": {"access_token": token, "token_type": "bearer", "expires_in": 21599},
+        "https://nid.naver.com/oauth2.0/token": {"access_token": token, "token_type": "bearer", "expires_in": "3600"},
+        "https://kapi.kakao.com/v2/user/me": {"id": 1234567, "kakao_account": {"email": "kakao@example.com"}},
+        "https://openapi.naver.com/v1/nid/me": {"resultcode": "00", "response": {"id": "naver-uid", "email": "naver@example.com"}},
+    }
+
+    def fake_send(adapter, prepared, **kwargs):
+        sent.append((prepared, kwargs.get("timeout")))
+        url = prepared.url.split("?")[0]
+        if url not in replies:
+            raise AssertionError(f"바깥으로 나가는 요청: {url}")
+        response = requests.Response()
+        response.status_code, response.url, response.request = 200, prepared.url, prepared
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(replies[url]).encode()
+        return response
+
+    def begin(client, provider):
+        location = urlsplit(client.get(f"/api/auth/social/{provider}/start?intent=login").headers["Location"])
+        return f"{location.scheme}://{location.netloc}{location.path}", {k: v[0] for k, v in parse_qs(location.query).items()}
+
+    import requests
+
+    real_send, requests.adapters.HTTPAdapter.send = requests.adapters.HTTPAdapter.send, fake_send
+    try:
+        goyo.SOCIAL_KEYS = keys
+        goyo.OAUTH = goyo.build_oauth(keys)
+        goyo.SOCIAL_LOG.clear()
+        repeated = new_client()
+        sizes = []
+        for _ in range(10):
+            begin(repeated, "kakao")
+            sizes.append(len(repeated.get_cookie("session").value))
+        check("Authlib: 끝내지 않은 시작을 10번 되풀이해도 세션 쿠키가 커지지 않는다", sizes[-1] <= sizes[0] * 1.5, sizes)
+
+        authorize = {"kakao": "https://kauth.kakao.com/oauth/authorize", "naver": "https://nid.naver.com/oauth2.0/authorize", "google": "https://accounts.google.com/o/oauth2/v2/auth"}
+        starts = {p: begin(new_client(), p) for p in keys}
+        check("Authlib start: 각 제공자의 인가 주소에 client_id·redirect_uri·state·scope",
+              all(url == authorize[p] and q.get("client_id") == f"{p}-id" and q.get("redirect_uri") == f"http://localhost/api/auth/social/{p}/callback"
+                  and q.get("response_type") == "code" and q.get("state") and q.get("scope") == ("openid email" if p == "google" else None)
+                  for p, (url, q) in starts.items()), starts)
+
+        sent.clear()
+        forged = {}
+        for p in keys:
+            client = new_client()
+            begin(client, p)
+            with client.session_transaction() as s:
+                s["social_flow"] = {**s["social_flow"], "state": "wrong"}
+            forged[p] = finish(client, p, "code=abc", "wrong")
+            with client.session_transaction() as s:
+                forged[p] = forged[p], "studio_id" in s, "social_pending" in s
+        check("Authlib: state가 틀린 callback은 failed, 세션·대기 신원 없음, 토큰 요청 없음",
+              forged == {p: ("/?social=failed", False, False) for p in keys} and not [r for r, _ in sent if r.method == "POST"], (forged, [r.url for r, _ in sent]))
+
+        for p, uid in (("kakao", "1234567"), ("naver", "naver-uid")):
+            sent.clear()
+            client = new_client()
+            _, q = begin(client, p)
+            landed = finish(client, p, "code=abc", q["state"])
+            asked = call(client, "GET", "/api/auth/social/pending")[1]
+            with client.session_transaction() as s:
+                stored, identity = json.dumps(dict(s)), s.get("social_pending", {}).get("uid")
+            calls = [r for r, _ in sent]
+            body = parse_qs(calls[0].body) if calls else {}
+            check(f"Authlib {p}: 토큰 교환(client_secret_post)·사용자 조회 뒤 고유 ID로 대기 신원, 토큰은 세션에 없고 5초 제한",
+                  landed == "/?social=signup" and asked == {"provider": p, "email": f"{p}@example.com"} and identity == uid and token not in stored
+                  and len(calls) == 2 and body.get("code") == ["abc"] and body.get("client_id") == [f"{p}-id"] and body.get("client_secret") == [f"{p}-secret"]
+                  and body.get("redirect_uri") == [f"http://localhost/api/auth/social/{p}/callback"] and "Authorization" not in calls[0].headers
+                  and (p != "naver" or body.get("state") == [q["state"]]) and calls[1].headers.get("Authorization") == f"Bearer {token}"
+                  and [t for _, t in sent] == [5, 5], (landed, asked, identity, body, [(r.url, t) for r, t in sent]))
+    finally:
+        requests.adapters.HTTPAdapter.send = real_send
+        goyo.SOCIAL_KEYS, goyo.OAUTH = real[0], real[1]
+
+
 def production_check():
     anon = new_client()
     call(anon, "POST", "/api/reset", DEMO)
@@ -2396,6 +2865,7 @@ def main():
     retention_check()
     decision_guard_check()
     delete_studio_check()
+    social_login_check()
     share_address_check()
     production_check()
     frozen_migration_check()

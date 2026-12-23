@@ -23,7 +23,7 @@ STUDIO_ROW_COUNTS = {
         table: f"SELECT COUNT(*) FROM {table} WHERE studio_id=?"
         for table in (
             "members", "classes", "trial_bookings", "renewal_requests", "attendance_logs", "attendance_cancellations",
-            "message_templates", "studio_photos", "pass_products", "payments", "studio_reports",
+            "message_templates", "studio_photos", "pass_products", "payments", "studio_reports", "studio_social_links",
         )
     },
     **{table: f"SELECT COUNT(*) FROM {table} t JOIN members m ON m.id=t.member_id WHERE m.studio_id=?" for table in ("passes", "contact_logs")},
@@ -177,6 +177,7 @@ def reset_password(code):
         return 1
     temp = secrets.token_urlsafe(9)
     conn.execute("UPDATE studios SET password_hash=? WHERE id=?", (generate_password_hash(temp), studio["id"]))
+    conn.execute("DELETE FROM studio_social_links WHERE studio_id=?", (studio["id"],))
     conn.commit()
     conn.close()
     print(f"{code} 임시 비밀번호(한 번만 표시): {temp}")
