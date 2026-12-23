@@ -1,4 +1,5 @@
 import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { FieldStatus } from '@astryxdesign/core/FieldStatus';
@@ -293,6 +294,17 @@ function StepBody(props: StepProps) {
       )}
       {step.kind === 'multi' ? (
         error && <FieldStatus type="error" message={error} variant="detached" />
+      ) : step.consent ? (
+        <VStack gap={2}>
+          <CheckboxInput
+            label={step.consent.label}
+            description={step.consent.description}
+            value={!!value}
+            onChange={onValue}
+          />
+          {step.consent.below}
+          {error && <FieldStatus type="error" message={error} variant="detached" />}
+        </VStack>
       ) : type === 'textarea' ? (
         <TextArea
           {...common}
@@ -329,6 +341,11 @@ function StepBody(props: StepProps) {
           onEnter={onNext}
           onChange={commit}
         />
+      )}
+      {step.note && (
+        <Text type="supporting" color="secondary">
+          {step.note}
+        </Text>
       )}
       <VStack gap={2}>
         <Button label={props.nextLabel} variant="primary" size="lg" isLoading={props.busy} onClick={onNext} />

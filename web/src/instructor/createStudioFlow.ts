@@ -1,7 +1,9 @@
+import { createElement } from 'react';
 import { api, ApiError } from '../lib/api';
 import { fmtPhone, isMobile } from '../lib/format';
 import { PROVIDER_NAMES, type PendingSocial } from '../lib/social';
 import type { Studio } from '../lib/types';
+import { LegalLinks } from '../shared/LegalLinks';
 import type { Flow } from './flow';
 
 const VERIFY_CHANNELS = [
@@ -29,7 +31,7 @@ export const createStudioFlow = (
 ): Flow => ({
   key: 'create',
   title: '스튜디오 만들기',
-  draft: { name: '', code: '', owner_email: social?.email ?? '', password: '', password2: '', owner_phone: '', verify_kinds: '' },
+  draft: { name: '', code: '', owner_email: social?.email ?? '', password: '', password2: '', owner_phone: '', verify_kinds: '', terms_agreed: false },
   noSummary: true,
   submitLabel: '스튜디오 만들기',
   steps: [
@@ -83,7 +85,7 @@ export const createStudioFlow = (
     {
       key: 'verify_kinds',
       title: '쓰고 있는 SNS·페이지를 골라 주세요',
-      hint: '여러 곳이면 모두 골라 주세요. 없으면 고르지 않고 [스튜디오 만들기]를 누르면 돼요. 운영자가 스튜디오 확인에만 쓰고 수강생에게는 보이지 않아요.',
+      hint: '여러 곳이면 모두 골라 주세요. 없으면 고르지 않고 [다음]을 누르면 돼요. 운영자가 스튜디오 확인에만 쓰고 수강생에게는 보이지 않아요.',
       kind: 'multi',
       items: VERIFY_CHANNELS.map(([kind, label]) => [kind, label] as const),
       optional: true,
@@ -98,6 +100,17 @@ export const createStudioFlow = (
       check: (v: string) =>
         linkCheck(v) || (/\p{C}/u.test(v) ? '보이지 않는 문자가 섞여 있어요. 지우고 다시 붙여 넣어 주세요.' : ''),
     })),
+    {
+      key: 'terms_agreed',
+      title: '약관에 동의해 주세요',
+      kind: 'consent',
+      consent: {
+        label: '[필수] 이용약관과 개인정보 처리방침에 동의해요',
+        description: '수강생 개인정보를 스튜디오가 받고 고요 스튜디오에 보관을 맡기는 내용이 들어 있어요.',
+        below: createElement(LegalLinks),
+      },
+      check: (v) => (v ? '' : '이용약관과 개인정보 처리방침에 동의해 주세요.'),
+    },
   ],
   submit: async (d) => {
     const kinds = d.verify_kinds.split(',');
@@ -112,6 +125,7 @@ export const createStudioFlow = (
       owner_email: d.owner_email,
       owner_phone: d.owner_phone,
       verify_channels,
+      terms_agreed: d.terms_agreed,
       social: link || undefined,
     };
     try {

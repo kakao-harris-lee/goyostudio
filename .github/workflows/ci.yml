@@ -99,7 +99,7 @@ jobs:
           test "$(req -D www.txt -o /dev/null -w '%{http_code} %{redirect_url}' https://www.goyo.test/goyo-jeju/)" = "301 https://goyo.test/goyo-jeju/"
           grep -qi '^strict-transport-security: max-age=31536000' www.txt
           req -f -D signup.txt -o /dev/null -H 'Content-Type: application/json' https://goyo.test/api/studios \
-            -d '{"name":"CI","code":"ci-yoga","password":"ci-only-pass-1234","owner_email":"ci@example.com","owner_phone":"010-0000-0000","verify_channels":["https://example.com/ci"]}'
+            -d '{"name":"CI","code":"ci-yoga","password":"ci-only-pass-1234","owner_email":"ci@example.com","owner_phone":"010-0000-0000","verify_channels":["https://example.com/ci"],"terms_agreed":true}'
           grep -i '^set-cookie: session=' signup.txt | grep -qi '; secure'
           docker compose stop app
           test "$(req -D down.txt -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.77' 'https://goyo.test/goyo-jeju/?code=ci-secret')" = 502

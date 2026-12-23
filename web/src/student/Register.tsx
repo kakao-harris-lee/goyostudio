@@ -31,6 +31,7 @@ import {
   MOBILE_MESSAGE,
   NAME_REQUIRED_MESSAGE,
   PhoneInput,
+  withSubject,
 } from './formParts';
 import type { RegisterState } from './savedState';
 
@@ -161,7 +162,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
   const [memo, setMemo] = useState('');
   const [consent, setConsent] = useState({ privacy: false, liability: false });
   const [errors, setErrors] = useState<Errors>({});
-  const { productId, symptoms } = state;
+  const { productId, symptoms, healthAgreed } = state;
 
   const clear = (field?: keyof Errors) => setErrors((prev) => ({ ...prev, ...(field && { [field]: '' }), form: '' }));
   const pick = (patch: Partial<RegisterState>) => {
@@ -191,6 +192,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
               emergency_relation: relation.trim(),
               product_id: productId,
               memo: composeMemo(symptoms, memo),
+              health_agreed: healthAgreed,
               privacy_agreed: consent.privacy,
               liability_agreed: consent.liability,
             }),
@@ -208,7 +210,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
           depositor_name: '',
         };
         if (res.payment_guide) storeSet(studioKey('goyo_register', studio.code), submitted);
-        setState((prev) => ({ ...prev, submitted, symptoms: [] }));
+        setState((prev) => ({ ...prev, submitted, symptoms: [], healthAgreed: false }));
       } catch (e) {
         if (e instanceof ApiError && e.status === 400) setErrors({ form: e.message });
         else showError((e as Error).message);
@@ -260,6 +262,11 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
           <RadioListItem value="" label="상담 후 결정" />
         </RadioList>
         <HealthFields
+          agreed={healthAgreed}
+          onAgreedChange={(agreed) => {
+            pick({ healthAgreed: agreed, ...(!agreed && { symptoms: [] }) });
+            if (!agreed) setMemo('');
+          }}
           label="불편한 부위 / 주의 사항"
           options={SYMPTOMS}
           symptoms={symptoms}
@@ -294,9 +301,13 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
             }}
             status={errorStatus(errors.emergency)}
           />
+          <Text type="supporting" color="secondary">
+            그분의 동의를 받은 번호만 적어 주세요.
+          </Text>
         </VStack>
         <ConsentFields
           privacyLabel="[필수] 출석 및 수강 관리를 위한 개인정보 수집·이용 동의"
+          privacySummary={`${withSubject(studio.name)} 이름·연락처·희망 수강권을 수강 관리와 안내에 쓰고, 비상 연락처(선택)는 응급 상황에만 써요. 수강하는 동안 출석·결제 기록과 입금자명이 더해져요. 회원을 삭제할 때까지 보관하고, 결제 이력은 결제일부터 1년 보관해요. 만 14세 이상만 이용할 수 있어요.`}
           value={consent}
           onChange={(value) => {
             setConsent(value);

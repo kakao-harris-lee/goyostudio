@@ -7,7 +7,8 @@ export type Step = {
   title: string;
   label?: string;
   hint?: string;
-  kind: 'text' | 'email' | 'password' | 'tel' | 'textarea' | 'date' | 'number' | 'choice' | 'multi' | 'preset';
+  note?: string;
+  kind: 'text' | 'email' | 'password' | 'tel' | 'textarea' | 'date' | 'number' | 'choice' | 'multi' | 'preset' | 'consent';
   input?: 'text' | 'number' | 'date' | 'time';
   num?: boolean;
   digits?: boolean;
@@ -18,6 +19,7 @@ export type Step = {
   hidden?: boolean;
   options?: (readonly [any, string])[];
   items?: (readonly [string, string])[];
+  consent?: { label: string; description: string; below: ReactNode };
   when?: (draft: Draft) => unknown;
   check?: (value: any, draft: Draft) => string;
   show?: (value: any) => string;

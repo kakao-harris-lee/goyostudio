@@ -324,7 +324,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
         isOpen={confirming === 'delete'}
         onOpenChange={() => setConfirming(undefined)}
         title={`${m.name}님 정보를 삭제할까요?`}
-        description={refundPending ? '환불이 필요한 재등록 반려가 남아 있어요.' : who}
+        description={`${refundPending ? '환불이 필요한 재등록 반려가 남아 있어요.' : `${who}.`} 체험에서 이어진 회원이면 그 체험 신청도 함께 지워져요. 같은 분의 다른 체험 신청은 기록 탭에서 지울 수 있어요.`}
         cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {

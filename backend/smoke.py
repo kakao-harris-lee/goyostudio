@@ -39,8 +39,9 @@ BANNED_KEYS = ("password_hash",)
 MIGRATION_HASHES = {
     "0001_baseline.sql": "3166a281921ac4c05898d3d17a07b359160e470a9a890911f406804da0db754d",
     "0002_social_links.sql": "169bd4ebea6c2d48e23a7c7341dde96a7008764b9bb916520c5c3518e79d1c3f",
+    "0003_consent.sql": "15b6f8b12b60a9eb6b1e03a097490411fbb15d27deb83f256daabc221d2292dc",
 }
-OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"]}
+OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"], "terms_agreed": True}
 
 
 def check(name, ok, detail=""):
@@ -207,14 +208,14 @@ def scenario(label, c, code, demo):
     st5, t5 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "미확정환불", "phone": "010-9999-1021"})
     t5id = t5["booking"]["id"]
     call(c, "POST", f"/api/trials/{t5id}/paid", code, {"phone": "010-9999-1021"})
-    call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})
+    unsettled_convert = call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})[0]
     call(c, "POST", f"/api/trials/{t5id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t5id}/refunded", code)
     unconfirmed_lines = [(x["kind"], x["amount"]) for x in payments() if x["trial_booking_id"] == t5id]
     trial_lines = [(x["kind"], x["amount"], x["payment_method"], x["member_id"], x["member_name"], x["cash_receipt_status"]) for x in payments() if x["trial_booking_id"] == t4id]
     check(f"[{label}] 체험비: 확정 때 TRIAL 한 줄, 환불 완료 때 같은 금액의 음수 한 줄(합계 0)",
           len(trial_lines) == 2 and trial_lines[0][0] == "TRIAL" and trial_lines[0][1] > 0 and trial_lines[1][1] == -trial_lines[0][1]
-          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unconfirmed_lines == [("REGISTER", 220000)], (trial_lines, unconfirmed_lines))
+          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unsettled_convert == 409 and unconfirmed_lines == [], (trial_lines, unsettled_convert, unconfirmed_lines))
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     waiting_ren = latest_renewal(c, code, mid)
@@ -569,7 +570,7 @@ def trial_lookup_check(ca):
     anon = new_client()
     target = (today_kst() + timedelta(days=3)).isoformat()
     cls = call(ca, "POST", "/api/classes", "studio-a", {"title": "조회 체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
-    book = lambda name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "memo": "비밀 메모", "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+    book = lambda name, phone: call(anon, "POST", "/api/trials", "studio-a", {"name": name, "phone": phone, "memo": "비밀 메모", "health_agreed": True, "class_id": cls, "target_date": target, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     lookup = lambda phone: call(new_client(), "POST", "/api/trials/lookup", "studio-a", {"phone": phone})
     fails = lambda: sum(len(e["times"]) for e in goyo.VERIFY_FAILS.values())
     old, recent = book("조회 옛날", "010-6161-7171"), book("조회 최근", "010-6161-7272")
@@ -1095,7 +1096,7 @@ def history_kinds_check(ca, cb):
         cls = call(client, "POST", "/api/classes", code, {"title": f"{trial_name}반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 20, "trial_price": 20000})[1]["id"]
         mid = call(client, "POST", "/api/members", code, {"name": member_name, "phone": phone, "pass_type": "BOTH", "total_count": 5})[1]["id"]
         call(client, "POST", "/api/contact", code, {"member_id": mid, "channel": "SMS", "reason": "GUIDE"})
-        tid = call(anon, "POST", "/api/trials", code, {"name": trial_name, "phone": "010-7474-8999", "memo": "통증 메모", "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+        tid = call(anon, "POST", "/api/trials", code, {"name": trial_name, "phone": "010-7474-8999", "memo": "통증 메모", "health_agreed": True, "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
         call(anon, "POST", f"/api/trials/{tid}/paid", code, {"phone": "01074748999", "depositor_name": "비밀 입금자"})
         made[code] = (cls, mid)
 
@@ -1275,6 +1276,22 @@ def migration_checks():
         fresh = db_shape(conn), conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
         check("0001부터 마이그레이션한 DB와 schema_sqlite.sql로 만든 새 DB는 모양과 버전이 같다", upgraded == fresh, (upgraded, fresh))
+
+        baseline_db("v2.db")
+        conn = database.get_conn()
+        with open(database.load_migrations()[1], encoding="utf-8") as f:
+            conn.executescript(f.read())
+        conn.execute("INSERT INTO classes (studio_id, title, weekdays, start_time) VALUES (1, '옛 수업', '1', '10:00')")
+        conn.execute("INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, requested_at) VALUES (1, 1, '2026-01-01', '옛 체험', '01000000000', '2026-01-01T00:00:00')")
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+        conn.close()
+        database.init_db()
+        kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version FROM studios"),
+                query("SELECT name, health_agreed, agreed_at, legal_version FROM members"),
+                query("SELECT name, health_agreed, agreed_at, legal_version FROM trial_bookings"))
+        check("버전 2 DB는 3으로 올라가고 기존 행은 동의 기록 없이 남는다",
+              kept == ([(3,)], [("옛 스튜디오", None, "")], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
 
         fake = os.path.join(TMP_DIR, "migrations")
         os.mkdir(fake)
@@ -1938,6 +1955,105 @@ def decision_guard_check():
           early == [409, 409] and state == "REQUESTED" and makeups == [200, 409] and note.count("보강 인정") == 1, (early, state, makeups, note))
 
 
+def consent_check():
+    goyo.SIGNUP_LOG.clear()
+    body = {"name": "동의 확인", "code": "agree-a", "password": "pass-1234-ok", "owner_email": email_of("agree-a"), **OWNER}
+    owner = new_client()
+    refused = [call(owner, "POST", "/api/studios", body={**body, "terms_agreed": v})[0] for v in (None, False, "true", 1)]
+    made = call(owner, "POST", "/api/studios", body=body)[0]
+    agreed_at, version = query("SELECT terms_agreed_at, legal_version FROM studios WHERE code='agree-a'")[0]
+    check("개설: 약관에 동의하지 않으면 400, 동의하면 시각과 약관 판 저장, 데모 스튜디오는 빈 값",
+          refused == [400] * 4 and made == 201 and agreed_at and version == goyo.LEGAL_VERSION
+          and query("SELECT terms_agreed_at, legal_version FROM studios WHERE code=?", DEMO) == [(None, "")], (refused, made, agreed_at, version))
+    documents = read_bytes(os.path.join(database.BASE_DIR, "web", "src", "legal", "documents.ts")).decode()
+    check("서버의 약관 판은 documents.ts의 LEGAL_VERSION과 같다", f"LEGAL_VERSION = '{goyo.LEGAL_VERSION}'" in documents)
+
+    run_manage("approve", "agree-a")
+    anon = new_client()
+    cls = call(owner, "POST", "/api/classes", "agree-a", {"title": "체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00", "capacity": 10})[1]["id"]
+    day = (today_kst() + timedelta(days=1)).isoformat()
+    card = lambda phone, **extra: call(anon, "POST", "/api/register", "agree-a", {"name": "동의 카드", "phone": phone, "privacy_agreed": True, "liability_agreed": True, **extra})
+    trial = lambda phone, **extra: call(anon, "POST", "/api/trials", "agree-a", {"name": "동의 체험", "phone": phone, "class_id": cls, "target_date": day, "privacy_agreed": True, "liability_agreed": True, **extra})
+    columns = "health_agreed, agreed_at IS NOT NULL, legal_version, memo"
+    for label, send, table in (("등록 카드", card, "members"), ("체험 신청", trial, "trial_bookings")):
+        refused = [send("010-3131-0001", memo="무릎"), send("010-3131-0001", memo="무릎", health_agreed=False)]
+        typed = [send("010-3131-0001", health_agreed=v)[0] for v in ("true", 1, None)]
+        saved = [send("010-3131-0001", memo="무릎", health_agreed=True)[0], send("010-3131-0002")[0]]
+        rows = query(f"SELECT {columns} FROM {table} WHERE studio_id=(SELECT id FROM studios WHERE code='agree-a') ORDER BY id")
+        check(f"{label}: 건강 정보 동의 없이 메모를 내면 400, health_agreed는 불리언만, 동의 여부·시각·약관 판 저장",
+              [(st, data.get("error")) for st, data in refused] == [(400, goyo.HEALTH_CONSENT_MESSAGE)] * 2 and typed == [400] * 3
+              and saved == [201, 201] and rows == [(1, 1, goyo.LEGAL_VERSION, "무릎"), (0, 1, goyo.LEGAL_VERSION, "")], (refused, typed, saved, rows))
+
+    st_card, carded = card("010-3131-0003", memo="허리", health_agreed=True)
+    st_trial, booked = trial("010-3131-0004", memo="허리", health_agreed=True)
+    tid = booked["booking"]["id"]
+    who = {"phone": "010-3131-0004"}
+    exposed = json.dumps([carded, booked,
+                          call(anon, "POST", "/api/trials/lookup", "agree-a", who)[1],
+                          call(anon, "POST", f"/api/trials/{tid}/status", "agree-a", who)[1],
+                          call(anon, "POST", f"/api/trials/{tid}/paid", "agree-a", who)[1],
+                          call(anon, "POST", "/api/pass/lookup", "agree-a", {"phone_last4": "0003"})[1],
+                          call(anon, "POST", "/api/checkin", "agree-a", {"member_id": carded["member"]["id"], "phone_last4": "0003"})[1],
+                          call(anon, "GET", "/api/public/studio", "agree-a")[1]])
+    check("수강생 응답에는 동의 열이 없다", st_card == 201 and st_trial == 201 and "booking" in exposed
+          and not any(key in exposed for key in ("health_agreed", "agreed_at", "legal_version")), exposed)
+
+    pid = call(owner, "GET", "/api/public/products", "agree-a")[1][0]["id"]
+    call(owner, "POST", f"/api/trials/{tid}/decision", "agree-a", {"decision": "CONFIRMED"})
+    converted = call(owner, "POST", f"/api/trials/{tid}/convert", "agree-a", {"product_id": pid, "payment_method": "CARD"})[1]["member"]["id"]
+    original = query("SELECT health_agreed, agreed_at, legal_version FROM trial_bookings WHERE id=?", tid)
+    check("본 등록 전환은 체험 때의 동의 기록을 옮긴다",
+          query("SELECT health_agreed, agreed_at, legal_version FROM members WHERE id=?", converted) == original and original[0][0] == 1, original)
+
+    old = (today_kst() - timedelta(days=366)).isoformat()
+    recent = (today_kst() - timedelta(days=365)).isoformat()
+    other = trial("010-3131-0005")[1]["booking"]["id"]
+    query("UPDATE trial_bookings SET target_date=? WHERE id=?", old, tid)
+    query("UPDATE trial_bookings SET target_date=? WHERE id=?", recent, other)
+    status, out = run_manage("purge")
+    check("purge: 체험일이 1년 지난 신청만 지우고 그 결제 줄과 전환된 회원은 남는다",
+          status == 0 and "체험 신청 삭제 1건" in out
+          and query("SELECT id FROM trial_bookings WHERE id IN (?, ?)", tid, other) == [(other,)]
+          and query("SELECT member_id, kind FROM payments WHERE trial_booking_id=? ORDER BY id", tid) == [(None, "TRIAL"), (converted, "REGISTER")]
+          and query("SELECT registered_via FROM members WHERE id=?", converted) == [("TRIAL_CONVERT",)]
+          and not query("PRAGMA foreign_key_check"), (status, out))
+
+    members = {m["id"]: m for m in call(owner, "GET", "/api/members", "agree-a")[1]}
+    check("강사의 회원 응답에는 health_agreed가 불리언으로 실린다(수강생 응답에는 없음)",
+          members[converted].get("health_agreed") is True and {m.get("health_agreed") for m in members.values()} == {True, False}, members)
+
+    drop = lambda client, code, trial_id: call(client, "DELETE", f"/api/trials/{trial_id}", code)[0]
+    gone = trial("010-3131-0006", memo="무릎", health_agreed=True)[1]["booking"]["id"]
+    stranger, _, _ = create_studio("agree-b", "다른 곳")
+    opened = drop(owner, "agree-a", gone)
+    call(owner, "POST", f"/api/trials/{gone}/decision", "agree-a", {"decision": "REJECTED"})
+    foreign = drop(stranger, "agree-b", gone)
+    removed = drop(owner, "agree-a", gone)
+    check("체험 신청 삭제: 진행 중이면 409, 다른 스튜디오는 404, 처리가 끝난 신청은 200",
+          (opened, foreign, removed) == (409, 404, 200) and not query("SELECT 1 FROM trial_bookings WHERE id=?", gone), (opened, foreign, removed))
+
+    owed = trial("010-3131-0008")[1]["booking"]["id"]
+    call(anon, "POST", f"/api/trials/{owed}/paid", "agree-a", {"phone": "010-3131-0008"})
+    call(owner, "POST", f"/api/trials/{owed}/decision", "agree-a", {"decision": "REJECTED"})
+    past = trial("010-3131-0009")[1]["booking"]["id"]
+    call(owner, "POST", f"/api/trials/{past}/decision", "agree-a", {"decision": "CONFIRMED"})
+    query("UPDATE trial_bookings SET target_date=? WHERE id=?", (today_kst() - timedelta(days=1)).isoformat(), past)
+    settled = (drop(owner, "agree-a", owed), drop(owner, "agree-a", past))
+    check("체험 신청 삭제: 환불이 남은 거절 건은 409, 체험일이 지난 입금 확인 확정 건은 200", settled == (409, 200), settled)
+
+    linked = trial("010-3131-0007", memo="허리", health_agreed=True)[1]["booking"]["id"]
+    call(owner, "POST", f"/api/trials/{linked}/decision", "agree-a", {"decision": "CONFIRMED"})
+    member_id = call(owner, "POST", f"/api/trials/{linked}/convert", "agree-a", {"product_id": pid, "payment_method": "CARD"})[1]["member"]["id"]
+    deleted = call(owner, "DELETE", f"/api/members/{member_id}", "agree-a")[0]
+    check("회원 삭제는 연결된 체험 신청도 지우고 결제 줄은 남긴다",
+          deleted == 200 and not query("SELECT 1 FROM trial_bookings WHERE id=?", linked)
+          and query("SELECT kind FROM payments WHERE trial_booking_id=? ORDER BY id", linked) == [("TRIAL",), ("REGISTER",)], deleted)
+
+    moved = [(r.status_code, r.headers.get("Location")) for r in (anon.get(path) for path in ("/Terms", "/terms/", "/Privacy/?a=1"))]
+    check("약관 주소의 대문자·끝 슬래시는 /terms·/privacy로 301",
+          moved == [(301, "/terms"), (301, "/terms"), (301, "/privacy?a=1")], moved)
+
+
 def delete_studio_check():
     goyo.SIGNUP_LOG.clear()
     c, _, _ = create_studio("bye-a", "삭제 대상")
@@ -2436,7 +2552,7 @@ def production_check():
     cid = call(anon, "GET", "/api/classes", DEMO)[1][0]["id"]
     goyo.IS_PRODUCTION = True
     try:
-        card = call(anon, "POST", "/api/register", DEMO, {"name": "데모카드", "phone": "010-8484-0002", "memo": "글", "emergency_contact": "010-8484-0003",
+        card = call(anon, "POST", "/api/register", DEMO, {"name": "데모카드", "phone": "010-8484-0002", "memo": "글", "health_agreed": True, "emergency_contact": "010-8484-0003",
                                                           "emergency_relation": "글", "privacy_agreed": True, "liability_agreed": True})[1]["member"]["id"]
         blocked = [status("POST", "/api/studio", {"name": "바뀐 이름"}), status("POST", "/api/members", {"name": "글", "phone": "010-8484-0001"}),
                    status("PUT", f"/api/members/{mid}", {"memo": "글"}), status("POST", "/api/templates", {"title": "글", "body": "글"}),
@@ -2446,7 +2562,7 @@ def production_check():
                    status("PUT", f"/api/classes/{cid}", {"closed_dates": ""}),
                    status("POST", f"/api/trials/{trial}/decision", {"decision": "CONFIRMED", "note": "입금 확인"})]
         slot = next(x for x in call(anon, "GET", "/api/trials/slots", DEMO)[1]["slots"] if x["remaining"] > 0)
-        booked = call(anon, "POST", "/api/trials", DEMO, {"name": "데모체험", "phone": "010-8484-0004", "memo": "글", "class_id": slot["class_id"],
+        booked = call(anon, "POST", "/api/trials", DEMO, {"name": "데모체험", "phone": "010-8484-0004", "memo": "글", "health_agreed": True, "class_id": slot["class_id"],
                                                           "target_date": slot["target_date"], "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     finally:
         goyo.IS_PRODUCTION = False
@@ -2518,6 +2634,11 @@ def share_address_check():
               and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
               and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
         check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial, trial)
+        legal = [get("/terms"), get("/privacy")]
+        check("/terms·/privacy는 200, 문서 제목, 홈처럼 검색에 노출",
+              [r.status_code for r in legal] == [200, 200] and all('<div id="root">' in r.text and "noindex" not in r.text for r in legal)
+              and "<title>이용약관 · 고요 스튜디오</title>" in legal[0].text and "<title>개인정보 처리방침 · 고요 스튜디오</title>" in legal[1].text,
+              [(r.status_code, r.text[:200]) for r in legal])
 
         screens = ("", "trial", "register", "about", "pass", "admin")
         hidden = {path: 'name="robots" content="noindex"' in get(path).text
@@ -2934,6 +3055,7 @@ def main():
     concurrent_approval_check()
     retention_check()
     decision_guard_check()
+    consent_check()
     delete_studio_check()
     social_login_check()
     share_address_check()
