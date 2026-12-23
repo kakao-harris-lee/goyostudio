@@ -96,6 +96,15 @@ export const goyoTheme = defineTheme({
     '--color-on-info': card,
     '--color-on-info-muted': status.info[0],
 
+    '--color-background-green': status.success[1],
+    '--color-text-green': status.success[0],
+    '--color-background-yellow': status.warning[1],
+    '--color-text-yellow': status.warning[0],
+    '--color-background-red': status.error[1],
+    '--color-text-red': status.error[0],
+    '--color-background-blue': status.info[1],
+    '--color-text-blue': status.info[0],
+
     '--radius-element': '0.875rem',
     '--radius-container': '1rem',
 

@@ -7,16 +7,38 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { navigate } from '../lib/route';
+import { navigate, readRoute } from '../lib/route';
 import { recentStudios, storeGet, studioKey } from '../lib/storage';
+import type { About } from '../lib/types';
 import { useErrorToast } from '../lib/useErrorToast';
 
 const DEMO_STUDIO_CODE = 'goyo-jeju';
 
 type FoundStudio = { code: string; name: string; categories: string };
 
-function pickStudio(code: string) {
-  navigate({ studio: code, mode: storeGet(studioKey('goyo_last_member', code)) ? 'qr' : 'about' });
+async function pickStudio(code: string, onError: (message: string, uniqueID?: string) => void) {
+  if (storeGet(studioKey('goyo_last_member', code))) return navigate({ studio: code, mode: 'qr' });
+  navigate({ studio: code, mode: 'about' });
+  try {
+    const a = await api<About>('/api/public/about');
+    const route = readRoute();
+    if (route.studio !== code || route.mode !== 'about') return;
+    const hasIntro = [
+      a.intro_tagline,
+      a.intro_studio,
+      a.intro_instructor,
+      a.studio_guide,
+      a.link_instagram,
+      a.link_kakao,
+      a.link_map,
+      a.photos.profile,
+      a.photos.studio.length,
+      a.classes.length,
+    ].some(Boolean);
+    if (!hasIntro) navigate({ mode: 'qr' }, true);
+  } catch (e) {
+    onError((e as Error).message, 'studio-load');
+  }
 }
 
 export function Home() {
@@ -69,7 +91,7 @@ export function Home() {
                 key={st.code}
                 label={st.name}
                 description={`${st.code} · ${st.categories}`}
-                onClick={() => pickStudio(st.code)}
+                onClick={() => pickStudio(st.code, showError)}
               />
             ))}
           </List>
@@ -78,7 +100,7 @@ export function Home() {
       {recents.length > 0 && (
         <List hasDividers header="최근 방문">
           {recents.map((r) => (
-            <ListItem key={r.code} label={r.name} description={r.code} onClick={() => pickStudio(r.code)} />
+            <ListItem key={r.code} label={r.name} description={r.code} onClick={() => pickStudio(r.code, showError)} />
           ))}
         </List>
       )}
