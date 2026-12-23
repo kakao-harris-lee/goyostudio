@@ -270,6 +270,9 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
+LEGAL_VERSION = "2026-12-24"
+HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
+LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(16))
 INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
@@ -376,6 +379,7 @@ def get_owned(conn, table, row_id, studio_id):
     return conn.execute(OWNED_ROW_SQL[table], (row_id, studio_id)).fetchone()
 
 
+OPEN_TRIAL_SQL = "(status IN ('REQUESTED', 'CONFIRMED') OR payment_status IN ('PAID_REPORTED', 'REFUND_NEEDED'))"
 PAYMENT_METHODS = ("TRANSFER", "CARD", "CASH")
 REFUND_MAX = 9_999_999
 
@@ -1028,6 +1032,7 @@ def row_to_member_dict(conn, m, studio):
         "register_depositor": m_dict.get("register_depositor", ""),
         "privacy_agreed": bool(m_dict.get("privacy_agreed", 0)),
         "liability_agreed": bool(m_dict.get("liability_agreed", 0)),
+        "health_agreed": bool(m["health_agreed"]),
         "registered_via": m_dict.get("registered_via", "INSTRUCTOR"),
         "pass": dict(p) if p else None,
         "status": ev,
@@ -1077,6 +1082,8 @@ def render_index(code=None, page=None):
     studio = load_studio_by_code(code) if code else None
     base = BASE_URL or request.url_root.rstrip("/")
     title, description, image = SITE_NAME, SITE_DESCRIPTION, f"{base}/og-default.png"
+    if page in LEGAL_TITLES:
+        title = f"{LEGAL_TITLES[page]} · {SITE_NAME}"
     # 로그인 없이 /api/public/about이 내주는 값만 쓴다
     if studio and studio["status"] != "SUSPENDED" and page != "admin":
         label, fallback = PAGE_META[page]
@@ -1110,15 +1117,24 @@ def serve_index():
     return render_index()
 
 
+@app.route("/terms", defaults={"page": "terms"})
+@app.route("/privacy", defaults={"page": "privacy"})
+def serve_legal(page):
+    return render_index(page=page)
+
+
 @app.route("/<studio:code>")
 def redirect_studio(code):
-    return redirect(with_query(f"/{code.lower()}/"), 301)
+    code = code.lower()
+    return redirect(with_query(f"/{code}" if code in LEGAL_TITLES else f"/{code}/"), 301)
 
 
 @app.route("/<studio:code>/", defaults={"page": "qr"})
 @app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>")
 @app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>/")
 def serve_studio(code, page):
+    if page == "qr" and code.lower() in LEGAL_TITLES:
+        return redirect(with_query(f"/{code.lower()}"), 301)
     canonical = f"/{code.lower()}/" + ("" if page == "qr" else page)
     if request.path != canonical:
         return redirect(with_query(canonical), 301)
@@ -1208,6 +1224,8 @@ def create_studio():
     social = session.get("social_pending") if use_social else None
     if use_social and not social:
         return error_response("소셜 로그인 정보가 만료됐어요. 소셜 로그인을 다시 해 주세요.", 400, code="SOCIAL_EXPIRED")
+    if data.get("terms_agreed") is not True:
+        return error_response("이용약관과 개인정보 처리방침에 동의해 주세요.", 400)
 
     password_hash = generate_password_hash(password)
     conn = get_conn()
@@ -1230,12 +1248,14 @@ def create_studio():
         conn.close()
         return error_response(SOCIAL_TAKEN_MESSAGE, 409, code="SOCIAL_TAKEN")
     cur = conn.execute(
-        "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at, terms_agreed_at, legal_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             code, name, instructor_name, password_hash, owner_email, owner_phone, "\n".join(verify_channels),
             get_default_template_body("CARE_OVERDUE", "soft"),
             get_default_template_body("CARE_OVERDUE", "plain"),
             now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+            now_kst().isoformat(timespec="seconds"),
+            LEGAL_VERSION,
         ),
     )
     seed_templates(conn, cur.lastrowid)
@@ -1964,7 +1984,7 @@ def class_detail(class_id):
         lock_for_write(conn)
         expire_unpaid_trials(conn, g.studio["id"])
         open_trial = conn.execute(
-            "SELECT 1 FROM trial_bookings WHERE class_id=? AND (status IN ('REQUESTED', 'CONFIRMED') OR payment_status IN ('PAID_REPORTED', 'REFUND_NEEDED'))",
+            f"SELECT 1 FROM trial_bookings WHERE class_id=? AND {OPEN_TRIAL_SQL}",
             (class_id,),
         ).fetchone()
         if open_trial:
@@ -2479,6 +2499,11 @@ def create_trial():
         return jsonify({"error": "참여할 수업과 날짜를 선택해 주세요."}), 400
     if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
+    health_agreed = data.get("health_agreed", False)
+    if not isinstance(health_agreed, bool):
+        return error_response("요청 형식이 올바르지 않아요.", 400)
+    if memo and not health_agreed:
+        return error_response(HEALTH_CONSENT_MESSAGE, 400)
     if IS_PRODUCTION and g.studio["is_demo"]:
         memo = ""
     try:
@@ -2513,8 +2538,8 @@ def create_trial():
     price = int(c["trial_price"] or 0)
     cur = conn.execute(
         """
-        INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, memo, price, payment_status, depositor_name, privacy_agreed, liability_agreed, status, requested_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'UNPAID', '', ?, ?, 'REQUESTED', ?)
+        INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, memo, price, payment_status, depositor_name, privacy_agreed, liability_agreed, status, requested_at, health_agreed, agreed_at, legal_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'UNPAID', '', ?, ?, 'REQUESTED', ?, ?, ?, ?)
         """,
         (
             studio["id"], c["id"], target_date, name, phone,
@@ -2522,6 +2547,9 @@ def create_trial():
             1 if data.get("privacy_agreed") else 0,
             1 if data.get("liability_agreed") else 0,
             now_iso,
+            int(health_agreed),
+            now_iso,
+            LEGAL_VERSION,
         ),
     )
     tid = cur.lastrowid
@@ -2654,6 +2682,29 @@ def cancel_trial(trial_id):
     return jsonify({"ok": True, "booking": public_trial(with_expiry(cancelled))})
 
 
+@app.route("/api/trials/<int:trial_id>", methods=["DELETE"])
+@studio_api(instructor=True)
+def delete_trial(trial_id):
+    conn = get_conn()
+    lock_for_write(conn)
+    expire_unpaid_trials(conn, g.studio["id"])
+    if not get_owned(conn, "trial_bookings", trial_id, g.studio["id"]):
+        conn.close()
+        return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
+    # 지난 확정 건은 대시보드에서 빠져 출석·노쇼로 끝낼 수 없으므로 삭제를 연다
+    if conn.execute(
+        f"""SELECT 1 FROM trial_bookings WHERE id=? AND {OPEN_TRIAL_SQL}
+        AND NOT (status='CONFIRMED' AND target_date < ? AND payment_status NOT IN ('PAID_REPORTED', 'REFUND_NEEDED'))""",
+        (trial_id, today_kst().isoformat()),
+    ).fetchone():
+        conn.close()
+        return jsonify({"error": "진행 중인 체험 신청이에요. 수락·거절·환불을 마친 뒤에 삭제해 주세요."}), 409
+    conn.execute("DELETE FROM trial_bookings WHERE id=?", (trial_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/trials/<int:trial_id>/close", methods=["POST"])
 @studio_api(instructor=True)
 def close_trial(trial_id):
@@ -2775,6 +2826,9 @@ def convert_trial_to_member(trial_id):
     if t["converted_member_id"]:
         conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
+    if t["payment_status"] in ("PAID_REPORTED", "REFUND_NEEDED"):
+        conn.close()
+        return jsonify({"error": "입금 확인이나 환불을 먼저 마친 뒤에 본 등록으로 전환해 주세요."}), 409
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
         conn.close()
@@ -2793,10 +2847,10 @@ def convert_trial_to_member(trial_id):
     last4 = digits[-4:]
     cur = conn.execute(
         """
-        INSERT INTO members (studio_id, name, phone, phone_last4, memo, privacy_agreed, liability_agreed, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'TRIAL_CONVERT')
+        INSERT INTO members (studio_id, name, phone, phone_last4, memo, privacy_agreed, liability_agreed, health_agreed, agreed_at, legal_version, registered_via)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TRIAL_CONVERT')
         """,
-        (studio["id"], t["name"], t["phone"], last4, t["memo"], t["privacy_agreed"], t["liability_agreed"]),
+        (studio["id"], t["name"], t["phone"], last4, t["memo"], t["privacy_agreed"], t["liability_agreed"], t["health_agreed"], t["agreed_at"], t["legal_version"]),
     )
     mid = cur.lastrowid
 
@@ -2843,6 +2897,11 @@ def self_register():
         return error_response(EMERGENCY_RELATION_MESSAGE, 400)
     if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
+    health_agreed = data.get("health_agreed", False)
+    if not isinstance(health_agreed, bool):
+        return error_response("요청 형식이 올바르지 않아요.", 400)
+    if memo and not health_agreed:
+        return error_response(HEALTH_CONSENT_MESSAGE, 400)
     # 공개 데모는 누구나 읽으므로 자유 글과 제3자 정보를 남기지 않는다
     if IS_PRODUCTION and g.studio["is_demo"]:
         memo = emergency = emergency_relation = ""
@@ -2864,8 +2923,8 @@ def self_register():
         return jsonify({"error": "이 연락처로 이미 등록 카드나 회원 정보가 있어요. 내 수강권에서 확인해 주세요."}), 409
     cur = conn.execute(
         """
-        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, emergency_relation, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
+        INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, emergency_relation, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, health_agreed, agreed_at, legal_version, registered_via)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
         """,
         (
             studio["id"], name, phone, last4,
@@ -2876,6 +2935,9 @@ def self_register():
             product["id"] if product else None,
             1 if data.get("privacy_agreed") else 0,
             1 if data.get("liability_agreed") else 0,
+            int(health_agreed),
+            now_kst().isoformat(timespec="seconds"),
+            LEGAL_VERSION,
         ),
     )
     mid = cur.lastrowid
@@ -3072,6 +3134,8 @@ def member_detail(member_id):
         return error_response("찾을 수 없어요.", 404)
 
     if request.method == "DELETE":
+        # 회원을 먼저 지우면 ON DELETE SET NULL로 연결이 끊겨 신청의 이름·연락처·메모가 남는다
+        conn.execute("DELETE FROM trial_bookings WHERE converted_member_id=?", (member_id,))
         conn.execute("DELETE FROM members WHERE id=?", (member_id,))
         conn.commit()
         conn.close()
@@ -3599,7 +3663,7 @@ HISTORY_ITEMS_SQL = {
         FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ? ORDER BY paid_at DESC, id DESC
     """,
     "trials": """
-        SELECT t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
+        SELECT t.id, t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
         FROM trial_bookings t JOIN classes c ON c.id = t.class_id
         WHERE t.studio_id = ? AND substr(t.target_date, 1, 7) = ? ORDER BY t.target_date DESC, c.start_time DESC, t.id DESC
     """,

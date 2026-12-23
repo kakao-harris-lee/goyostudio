@@ -197,6 +197,11 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
   };
 
   const retype = () => setCandidates(null);
+  const forget = () => {
+    storeSet(savedKey, null);
+    setCandidates(null);
+    update({ pin: '', result: null, selection: null, trial: null, isChangingClass: false });
+  };
   const badge = result && resultBadge(result);
   const canRenew =
     !!result &&
@@ -366,6 +371,9 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
                 최근 출석
               </Text>
               <Text weight="bold">{saved.name}님으로 바로 출석</Text>
+              <HStack>
+                <Button label="다른 사람이에요" variant="ghost" isDisabled={busy} onClick={forget} />
+              </HStack>
             </VStack>
             <Button
               label="바로 출석"

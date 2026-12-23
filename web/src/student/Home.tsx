@@ -17,6 +17,7 @@ import {
 } from '../lib/social';
 import { recentStudios, storeGet, studioKey } from '../lib/storage';
 import { useErrorToast } from '../lib/useErrorToast';
+import { LegalLinks } from '../shared/LegalLinks';
 import { loading } from '../shared/LoadBoundary';
 
 const DEMO_STUDIO_CODE = 'goyo-jeju';
@@ -164,6 +165,7 @@ export function Home({ onCreate, onLogin }: Props) {
         <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
         <Button label="강사 로그인" variant="ghost" size="lg" onClick={onLogin} />
       </VStack>
+      <LegalLinks />
     </VStack>
   );
 }

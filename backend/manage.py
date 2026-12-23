@@ -105,6 +105,8 @@ def purge():
     counts = {
         "1년 지난 결제 이력 삭제": conn.execute("DELETE FROM payments WHERE paid_at < ?", (year_ago,)).rowcount,
         "1년 지난 출석 취소 이력 삭제": conn.execute("DELETE FROM attendance_cancellations WHERE cancelled_at < ?", (year_ago,)).rowcount,
+        # payments.trial_booking_id에는 외래 키가 없고 번호가 재사용되지 않아, 결제 줄은 자기 보유 기간까지 그대로 남는다
+        "체험일 1년 지난 체험 신청 삭제": conn.execute("DELETE FROM trial_bookings WHERE target_date < ?", (year_ago[:10],)).rowcount,
         "방치된 등록 카드 입금자명 비움": conn.execute(
             "UPDATE members SET register_depositor='' WHERE register_depositor <> '' AND register_paid_at < ?", (stale,)
         ).rowcount,
@@ -425,7 +427,7 @@ def main(argv=None):
     sub.add_parser("reports", help="신고 목록(최근 순)").add_argument("code", nargs="?")
     sub.add_parser("resolve-reports", help="실행 시점의 미처리 신고를 모두 처리됨으로 표시(reports로 읽은 직후에 실행)").add_argument("code")
     sub.add_parser("purge-reports", help="기한 지난 신고 삭제(처리 90일·접수 1년)")
-    sub.add_parser("purge", help="매일 정리: 1년 지난 결제·출석 취소 이력, 방치 90일 입금자명, 기한 지난 신고")
+    sub.add_parser("purge", help="매일 정리: 1년 지난 결제·출석 취소 이력, 방치 90일 입금자명, 기한 지난 신고, 체험일부터 1년 지난 체험 신청(되돌릴 수 없음)")
     p_delete = sub.add_parser("delete-studio", help="스튜디오와 모든 데이터 삭제(--yes 없으면 건수만 표시)")
     p_delete.add_argument("code")
     p_delete.add_argument("--yes", action="store_true")
