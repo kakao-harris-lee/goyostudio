@@ -16,7 +16,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TimeInput } from '@astryxdesign/core/TimeInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useContext, useEffect, type ComponentProps } from 'react';
+import { useContext, useEffect, useRef, type ComponentProps } from 'react';
 import { ApiError } from '../lib/api';
 import { useBusy } from '../lib/useBusy';
 import { errorStatus, PhoneInput } from '../student/formParts';
@@ -54,7 +54,12 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
   const total = steps.length + (flow.noSummary ? 0 : 1);
 
   const toasts = useContext(ToastScopeContext);
-  useEffect(() => dismissToasts(toasts), [toasts, cur]);
+  const shownStep = useRef(cur);
+  useEffect(() => {
+    if (shownStep.current === cur) return;
+    shownStep.current = cur;
+    dismissToasts(toasts);
+  }, [toasts, cur]);
 
   const go = (key: string, patch?: Partial<Progress>) => onChange(id, { cur: key, error: '', ...patch });
 

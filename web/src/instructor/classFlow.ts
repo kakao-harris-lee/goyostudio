@@ -144,7 +144,7 @@ export function classFlow(editing: ClassRow | undefined, onSaved: (message: stri
           allow_trial: d.allow_trial,
         }),
       });
-      await onSaved(`'${d.title}' 수업이 개설되었어요.`);
+      await onSaved(`'${d.title}' 수업을 개설했어요.`);
     },
   };
 }

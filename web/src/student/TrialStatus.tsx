@@ -85,7 +85,16 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
 
   const notice = () => {
     if (b.status === 'EXPIRED' && b.payment_status !== 'REFUND_NEEDED' && b.payment_status !== 'REFUNDED') {
-      return <Banner status="info" title="입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요" />;
+      return (
+        <VStack gap={2}>
+          <Banner
+            status="info"
+            title="입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요"
+            description="이미 입금하셨다면 강사님께 알려 주세요"
+          />
+          <ContactButtons phone={studio.phone} />
+        </VStack>
+      );
     }
     if (b.status === 'CANCELLED' && b.payment_status === 'REFUND_NEEDED') {
       return (
@@ -104,15 +113,19 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
         <VStack gap={2}>
           <Banner
             status="info"
-            title={`신청이 마감됐어요 · ${refund ?? '다른 날짜로 다시 신청할 수 있어요'}`}
-            description={b.decision_note ? `거절 사유: ${b.decision_note}` : undefined}
+            title={`${b.status === 'CANCELLED' ? '신청을 취소했어요' : '신청이 마감됐어요'} · ${refund ?? '다른 날짜로 다시 신청할 수 있어요'}`}
+            description={
+              [b.decision_note && `거절 사유: ${b.decision_note}`, !refund && '이미 입금하셨다면 강사님께 알려 주세요']
+                .filter(Boolean)
+                .join(' · ') || undefined
+            }
           />
           <ContactButtons phone={studio.phone} />
         </VStack>
       );
     }
     if (b.status === 'CONFIRMED') {
-      return <Banner status="info" title="예약이 확정되었어요. 수업 시간에 맞춰 와 주세요." />;
+      return <Banner status="info" title="예약이 확정됐어요. 수업 시간에 맞춰 와 주세요." />;
     }
     if (b.status !== 'REQUESTED') return <Banner status="info" title="체험이 처리 완료됐어요." />;
     return (

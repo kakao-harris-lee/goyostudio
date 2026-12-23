@@ -15,7 +15,7 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { dateText, monthText, PAY_LABELS, shiftedMonth, thisMonth, timeText, won } from '../lib/format';
 import { readRoute, type AdminTab } from '../lib/route';
 import type { AttendanceHistory, Dashboard, ItemHistory, PaySummary } from '../lib/types';
@@ -26,7 +26,6 @@ import { MEMBER_FILTERS } from './memberGroups';
 import { PAID_KIND_LABELS, PaySummaryCard } from './PaySummaryCard';
 import { useInstructorToast } from './toasts';
 import { TRIAL_STATUS_COLORS } from './TrialCard';
-import { useAction } from './useAction';
 import { useShare } from './useShare';
 
 const KINDS = { attendance: '출석', payments: '결제', trials: '체험', contacts: '메시지' };
@@ -328,17 +327,19 @@ function Attendance({ dashboard, history, filter, onFilter, query, onQuery, relo
 type LogProps = { code: string; log: AttendanceHistory['logs'][number]; reload: () => Promise<void> };
 
 function LogRow({ code, log, reload }: LogProps) {
-  const { notify } = useInstructorToast();
-  const attempt = useAction();
+  const { notify, showError } = useInstructorToast();
   const [busy, run] = useBusy(`makeup:${code}:${log.id}`);
   const [label, color] = CHECK[log.check_status];
   const approve = () =>
     run(async () => {
-      await attempt(async () => {
+      try {
         await api(`/api/attendance/${log.id}/makeup`, { method: 'POST' });
         notify('보강으로 인정했어요.');
         await reload();
-      });
+      } catch (e) {
+        showError((e as Error).message);
+        if (e instanceof ApiError && e.status === 409) await reload();
+      }
     });
 
   return (

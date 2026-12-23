@@ -139,6 +139,7 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
     if (!toasts.isOpen) return;
     const seq = ++latestSchedule.current;
     const month = viewedMonth;
+    setSchedule((prev) => (prev.failed ? { month: prev.month } : prev));
     try {
       const { sessions } = await api<{ sessions: ScheduleSession[] }>(`/api/schedule?month=${month}`);
       if (seq !== latestSchedule.current || studio.code !== readRoute().studio) return;
