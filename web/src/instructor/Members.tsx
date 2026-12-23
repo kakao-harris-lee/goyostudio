@@ -7,6 +7,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
@@ -257,29 +258,32 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                 ))}
             </VStack>
             <HStack gap={1} wrap="wrap">
+              {/* 복원 뒤 「+연장」이 「복원」의 DOM 버튼을 이어받아야 포커스가 남는다 */}
               {isPending ? (
                 <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
                   승인
                 </Button>
-              ) : (
+              ) : isCancelled ? (
                 <>
-                  {isCancelled && (
-                    <Button
-                      label={`${m.name} 복원`}
-                      variant="primary"
-                      isLoading={restoreBusy}
-                      onClick={() => setConfirming('restore')}>
-                      복원
-                    </Button>
-                  )}
+                  <Button
+                    label={`${m.name} 복원`}
+                    variant="primary"
+                    isLoading={restoreBusy}
+                    onClick={() => setConfirming('restore')}>
+                    복원
+                  </Button>
                   <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
                     +연장
                   </Button>
-                  {!isCancelled && (
-                    <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
-                      {paused ? '홀딩 해제' : '홀딩'}
-                    </Button>
-                  )}
+                </>
+              ) : (
+                <>
+                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
+                    +연장
+                  </Button>
+                  <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
+                    {paused ? '홀딩 해제' : '홀딩'}
+                  </Button>
                 </>
               )}
               {/* 좁은 폭에서 더보기만 다음 줄에 남지 않게 메시지와 함께 넘긴다 */}
@@ -290,6 +294,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                 <MoreMenu
                   label={`${m.name} 더보기`}
                   isDisabled={deleteBusy}
+                  icon={deleteBusy ? <Spinner size="sm" /> : undefined}
                   items={[
                     { label: '수정', onClick: onEdit },
                     ...(isPending || isCancelled ? [] : [{ label: '수강권 취소', onClick: onCancel }]),

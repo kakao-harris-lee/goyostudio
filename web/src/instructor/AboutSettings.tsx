@@ -190,17 +190,16 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         <Text type="supporting" color="secondary">
           프로필 사진
         </Text>
-        {photos.profile ? (
-          <Card variant="muted" padding={2}>
-            <HStack gap={2} align="center">
-              {image(photos.profile, '프로필 사진')}
-              <StackItem size="fill">{picker('PROFILE', '프로필 사진', '바꾸기', profileBusy)}</StackItem>
-              {removeButton(photos.profile, '프로필 사진')}
-            </HStack>
-          </Card>
-        ) : (
-          picker('PROFILE', '프로필 사진', '추가', profileBusy)
-        )}
+        {/* 사진 유무로 FileInput의 트리 위치가 바뀌면 다시 마운트되어 포커스를 잃는다 */}
+        <Card variant={photos.profile ? 'muted' : 'transparent'} padding={photos.profile ? 2 : 0}>
+          <HStack gap={2} align="center">
+            {photos.profile && image(photos.profile, '프로필 사진')}
+            <StackItem size="fill">
+              {picker('PROFILE', '프로필 사진', photos.profile ? '바꾸기' : '추가', profileBusy)}
+            </StackItem>
+            {photos.profile && removeButton(photos.profile, '프로필 사진')}
+          </HStack>
+        </Card>
       </VStack>
       <VStack gap={2}>
         <Text type="supporting" color="secondary">

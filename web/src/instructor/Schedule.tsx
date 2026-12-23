@@ -10,6 +10,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
@@ -293,6 +294,7 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
           <MoreMenu
             label={`${c.start_time} ${c.title} 더보기`}
             isDisabled={activeBusy || deleteBusy}
+            icon={activeBusy || deleteBusy ? <Spinner size="sm" /> : undefined}
             items={[
               { label: '수정', onClick: onEdit },
               { label: c.is_active ? '휴지' : '재개', onClick: () => toggle(runActive, { is_active: !c.is_active }) },

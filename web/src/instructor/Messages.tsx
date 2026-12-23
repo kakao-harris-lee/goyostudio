@@ -106,7 +106,9 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
       <Grid columns={columns} gap={3} align="start">
         <Card>
           <VStack gap={2}>
-            <Text weight="bold">① 템플릿 고르기</Text>
+            <Heading level={4} accessibilityLevel={2} weight="bold">
+              ① 템플릿 고르기
+            </Heading>
             <ToneToggle tone={tone} onTone={setTone} />
             <HStack gap={2} wrap="wrap">
               {dashboard.templates
@@ -132,7 +134,9 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
         </Card>
         <Card>
           <VStack gap={2}>
-            <Text weight="bold">② 받는 사람 고르기</Text>
+            <Heading level={4} accessibilityLevel={2} weight="bold">
+              ② 받는 사람 고르기
+            </Heading>
             <TextInput
               label="받는 사람 검색"
               isLabelHidden
@@ -212,7 +216,9 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
       </Grid>
       <Card>
         <VStack gap={3}>
-          <Text weight="bold">③ 보내기</Text>
+          <Heading level={4} accessibilityLevel={2} weight="bold">
+            ③ 보내기
+          </Heading>
           {!body.trim() || !chosen.length ? (
             <Text type="supporting" color="secondary">
               템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
