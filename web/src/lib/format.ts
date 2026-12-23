@@ -1,1 +1,30 @@
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+
+export function fmtPhone(value: string) {
+  let d = value.replace(/\D/g, '');
+  if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
+  d = d.slice(0, 11);
+  if (d.startsWith('02'))
+    return d.length < 3 ? d : d.length < 9 ? `02-${d.slice(2)}` : `02-${d.slice(2, d.length - 4)}-${d.slice(-4)}`;
+  if (d.length <= 3) return d;
+  if (d.length <= 7) return `${d.slice(0, 3)}-${d.slice(3)}`;
+  return d.length === 11
+    ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`
+    : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
+const PHONE_CHARS = /^[0-9 ()+.-]*$/;
+
+export function isMobile(value: string) {
+  if (!PHONE_CHARS.test(value)) return false;
+  let d = value.replace(/\D/g, '');
+  if (d.startsWith('82') && d[2] === '1') d = `0${d.slice(2)}`;
+  return /^01\d{8,9}$/.test(d);
+}
+
+export function isPhone(value: string) {
+  if (!PHONE_CHARS.test(value)) return false;
+  return /^0\d{8,10}$/.test(value.replace(/\D/g, '').replace(/^82/, '0'));
+}
+
+export const WEEKDAYS = ['', '월', '화', '수', '목', '금', '토', '일'];

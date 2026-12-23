@@ -1,16 +1,14 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
-import { Center } from '@astryxdesign/core/Center';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Spinner } from '@astryxdesign/core/Spinner';
 import { VStack } from '@astryxdesign/core/VStack';
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { api, ApiError, onAuthRequired } from './lib/api';
 import { leaveFailedStudio, useRoute } from './lib/route';
 import { LAST_STUDIO_KEY, RECENT_STUDIOS_KEY, recentStudios, storeSet } from './lib/storage';
 import type { Product, Studio } from './lib/types';
 import { useErrorToast } from './lib/useErrorToast';
+import { LoadBoundary, loading } from './shared/LoadBoundary';
 import { Home } from './student/Home';
 import { StudentFrame } from './student/StudentFrame';
 import { StudentScreens } from './student/StudentScreens';
@@ -18,33 +16,6 @@ import { StudentScreens } from './student/StudentScreens';
 const InstructorFrame = lazy(() =>
   import('./instructor/InstructorFrame').then((m) => ({ default: m.InstructorFrame })),
 );
-
-const loading = (
-  <Center>
-    <Spinner />
-  </Center>
-);
-
-// lazy chunk를 받지 못한 오류는 잡지 않으면 화면 전체가 비고, React는 오류 경계를 클래스로만 만들 수 있다
-class InstructorLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <AppShell mobileNav={false} variant="wash">
-        <EmptyState
-          title="화면을 불러오지 못했어요"
-          actions={<Button label="다시 불러오기" variant="primary" size="lg" onClick={() => location.reload()} />}
-        />
-      </AppShell>
-    );
-  }
-}
 
 export function App() {
   const { mode, studio: code, tab } = useRoute();
@@ -113,13 +84,17 @@ export function App() {
   );
 
   return mode === 'admin' ? (
-    <InstructorLoadBoundary>
-      <Suspense fallback={loading}>
-        <InstructorFrame studioName={studio?.name} tab={tab}>
-          {content}
-        </InstructorFrame>
-      </Suspense>
-    </InstructorLoadBoundary>
+    <LoadBoundary
+      frame={(failure) => (
+        <AppShell mobileNav={false} variant="wash">
+          {failure}
+        </AppShell>
+      )}
+    >
+      <InstructorFrame studioName={studio?.name} tab={tab}>
+        {content}
+      </InstructorFrame>
+    </LoadBoundary>
   ) : (
     <StudentFrame studioName={studio?.name} mode={mode}>
       {content}

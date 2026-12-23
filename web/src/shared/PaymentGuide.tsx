@@ -16,17 +16,20 @@ function tossUrl(studio: Studio, amount: number) {
   return amount > 0 ? `${url}&amount=${amount}` : url;
 }
 
-export function PaymentGuide({ studio, amount }: { studio: Studio; amount: number }) {
+type Props = { studio: Studio; amount: number; bankInfo?: string };
+
+export function PaymentGuide({ studio, amount, bankInfo }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
   if (!studio.verified) {
     return <Banner status="info" title="송금 안내는 스튜디오 확인이 끝난 뒤에 열려요. 강사님께 직접 문의해 주세요." />;
   }
   const toss = tossUrl(studio, amount);
+  const account = bankInfo || studio.bank_info;
   const kakaopay = studio.kakaopay_url.trim();
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(studio.bank_info);
+      await navigator.clipboard.writeText(account);
       toast({ body: '계좌번호를 복사했어요.' });
     } catch {
       showError('복사 권한을 확인해 주세요.');
@@ -34,13 +37,13 @@ export function PaymentGuide({ studio, amount }: { studio: Studio; amount: numbe
   };
   return (
     <VStack gap={2}>
-      {studio.bank_info && (
+      {account && (
         <Card padding={3}>
           <VStack gap={2}>
             <VStack gap={1}>
               <Text weight="semibold">{amount ? `입금 계좌 · ${won(amount)}` : '입금 계좌'}</Text>
               <Text type="supporting" color="primary" hasTabularNumbers>
-                {studio.bank_info}
+                {account}
               </Text>
             </VStack>
             <Button label="계좌 복사" variant="primary" onClick={copy} />

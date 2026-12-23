@@ -11,6 +11,7 @@ export type Studio = {
   renewal_guide: string;
   hold_guide: string;
   is_demo: boolean;
+  categories: string;
   phone?: string;
 };
 
@@ -72,5 +73,69 @@ export type About = {
   link_kakao: string;
   link_map: string;
   photos: { profile: number | null; studio: number[] };
-  classes: unknown[];
+  classes: AboutClass[];
+  products: AboutProduct[];
+};
+
+export type AboutClass = {
+  title: string;
+  weekdays: string | null;
+  start_time: string;
+  duration_min: number;
+  allow_trial: boolean;
+  trial_price: number;
+  one_off_date: string | null;
+  closed_this_week: string[];
+};
+
+export type AboutProduct = {
+  title: string;
+  pass_type: 'BOTH' | 'WEEKLY' | 'PERIOD';
+  total_count: number;
+  weekly_limit: number;
+  days: number;
+  price: number;
+};
+
+export type TrialSlot = {
+  class_id: number;
+  title: string;
+  target_date: string;
+  weekday: number;
+  start_time: string;
+  duration_min: number;
+  capacity: number;
+  remaining: number;
+  trial_price: number;
+};
+
+export type TrialBooking = {
+  id: number;
+  name: string;
+  class_title: string;
+  target_date: string;
+  start_time: string;
+  status: 'REQUESTED' | 'CONFIRMED' | 'ATTENDED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED' | 'NO_SHOW' | 'CONVERTED';
+  payment_status: 'UNPAID' | 'PAID_REPORTED' | 'CONFIRMED' | 'REFUND_NEEDED' | 'REFUNDED';
+  expires_at: string | null;
+  decision_note?: string | null;
+};
+
+export type PaymentInfo = { price: number; bank_info: string };
+
+export type TrialApplication = {
+  booking: TrialBooking;
+  payment_guide: PaymentInfo;
+  phone: string;
+  depositor_name?: string;
+};
+
+export type Registration = {
+  member_id: number;
+  name: string;
+  phone: string;
+  product: { title: string } | null;
+  payment_guide: PaymentInfo | null;
+  paid_reported: boolean;
+  depositor_name: string;
 };
