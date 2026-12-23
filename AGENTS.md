@@ -23,10 +23,12 @@
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
 - **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 서비스는 docker compose로 띄움(`compose.yaml`), 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
+- **v5 (프런트엔드 이전):** 로고·색·글꼴을 정하고 `frontend/`를 React + Astryx 앱(`web/`)으로 옮김, 모든 화면을 옮긴 뒤 한 번에 전환, 작업 범위와 순서는 `docs/05_frontend_astryx.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
-- **Frontend:** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) — 빌드 도구 없이 정적 서빙
+- **Frontend (지금 서비스 중):** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`). Flask가 그대로 내준다. 전환 전까지 버그 수정만 하고 새 기능은 넣지 않는다.
+- **Frontend (옮기는 중):** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.30(`goyo` 테마). "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었고 `web/`에는 적용하지 않는다. 주소(`?mode=…&studio=…&tab=…`), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
 - **DB:** `db/schema_sqlite.sql` (13개 테이블)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. 프론트엔드 동적 문자열은 `esc()`로 이스케이프.
 - **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 로컬 개발은 `python app.py` 그대로.
@@ -36,13 +38,15 @@
 - 요청되지 않은 추상화 레이어, 팩토리 패턴, 빈 인터페이스, 과도한 주석, 미사용 유틸 함수를 만들지 않는다.
 - 기존 파일의 동작하는 코드를 임의로 리팩터링하거나 포맷을 갈아엎지 않는다.
 - 새 의존성 추가 전 Python 표준 라이브러리(`sqlite3`, `datetime`, `calendar`, `os`)로 해결 가능한지 먼저 확인한다.
-- UI는 `styles.css`의 기존 CSS 변수(`--bg`, `--card`, `--sage`, `--warn-*`, `--over-*`, `--ok-*`)만 재사용한다.
+- `frontend/`의 UI는 `styles.css`의 기존 CSS 변수(`--bg`, `--card`, `--sage`, `--warn-*`, `--over-*`, `--ok-*`)만 재사용한다.
+- `web/`의 UI는 Astryx 부품과 `goyo` 테마 토큰만 쓴다. 색·간격·모서리를 화면에서 덮어쓰지 않고 테마(`web/src/themes/goyo/`)에서 바꾼다. 라우터·상태 관리·폼·아이콘 패키지는 필요가 확인된 뒤에만 넣는다.
 
 ## 5. 테스트 정책 (중복·불필요 테스트 금지)
 - 단순 getter/setter, 정적 HTML 렌더링, 프레임워크 기본 동작을 검증하는 중복 단위 테스트를 작성하지 않는다.
 - 검증은 **핵심 상태 전이**에만 집중한다:
   1. Python 문법 검증: `python -m py_compile backend/app.py backend/database.py backend/seed.py` 및 통합 스모크 `cd backend && python smoke.py`
   2. 통합 스모크 체크: `register → activate → schedule/classes → slot checkin(새벽+저녁 차감, 전후 재스캔 방지, 연강 선택, 주간 한도 초과) → trial(신청→입금보고→수락/거절→본등록 전환) → renewal(요청→승인+10만원 배지) → templates(수정/복원)`
+  3. `web/`을 건드렸으면: `cd web && npm run build && npx astryx doctor --built dist` (테마 빌드, 타입 검사, 번들, Astryx 사용 점검). 프런트 단위 테스트 틀은 들이지 않는다.
 - 같은 시나리오를 여러 테스트 파일에 중복 작성하지 않는다.
 
 ## 6. 주요 명령어
@@ -54,6 +58,10 @@ python app.py
 python -m py_compile app.py database.py seed.py
 # 컨테이너로 띄우기 (저장소 루트에서)
 docker compose up -d --build
+# 새 프런트 (web/, 옮기는 중). dev 서버는 /api를 python app.py로 넘긴다
+cd web && npm ci
+npm run dev
+npm run build && npx astryx doctor --built dist
 ```
 
 ## 7. Kimi 개발 위임 및 품질 통제 프로토콜
