@@ -186,13 +186,15 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
           reload={reloadAll}
         />
       ) : (
-        <Items code={code} history={loaded} reload={reloadAll} />
+        <Items code={code} today={dashboard.today} history={loaded} reload={reloadAll} />
       )}
     </VStack>
   );
 }
 
-function Items({ code, history, reload }: { code: string; history: ItemHistory; reload: () => Promise<void> }) {
+type ItemsProps = { code: string; today: string; history: ItemHistory; reload: () => Promise<void> };
+
+function Items({ code, today, history, reload }: ItemsProps) {
   const rows: { id?: number; name: string; when: string; detail: string; end?: ReactNode }[] =
     history.kind === 'payments'
       ? history.items.map((i) => ({
@@ -218,7 +220,7 @@ function Items({ code, history, reload }: { code: string; history: ItemHistory; 
             name: i.name,
             when: `${dateText(i.target_date)} ${i.start_time}`,
             detail: `${i.class_title} · ${won(i.price)} · ${TRIAL_PAY_LABELS[i.payment_status] || i.payment_status}`,
-            end: <TrialEnd code={code} trial={i} reload={reload} />,
+            end: <TrialEnd code={code} today={today} trial={i} reload={reload} />,
           }))
         : history.items.map((i) => ({
             name: i.member_name,
@@ -257,17 +259,27 @@ function Items({ code, history, reload }: { code: string; history: ItemHistory; 
 
 type TrialEndProps = {
   code: string;
+  today: string;
   trial: Extract<ItemHistory, { kind: 'trials' }>['items'][number];
   reload: () => Promise<void>;
 };
 
-function TrialEnd({ code, trial: t, reload }: TrialEndProps) {
+function TrialEnd({ code, today, trial: t, reload }: TrialEndProps) {
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`trial-delete:${code}:${t.id}`);
   const [confirming, setConfirming] = useState(false);
   const isOpenTrial =
-    ['REQUESTED', 'CONFIRMED'].includes(t.status) || ['PAID_REPORTED', 'REFUND_NEEDED'].includes(t.payment_status);
+    t.status === 'REQUESTED' ||
+    (t.status === 'CONFIRMED' && t.target_date >= today) ||
+    ['PAID_REPORTED', 'REFUND_NEEDED'].includes(t.payment_status);
+  const warning = [
+    '되돌릴 수 없어요. 결제 기록은 남아요.',
+    t.status === 'ATTENDED' && '지우면 본 등록 전환을 할 수 없게 돼요.',
+    t.payment_status === 'UNPAID' && '뒤늦게 송금된 것이 없는지 확인한 뒤 지워 주세요.',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const remove = () =>
     run(async () => {
       await attempt(async () => {
@@ -289,7 +301,7 @@ function TrialEnd({ code, trial: t, reload }: TrialEndProps) {
         isOpen={confirming}
         onOpenChange={setConfirming}
         title={`${t.name}님 체험 신청을 삭제할까요?`}
-        description="되돌릴 수 없어요. 결제 기록은 남아요."
+        description={warning}
         cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {

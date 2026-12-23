@@ -207,14 +207,14 @@ def scenario(label, c, code, demo):
     st5, t5 = call(c, "POST", "/api/trials", code, {**trial_body, "name": "미확정환불", "phone": "010-9999-1021"})
     t5id = t5["booking"]["id"]
     call(c, "POST", f"/api/trials/{t5id}/paid", code, {"phone": "010-9999-1021"})
-    call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})
+    unsettled_convert = call(c, "POST", f"/api/trials/{t5id}/convert", code, {"product_id": pid["10회권"], "payment_method": "TRANSFER"})[0]
     call(c, "POST", f"/api/trials/{t5id}/decision", code, {"decision": "REJECTED"})
     call(c, "POST", f"/api/trials/{t5id}/refunded", code)
     unconfirmed_lines = [(x["kind"], x["amount"]) for x in payments() if x["trial_booking_id"] == t5id]
     trial_lines = [(x["kind"], x["amount"], x["payment_method"], x["member_id"], x["member_name"], x["cash_receipt_status"]) for x in payments() if x["trial_booking_id"] == t4id]
     check(f"[{label}] 체험비: 확정 때 TRIAL 한 줄, 환불 완료 때 같은 금액의 음수 한 줄(합계 0)",
           len(trial_lines) == 2 and trial_lines[0][0] == "TRIAL" and trial_lines[0][1] > 0 and trial_lines[1][1] == -trial_lines[0][1]
-          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unconfirmed_lines == [("REGISTER", 220000)], (trial_lines, unconfirmed_lines))
+          and all(x[2:5] == ("TRANSFER", None, "환불체험") for x in trial_lines) and trial_lines[1][5] == "NONE" and unsettled_convert == 409 and unconfirmed_lines == [], (trial_lines, unsettled_convert, unconfirmed_lines))
 
     _, ren = call(c, "POST", "/api/renewals", code, {"member_id": mid, "phone_last4": "1234", "product_id": pid["10회권"], "payment_method": "TRANSFER"})
     waiting_ren = latest_renewal(c, code, mid)
@@ -2013,6 +2013,15 @@ def consent_check():
     removed = drop(owner, "agree-a", gone)
     check("체험 신청 삭제: 진행 중이면 409, 다른 스튜디오는 404, 처리가 끝난 신청은 200",
           (opened, foreign, removed) == (409, 404, 200) and not query("SELECT 1 FROM trial_bookings WHERE id=?", gone), (opened, foreign, removed))
+
+    owed = trial("010-3131-0008")[1]["booking"]["id"]
+    call(anon, "POST", f"/api/trials/{owed}/paid", "agree-a", {"phone": "010-3131-0008"})
+    call(owner, "POST", f"/api/trials/{owed}/decision", "agree-a", {"decision": "REJECTED"})
+    past = trial("010-3131-0009")[1]["booking"]["id"]
+    call(owner, "POST", f"/api/trials/{past}/decision", "agree-a", {"decision": "CONFIRMED"})
+    query("UPDATE trial_bookings SET target_date=? WHERE id=?", (today_kst() - timedelta(days=1)).isoformat(), past)
+    settled = (drop(owner, "agree-a", owed), drop(owner, "agree-a", past))
+    check("체험 신청 삭제: 환불이 남은 거절 건은 409, 체험일이 지난 입금 확인 확정 건은 200", settled == (409, 200), settled)
 
     linked = trial("010-3131-0007", memo="허리", health_agreed=True)[1]["booking"]["id"]
     call(owner, "POST", f"/api/trials/{linked}/decision", "agree-a", {"decision": "CONFIRMED"})

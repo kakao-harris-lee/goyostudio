@@ -2691,7 +2691,12 @@ def delete_trial(trial_id):
     if not get_owned(conn, "trial_bookings", trial_id, g.studio["id"]):
         conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
-    if conn.execute(f"SELECT 1 FROM trial_bookings WHERE id=? AND {OPEN_TRIAL_SQL}", (trial_id,)).fetchone():
+    # 지난 확정 건은 대시보드에서 빠져 출석·노쇼로 끝낼 수 없으므로 삭제를 연다
+    if conn.execute(
+        f"""SELECT 1 FROM trial_bookings WHERE id=? AND {OPEN_TRIAL_SQL}
+        AND NOT (status='CONFIRMED' AND target_date < ? AND payment_status NOT IN ('PAID_REPORTED', 'REFUND_NEEDED'))""",
+        (trial_id, today_kst().isoformat()),
+    ).fetchone():
         conn.close()
         return jsonify({"error": "진행 중인 체험 신청이에요. 수락·거절·환불을 마친 뒤에 삭제해 주세요."}), 409
     conn.execute("DELETE FROM trial_bookings WHERE id=?", (trial_id,))
@@ -2821,6 +2826,9 @@ def convert_trial_to_member(trial_id):
     if t["converted_member_id"]:
         conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
+    if t["payment_status"] in ("PAID_REPORTED", "REFUND_NEEDED"):
+        conn.close()
+        return jsonify({"error": "입금 확인이나 환불을 먼저 마친 뒤에 본 등록으로 전환해 주세요."}), 409
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
         conn.close()
