@@ -10,7 +10,7 @@
 **/.env.*
 .mcp.json
 docs
-backend/goyo.db*
+**/goyo.db*
 **/.DS_Store
 web/node_modules
 web/dist
