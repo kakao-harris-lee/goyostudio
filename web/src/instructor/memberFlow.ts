@@ -1,5 +1,5 @@
 import { api } from '../lib/api';
-import { fmtPhone, isMobile } from '../lib/format';
+import { dateText, fmtPhone, isMobile } from '../lib/format';
 import type { InstructorMember, PassType } from '../lib/types';
 import { isEmpty, type Draft, type Flow, type Step } from './flow';
 import { dateAfter, intInRange } from './stepParts';
@@ -37,6 +37,14 @@ function parsePasted(d: Draft) {
   });
 }
 
+const pastedDateError = (text: string) => {
+  const found = text.match(/\d{4}[-./]\d{1,2}[-./]\d{1,2}/)?.[0];
+  if (!found) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(found) && isRealDate(found)
+    ? endWithinRange(found)
+    : `만료일(${found})을 2027-01-31처럼 실제 있는 날짜로 적어 주세요.`;
+};
+
 const NAME_STEP: Step = { key: 'name', label: '이름', title: '회원 이름을 알려 주세요', kind: 'text', maxlength: 30 };
 const PHONE_STEP: Step = {
   key: 'phone',
@@ -54,6 +62,7 @@ const newMemberSteps = (): Step[] => [
     kind: 'text',
     optional: true,
     hidden: true,
+    check: pastedDateError,
     parse: parsePasted,
   },
   NAME_STEP,
@@ -113,6 +122,7 @@ const newMemberSteps = (): Step[] => [
     optional: true,
     options: [30, 60, 90].map((n) => [dateAfter(n), `${n}일 뒤`] as const),
     check: endWithinRange,
+    show: dateText,
   },
 ];
 
@@ -150,6 +160,7 @@ export function memberFlow(member: InstructorMember | undefined, onSaved: (messa
     title: '만료일은 언제예요?',
     kind: 'date',
     check: endWithinRange,
+    show: dateText,
   };
   const remainingStep: Step = {
     key: 'remaining_count',

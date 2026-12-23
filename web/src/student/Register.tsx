@@ -93,7 +93,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
         body: JSON.stringify({ phone: r.phone, depositor_name: name }),
       });
       settle({ ...r, paid_reported: true, depositor_name: res.depositor_name });
-      toast({ body: '입금 완료 알림을 보냈어요. 강사님 확인 후 등록됩니다.' });
+      toast({ body: '입금 완료 알림을 보냈어요. 강사님이 확인하면 등록돼요.' });
     } catch (e) {
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) throw e;
       forget();
@@ -110,7 +110,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
           </HStack>
           <Heading level={1}>등록 카드를 받았어요 · 아직 등록 전이에요</Heading>
           <Text type="supporting" color="secondary">
-            ① 카드 제출 ✓ → ② 입금 → ③ 강사 확인 후 등록 완료
+            ① 카드 제출(완료) · ② 입금 · ③ 강사님 확인 후 등록
           </Text>
         </VStack>
         {guide ? (
@@ -122,7 +122,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
             {r.paid_reported ? (
               <Banner
                 status="info"
-                title={`입금자명 ${r.depositor_name}으로 확인 요청되었습니다.`}
+                title={`입금자명 ${r.depositor_name}으로 확인을 요청했어요.`}
                 description={`${studio.instructor_name} 확인 후 등록이 완료돼요.`}
               />
             ) : (
@@ -240,7 +240,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
           status={errorStatus(errors.name)}
         />
         <PhoneInput
-          label="연락처 * (QR 뒤 4자리 사용)"
+          label="연락처 * (뒤 4자리로 QR 출석해요)"
           placeholder="010-0000-0000"
           value={phone}
           onChange={(value) => {

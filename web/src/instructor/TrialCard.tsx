@@ -8,7 +8,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { fmtPhone, won } from '../lib/format';
+import { dateText, fmtPhone, won } from '../lib/format';
 import { readRoute } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardTrial } from '../lib/types';
@@ -28,6 +28,16 @@ const STATUS_LABELS = {
   NO_SHOW: '노쇼',
   CONVERTED: '본 등록',
 };
+export const TRIAL_STATUS_COLORS = {
+  REQUESTED: 'yellow',
+  CONFIRMED: 'blue',
+  ATTENDED: 'green',
+  CONVERTED: 'green',
+  REJECTED: 'red',
+  NO_SHOW: 'red',
+  EXPIRED: 'gray',
+  CANCELLED: 'gray',
+} as const;
 const PAY_TOKENS = {
   PAID_REPORTED: ['입금 보고', 'yellow'],
   CONFIRMED: ['입금 확인', 'green'],
@@ -85,6 +95,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
     (t.status === 'REQUESTED' || t.status === 'CONFIRMED') &&
     [...(cls?.closed_dates || '').split(','), ...dashboard.studio.closed_dates.split(',')].includes(t.target_date);
   const main = closedDay ? 'secondary' : 'primary';
+  const acceptLabel = t.price > 0 && t.payment_status !== 'CONFIRMED' ? '입금 확인 · 확정' : '수락 · 확정';
   const smsLabel = ended ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자';
   const [payLabel, payColor] = PAY_TOKENS[t.payment_status];
   const sms = (message: string) => send('SMS', message, { phone: t.phone });
@@ -100,11 +111,11 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
         setRejectReason(undefined);
         notify(
           decision === 'CONFIRMED'
-            ? '체험이 확정되었어요. 아래 안내 문자를 보내보세요.'
+            ? '체험을 확정했어요. 안내 문자를 보내 보세요.'
             : decision === 'REJECTED'
               ? b.payment_status === 'REFUND_NEEDED'
-                ? '거절 처리됨 (환불 필요 표기)'
-                : '거절 처리되었어요.'
+                ? '거절했어요. 환불 필요로 표시했어요.'
+                : '거절했어요.'
               : decision === 'ATTENDED'
                 ? '체험 출석 처리했어요.'
                 : '노쇼 처리했어요.',
@@ -131,7 +142,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
             <Text type="supporting" color="secondary" hasTabularNumbers>
               {fmtPhone(t.phone)}
             </Text>
-            <Text type="supporting">{`${t.target_date} ${t.start_time} ${t.class_title} · ${won(t.price)}`}</Text>
+            <Text type="supporting">{`${dateText(t.target_date)} ${t.start_time} ${t.class_title} · ${won(t.price)}`}</Text>
             {t.depositor_name && (
               <Text type="supporting" color="secondary">{`입금자명: ${t.depositor_name}`}</Text>
             )}
@@ -142,7 +153,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
             )}
           </VStack>
           <VStack gap={1} align="end">
-            <Token label={STATUS_LABELS[t.status] || t.status} color="blue" />
+            <Token label={STATUS_LABELS[t.status] || t.status} color={TRIAL_STATUS_COLORS[t.status]} />
             {closedDay && <Token label="휴강일" color="red" />}
             <Token label={payLabel} color={payColor} />
           </VStack>
@@ -170,8 +181,8 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                 onClick={() => decide('REJECTED', rejectReason)}>
                 거절 확정
               </Button>
-              <Button label={`${t.name} 취소`} variant="ghost" onClick={() => setRejectReason(undefined)}>
-                취소
+              <Button label={`${t.name} 거절 닫기`} variant="ghost" onClick={() => setRejectReason(undefined)}>
+                닫기
               </Button>
             </HStack>
           </VStack>
@@ -180,11 +191,11 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
             {t.status === 'REQUESTED' && (
               <>
                 <Button
-                  label={`${t.name} 수락 · 확정`}
+                  label={`${t.name} ${acceptLabel}`}
                   variant={main}
                   isLoading={deciding}
                   onClick={() => decide('CONFIRMED', '입금 확인')}>
-                  수락 · 확정
+                  {acceptLabel}
                 </Button>
                 <Button label={`${t.name} 거절`} onClick={() => setRejectReason(REJECT_REASONS[0])}>
                   거절
@@ -263,8 +274,8 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
         onOpenChange={setConfirming}
         title="이 체험 건을 할 일 목록에서 내릴까요?"
         description={`체험 · ${t.name}`}
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="목록에서 내리기"
         actionVariant="primary"
         onAction={() => {
           setConfirming(false);

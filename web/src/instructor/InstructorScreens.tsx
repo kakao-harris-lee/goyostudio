@@ -66,9 +66,8 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   const { showError } = useInstructorToast(toasts);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [schedule, setSchedule] = useState<{ month: string; sessions: ScheduleSession[] }>(() => ({
+  const [schedule, setSchedule] = useState<{ month: string; sessions?: ScheduleSession[]; failed?: boolean }>(() => ({
     month: viewedMonth,
-    sessions: [],
   }));
   const latestDashboard = useRef<{ seq: number; done?: Promise<void> }>({ seq: 0 });
   const latestSchedule = useRef(0);
@@ -140,13 +139,17 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
     if (!toasts.isOpen) return;
     const seq = ++latestSchedule.current;
     const month = viewedMonth;
+    setSchedule((prev) => (prev.failed ? { month: prev.month } : prev));
     try {
       const { sessions } = await api<{ sessions: ScheduleSession[] }>(`/api/schedule?month=${month}`);
       if (seq !== latestSchedule.current || studio.code !== readRoute().studio) return;
       shownMonth.current = month;
       setSchedule({ month, sessions });
     } catch (e) {
-      if (seq === latestSchedule.current) viewedMonth = shownMonth.current;
+      if (seq === latestSchedule.current) {
+        viewedMonth = shownMonth.current;
+        setSchedule((prev) => (prev.sessions ? prev : { ...prev, failed: true }));
+      }
       showError((e as Error).message);
     }
   }, [studio.code, showError, toasts]);

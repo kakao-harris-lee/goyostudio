@@ -1,5 +1,6 @@
 import calendar
 import hmac
+import json
 import os
 import re
 import secrets
@@ -8,7 +9,10 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
-from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, request, send_from_directory, session
+from html import escape
+from urllib.parse import quote, urlsplit
+from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, redirect, request, send_from_directory, session
+from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_conn as open_conn, init_db, normalize_email, now_kst, seed_default_products, today_kst
@@ -16,8 +20,24 @@ from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIST_DIR = os.path.join(BASE_DIR, "web", "dist")
-
 IS_PRODUCTION = os.environ.get("GOYO_ENV") == "production"
+BASE_URL_RE = re.compile(r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::([0-9]{1,5}))?/?", re.IGNORECASE)
+
+
+def parse_base_url(value, production):
+    match = BASE_URL_RE.fullmatch(value)
+    if value and (not match or not 0 < int(match[3] or 1) < 65536):
+        raise RuntimeError("GOYO_BASE_URL은 https://호스트 또는 http://호스트:포트 형태여야 해요. (경로·쿼리·사용자 정보 불가)")
+    if production and not (match and match[1].lower() == "https"):
+        raise RuntimeError("GOYO_ENV=production에서는 https://로 시작하는 GOYO_BASE_URL이 필요해요.")
+    if not match:
+        return ""
+    scheme, host, port = match[1].lower(), match[2].lower(), int(match[3] or 0)
+    # request.host에는 기본 포트가 없어서, 남겨 두면 같은 주소로 끝없이 넘긴다
+    return f"{scheme}://{host}" + (f":{port}" if port not in (0, 443 if scheme == "https" else 80) else "")
+
+
+BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION)
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
 if not SECRET_KEY:
     if IS_PRODUCTION:
@@ -34,6 +54,31 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
+
+
+class StudioCodeConverter(BaseConverter):
+    # api를 빼지 않으면 GET /api/register 같은 요청이 JSON 404 대신 화면을 받는다
+    regex = r"(?!(?i:api)\Z)[A-Za-z0-9-]{3,30}"
+
+
+app.url_map.converters["studio"] = StudioCodeConverter
+
+
+def with_query(url):
+    query = quote(request.query_string, safe="!$%&'()*+,/:;=?@[]")
+    return f"{url}?{query}" if query else url
+
+
+@app.before_request
+def redirect_to_base_url():
+    # 컨테이너 healthcheck가 127.0.0.1의 /api/health를 부르므로 /api/는 넘기지 않는다
+    if not BASE_URL or request.method not in ("GET", "HEAD") or request.path.startswith("/api/"):
+        return None
+    if request.host.lower() != urlsplit(BASE_URL).netloc.lower():
+        # request.path는 %2F·%3F까지 풀린 값이라 원본을 쓴다. 절대 형식 원본은 호스트를 바꿀 수 있어 쓰지 않는다
+        raw = request.environ.get("RAW_URI") or request.environ.get("REQUEST_URI") or ""
+        path = raw.partition("?")[0].encode("latin-1") if raw.startswith("/") else request.path
+        return redirect(with_query(BASE_URL + quote(path, safe="/%:@!$&'()*+,;=")), 301)
 
 
 @app.after_request
@@ -143,7 +188,19 @@ INTRO_LABELS = {"intro_tagline": "한 줄 소개", "intro_studio": "스튜디오
 PHOTO_MAX_BYTES = 600 * 1024
 STUDIO_PHOTO_MAX = 5
 STUDIO_CODE_RE = re.compile(r"^[a-z0-9-]{3,30}$")
-RESERVED_CODES = {"admin", "api", "demo", "goyo-jeju", "login", "logout", "auth", "public", "static", "studio", "studios", "root"}
+RESERVED_CODES = {"admin", "api", "demo", "goyo-jeju", "login", "logout", "auth", "public", "static", "studio", "studios", "root",
+                  "assets", "about", "trial", "register", "pass", "qr", "terms", "privacy", "manifest", "www", "help", "support", "new"}
+SITE_NAME = "고요 스튜디오"
+SITE_DESCRIPTION = "요가·필라테스 스튜디오의 출석, 수업, 수강권을 휴대폰으로 확인해요."
+OG_DESCRIPTION_MAX = 100
+PAGE_META = {
+    "qr": ("출석 체크", "QR로 출석하고 남은 횟수와 만료일을 확인해요."),
+    "trial": ("체험 신청", "1회 체험 수업을 신청해요."),
+    "register": ("수강 등록", "수강 등록 카드를 작성해요."),
+    "about": ("소개", "스튜디오 소개와 시간표를 확인해요."),
+    "pass": ("내 수강권", "남은 횟수와 만료일을 확인해요."),
+}
+INDEX_CACHE = {}
 
 # 프로세스 메모리 방식이라 단일 프로세스 전제 (테스트에서 .clear()로 초기화)
 LOGIN_FAILS = {}
@@ -909,11 +966,79 @@ def public_products():
     return jsonify([dict(r) for r in rows])
 
 
-@app.route("/")
-def serve_index():
+def read_index():
+    path = os.path.join(WEB_DIST_DIR, "index.html")
+    version = (path, os.stat(path).st_mtime_ns)
+    if INDEX_CACHE.get("version") != version:
+        with open(path, encoding="utf-8") as f:
+            INDEX_CACHE.update(version=version, html=f.read())
+    return INDEX_CACHE["html"]
+
+
+def render_index(code=None, page=None):
     if not os.path.isfile(os.path.join(WEB_DIST_DIR, "index.html")):
         return Response("화면이 아직 빌드되지 않았어요. 먼저 `cd web && npm run build`를 실행해 주세요.\n", 503, mimetype="text/plain")
-    return send_from_directory(WEB_DIST_DIR, "index.html")
+    studio = load_studio_by_code(code) if code else None
+    base = BASE_URL or request.url_root.rstrip("/")
+    title, description, image = SITE_NAME, SITE_DESCRIPTION, f"{base}/og-default.png"
+    # 로그인 없이 /api/public/about이 내주는 값만 쓴다
+    if studio and studio["status"] != "SUSPENDED" and page != "admin":
+        label, fallback = PAGE_META[page]
+        title = f"{studio['name']} · {label}"
+        intro = studio["intro_tagline"] or studio["intro_studio"]
+        intro = " ".join("".join(c for c in intro if c.isprintable() or c.isspace()).split())
+        description = intro[:OG_DESCRIPTION_MAX] or fallback
+        conn = get_conn()
+        photo = photo_ids(conn, studio["id"])["profile"]
+        conn.close()
+        if photo:
+            image = f"{base}/api/public/photos/{photo}?studio={studio['code']}"
+    properties = {"og:type": "website", "og:site_name": SITE_NAME, "og:title": title, "og:description": description,
+                  "og:image": image, "og:url": base + request.path}
+    tags = [f"<title>{escape(title)}</title>"]
+    tags += [f'<meta property="{key}" content="{escape(value, quote=True)}" />' for key, value in properties.items()]
+    tags.append('<meta name="twitter:card" content="summary_large_image" />')
+    indexable = page == "about" and studio and studio["status"] == "VERIFIED" if code else "studio" not in request.args
+    if not indexable:
+        tags.append('<meta name="robots" content="noindex" />')
+    if BASE_URL:
+        tags.append(f'<meta name="goyo-base-url" content="{escape(BASE_URL, quote=True)}" />')
+    body = re.sub(r"<!-- head:meta -->.*?<!-- /head:meta -->", lambda _: "\n    ".join(tags), read_index(), flags=re.S)
+    if studio:
+        body = body.replace('href="/manifest.webmanifest"', f'href="/{studio["code"]}/manifest.webmanifest"')
+    return Response(body, 404 if code and not studio else 200, mimetype="text/html", headers={"Cache-Control": "no-cache"})
+
+
+@app.route("/")
+def serve_index():
+    return render_index()
+
+
+@app.route("/<studio:code>")
+def redirect_studio(code):
+    return redirect(with_query(f"/{code.lower()}/"), 301)
+
+
+@app.route("/<studio:code>/", defaults={"page": "qr"})
+@app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>")
+@app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>/")
+def serve_studio(code, page):
+    canonical = f"/{code.lower()}/" + ("" if page == "qr" else page)
+    if request.path != canonical:
+        return redirect(with_query(canonical), 301)
+    return render_index(code, page)
+
+
+@app.route("/<studio:code>/manifest.webmanifest")
+def studio_manifest(code):
+    studio = load_studio_by_code(code)
+    if not studio:
+        abort(404)
+    with open(os.path.join(WEB_DIST_DIR, "manifest.webmanifest"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    name = SITE_NAME if studio["status"] == "SUSPENDED" else studio["name"]
+    manifest.update(name=name, short_name=name, start_url=f"/{code}/", scope=f"/{code}/")
+    return Response(json.dumps(manifest, ensure_ascii=False), mimetype="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
 
 @app.route("/api/health")

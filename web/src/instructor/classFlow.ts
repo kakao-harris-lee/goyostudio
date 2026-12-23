@@ -1,5 +1,5 @@
 import { api } from '../lib/api';
-import { wdText, WEEKDAYS, won } from '../lib/format';
+import { dateText, wdText, WEEKDAYS, won } from '../lib/format';
 import type { ClassRow } from '../lib/types';
 import type { Flow, Step } from './flow';
 import { dateAfter, intInRange, YES_NO } from './stepParts';
@@ -24,6 +24,7 @@ const CLASS_STEPS: Step[] = [
     kind: 'date',
     when: (d) => d.repeat === false,
     check: (v) => (v >= dateAfter(0) ? '' : '오늘 이후 날짜를 골라 주세요.'),
+    show: dateText,
   },
   {
     key: 'weekdays',
@@ -40,6 +41,7 @@ const CLASS_STEPS: Step[] = [
     ],
     items: WEEKDAYS.slice(1).map((label, i) => [String(i + 1), label] as const),
     show: wdText,
+    emptyError: '요일을 하나 이상 골라 주세요.',
   },
   {
     key: 'start_time',
@@ -142,7 +144,7 @@ export function classFlow(editing: ClassRow | undefined, onSaved: (message: stri
           allow_trial: d.allow_trial,
         }),
       });
-      await onSaved(`'${d.title}' 수업이 개설되었어요.`);
+      await onSaved(`'${d.title}' 수업을 개설했어요.`);
     },
   };
 }

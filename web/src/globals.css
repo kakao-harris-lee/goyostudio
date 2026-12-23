@@ -8,6 +8,22 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* 결과가 짧아도 주요 버튼이 화면 아래에 있게 띄우고, 가려지는 만큼 문서를 늘린다. 폭은 수강생 화면의 열과 같다 */
+.pinned-action {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1;
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: var(--spacing-3) var(--spacing-4) max(var(--spacing-3), env(safe-area-inset-bottom));
+  background: var(--color-background-body);
+}
+
+body:has(.pinned-action) {
+  padding-bottom: calc(var(--size-element-lg) + var(--spacing-6));
+}
+
 /* 대화상자를 열어도 뒤의 화면이 문서에 남아 있어, 인쇄에서는 QR 포스터만 남긴다 */
 @media print {
   body:has(.qr-poster) * {

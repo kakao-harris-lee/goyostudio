@@ -71,6 +71,7 @@ jobs:
           curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
           asset=$(curl -fsS http://127.0.0.1:8000/ | grep -o '/assets/[^"]*\.js' | head -1)
           curl -fsSI "http://127.0.0.1:8000$asset" | grep -qi 'cache-control: .*immutable'
+          curl -fsS http://127.0.0.1:8000/goyo-jeju/trial | grep -q 'og:title'
       - name: 컨테이너 로그
         if: failure()
         run: docker compose logs

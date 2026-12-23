@@ -12,6 +12,20 @@ export const shiftedMonth = (month: string, delta: number) => {
 
 export const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
 
+export function dateText(iso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso;
+  const year = iso.slice(0, 4);
+  const day = `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
+  return year === String(new Date().getFullYear()) ? day : `${year}년 ${day}`;
+}
+
+export const timeText = (at: string) => `${dateText(at)} ${at.slice(11, 16)}`;
+
+export function monthText(month: string) {
+  const [year, m] = month.split('-').map(Number);
+  return year === new Date().getFullYear() ? `${m}월` : `${year}년 ${m}월`;
+}
+
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 
 export function fmtPhone(value: string) {

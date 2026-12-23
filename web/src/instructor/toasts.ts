@@ -17,9 +17,11 @@ export const openToasts = (scope: ToastScope) => {
   current = scope;
 };
 
+export const dismissToasts = (scope: ToastScope) => scope.dismissers.splice(0).forEach((dismiss) => dismiss());
+
 export const closeToasts = (scope = current) => {
   scope.isOpen = false;
-  scope.dismissers.splice(0).forEach((dismiss) => dismiss());
+  dismissToasts(scope);
 };
 
 export function useInstructorToast(own?: ToastScope) {

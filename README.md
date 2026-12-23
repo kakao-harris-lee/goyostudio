@@ -29,7 +29,7 @@ goyo-studio-mvp-v4/
     ├── package.json           # `npm run dev`, `npm run build`
     ├── public/                # 파비콘, 앱 아이콘
     └── src/
-        ├── App.tsx            # 주소(`?mode=…&studio=…&tab=…`)에 따라 화면을 고름
+        ├── App.tsx            # 주소(`/<코드>/<화면>?tab=…`)에 따라 화면을 고름
         ├── student/           # 출석·체험·등록·소개·내 수강권 화면
         ├── instructor/        # 강사 화면(할 일·시간표·회원·메시지·기록·설정)과 단계별 입력 위자드
         ├── lib/               # API 호출, 주소·저장 키, QR 인코더, 문구 템플릿
@@ -67,16 +67,17 @@ docker compose down                 # DB 볼륨은 남음
 | 변수 | 설명 |
 | :--- | :--- |
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
-| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`가 없으면 기동을 거부합니다. HTTPS 배포용. |
+| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
+| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
-- 수강생 QR 출석: `http://localhost:8000/?mode=qr&studio=<스튜디오 코드>`
-- **1회 체험 신청:** `http://localhost:8000/?mode=trial&studio=<스튜디오 코드>`
-- 신규 회원 등록 카드: `http://localhost:8000/?mode=register&studio=<스튜디오 코드>`
-- 강사 관리 대시보드: `http://localhost:8000/?mode=admin&studio=<스튜디오 코드>` (데모가 아니면 이메일+비밀번호 로그인)
+- 수강생 QR 출석: `http://localhost:8000/<스튜디오 코드>/`
+- **1회 체험 신청:** `http://localhost:8000/<스튜디오 코드>/trial`
+- 신규 회원 등록 카드: `http://localhost:8000/<스튜디오 코드>/register`
+- 강사 관리 대시보드: `http://localhost:8000/<스튜디오 코드>/admin` (데모가 아니면 이메일+비밀번호 로그인)
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
 ### 스키마를 바꿀 때
@@ -208,7 +209,7 @@ cd backend && python smoke.py
 | 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`, 같은 연락처의 회원이나 대기 카드가 있으면 409이고 본인 확인 실패로 셈), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/pass/cancel`(`refund_amount` 0~9,999,999, 0보다 크면 `payment_method` 필수)·`pass/restore`(취소한 수강권만, 이용 중·만료·홀딩만 취소되고 나머지는 409), `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 회원 추가(`POST`)는 휴대폰 번호(아래 입력 규칙), `end_date`는 오늘 기준 5년 이내, 횟수권이면 선택 `remaining_count`(0~총 횟수)를 받습니다. 수정(`PUT`)은 이름 비움·휴대폰 번호가 아니면 400이고, 승인된 회원의 가장 최근 수강권에 `end_date`(시작일 이상 오늘+5년 이하)와 횟수권의 `remaining_count`(0~총 횟수, `used_count`로 환산)를 보낼 수 있으며(승인 대기 회원은 409), 하나라도 400이면 아무것도 저장하지 않습니다. 등록 카드·승인·홀딩(`pass_status`는 `ACTIVE`/`PAUSED`만, 해제하면 쉰 날수만큼 `end_date` 연장하고 응답에 `held_days`)·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`·`cancel`(신청 연락처 필요, 취소는 `REQUESTED`/`CONFIRMED`이고 수업 시작 전일 때만이며 입금한 건은 `REFUND_NEEDED`로 남음), `POST /api/trials/<id>/close`(`ATTENDED` 완료 건을 할 일 목록에서 내림, 상태는 그대로), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기, 확정 전 신청의 `ATTENDED`·`NO_SHOW`는 409)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
-| 내 수강권 | `POST /api/pass/lookup`(`?mode=pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
+| 내 수강권 | `POST /api/pass/lookup`(`/<코드>/pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |
 | 결제·현금영수증 | `GET /api/payments/summary?month=YYYY-MM`(받은 돈 합계·수단별·종류별과 지금 확인 대기 중인 금액, 환불은 음수), `POST /api/payments/<id>/cash-receipt-issued` | 강사 전용. 승인·전환·체험비가 `payments`에 남고, 10만 원 이상 계좌이체·현금은 발급 완료 전까지 `GET /api/dashboard`의 `cash_receipts`에 나옴 |
@@ -222,5 +223,5 @@ cd backend && python smoke.py
 - 로그인은 이메일 기준 5회 실패 시 5분 잠금(429, IP를 바꿔도 같음)이며, 비밀번호가 맞은 브라우저는 기기 쿠키(`goyo_dev_<스튜디오 id>`, 180일, 비밀번호가 바뀌면 무효)로 자기만의 카운터를 써서 이메일을 아는 다른 사람의 실패에 막히지 않습니다. 또한 계좌 변경·비밀번호 변경의 현재 비밀번호 실패도 같은 횟수에 더해지며 잠긴 동안 두 경로도 429입니다. 송금 받는 곳(은행·계좌·예금주·계좌 안내·카카오페이 링크)이 바뀌는 `POST /api/studio`는 본문의 `current_password`가 없거나 틀리면 403 `PASSWORD_REQUIRED`이고 계좌번호가 있으면 예금주가 필수입니다. 개설은 IP당 시간당 5건(429, 이메일 중복으로 거절된 시도도 셈)이며 프로세스 메모리로 관리합니다.
 
 ## 배포 메모 (v5 참고)
-- 도메인은 `goyostudio.kr`입니다. 스튜디오 주소는 `https://goyostudio.kr/<스튜디오 코드>/` 형태로 정했고 아직 구현 전입니다(`docs/04_launch_readiness.md` 3.6).
+- 도메인은 `goyostudio.kr`입니다. 스튜디오 주소는 `https://goyostudio.kr/<스튜디오 코드>/` 형태입니다(`docs/04_launch_readiness.md` 3.6). 예전 `/?mode=…&studio=…` 주소도 열리며 앱이 새 주소로 바꿉니다.
 - `.kr`은 브라우저가 HTTPS를 강제하지 않으므로 배포할 때 HTTP 요청을 HTTPS로 넘기도록 설정합니다.

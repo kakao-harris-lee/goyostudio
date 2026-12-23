@@ -1,7 +1,10 @@
+import { dateText } from './format';
 import type { Dashboard } from './types';
 
+const baseUrl = document.querySelector<HTMLMetaElement>('meta[name="goyo-base-url"]')?.content || location.origin;
+
 export const studioLink = (mode: 'qr' | 'trial' | 'register' | 'about' | 'pass', code: string) =>
-  `${location.origin}/?mode=${mode}&studio=${encodeURIComponent(code)}`;
+  `${baseUrl}/${encodeURIComponent(code)}/${mode === 'qr' ? '' : mode}`;
 
 export function renderTpl(dashboard: Dashboard, code: string, tone: string, vars: Record<string, string>) {
   const { templates, studio } = dashboard;
@@ -19,5 +22,8 @@ export function fillTpl(dashboard: Dashboard, body: string, vars: Record<string,
     pass_link: studioLink('pass', studio.code),
     ...vars,
   };
+  for (const key of ['end_date', 'target_date']) if (merged[key]) merged[key] = dateText(merged[key]);
+  // 문구가 상태를 괄호로 감싸므로 상태 안의 괄호는 푼다
+  if (merged.status_label) merged.status_label = merged.status_label.replace(/ \((.+)\)$/, ' · $1');
   return body.replace(/\{([a-z_]+)\}/g, (token, key) => (Object.hasOwn(merged, key) ? (merged[key] ?? '-') : token));
 }

@@ -54,7 +54,7 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
               기본 정보·송금 계좌·안내 기준을 차례로 점검해요.
             </Text>
           </VStack>
-          <Button label="시작" variant="primary" onClick={() => wizard.open('settings')} />
+          <Button label="다시 설정하기" variant="primary" onClick={() => wizard.open('settings')} />
         </HStack>
       </Card>
       <Card>
@@ -114,7 +114,7 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
               안내 문구는 [메시지] 탭에서 관리해요.
             </Text>
           </VStack>
-          <Button label="이동" variant="primary" onClick={() => onTab('message')} />
+          <Button label="메시지 탭 열기" variant="primary" onClick={() => onTab('message')} />
         </HStack>
       </Card>
       {!studio.is_demo && <PasswordCard code={studio.code} email={studio.owner_email} />}
@@ -230,7 +230,7 @@ function DataCard({ dashboard, reload }: { dashboard: Dashboard; reload: () => P
         anchor.click();
         // 바로 지우면 일부 브라우저에서 내려받기가 끊긴다
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        notify('전체 JSON 백업 파일을 내려받았어요.');
+        notify('전체 백업 파일을 내려받았어요.');
       });
     });
   const reset = () =>
@@ -245,7 +245,7 @@ function DataCard({ dashboard, reload }: { dashboard: Dashboard; reload: () => P
   return (
     <Card>
       <HStack gap={2} wrap="wrap">
-        <Button label="JSON 백업 내려받기" isLoading={downloading} onClick={download} />
+        <Button label="백업 파일 내려받기" isLoading={downloading} onClick={download} />
         {studio.is_demo && (
           <Button label="데모 초기화" variant="destructive" isLoading={resetting} onClick={() => setConfirming(true)} />
         )}
@@ -255,8 +255,8 @@ function DataCard({ dashboard, reload }: { dashboard: Dashboard; reload: () => P
         onOpenChange={() => setConfirming(false)}
         title="데모 데이터로 초기화할까요?"
         description="현재 데이터가 모두 지워져요."
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="초기화"
         onAction={() => {
           setConfirming(false);
           reset();

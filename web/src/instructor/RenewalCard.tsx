@@ -10,7 +10,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { PAY_LABELS, won } from '../lib/format';
+import { PAY_LABELS, timeText, won } from '../lib/format';
 import { readRoute } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardRenewal, Member } from '../lib/types';
@@ -90,7 +90,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             end_date: member.status.end_date,
           }),
         });
-        notify(`${r.member_name}님 연장 승인 완료!`);
+        notify(`${r.member_name}님 연장을 승인했어요.`);
         await reload();
       });
     });
@@ -106,7 +106,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
           body: JSON.stringify({ note, refund_needed: form.refund }),
         });
         if (code !== readRoute().studio) return;
-        notify(form.refund ? '반려 처리됨 (환불 필요 표기)' : '재등록 요청을 반려했어요.');
+        notify(form.refund ? '반려했어요. 환불 필요로 표시했어요.' : '재등록 요청을 반려했어요.');
         onNotice({
           title: `${r.member_name}님 재등록 반려`,
           name: r.member_name,
@@ -122,6 +122,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
     });
   };
 
+  const approveLabel = `${r.payment_method === 'CARD' ? '결제' : '입금'} 확인 · 연장 승인`;
   const isCashOver = (r.payment_method === 'TRANSFER' || r.payment_method === 'CASH') && r.amount >= 100000;
   return (
     <Card variant="muted">
@@ -131,7 +132,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             <Text weight="bold" color="accent">{`재등록 요청 · ${r.member_name}`}</Text>
             <Text type="supporting">{`${r.pass_title} (+${r.add_days}일) · ${won(r.amount)} · ${pay}`}</Text>
             <Text type="supporting" color="secondary">
-              {`입금자: ${r.depositor_name || r.member_name} · ${r.requested_at.slice(0, 16).replace('T', ' ')}`}
+              {`입금자: ${r.depositor_name || r.member_name} · ${timeText(r.requested_at)}`}
             </Text>
           </VStack>
           <Token label="확인 대기" color="yellow" />
@@ -139,7 +140,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
         {isCashOver && (
           <Banner
             status="warning"
-            title={`10만 원 이상 ${r.payment_method === 'CASH' ? '현금' : '계좌이체'} → 승인 후 5일 이내 현금영수증 발급 확인`}
+            title={`10만 원 이상 ${pay} 결제예요. 승인하고 5일 안에 현금영수증을 발급해 주세요.`}
           />
         )}
         {form ? (
@@ -168,7 +169,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
               />
             )}
             <CheckboxInput
-              label="입금은 받았어요(환불 필요)"
+              label="돈을 이미 받았어요 (환불 필요)"
               value={form.refund}
               onChange={(refund) => setForm({ ...form, refund })}
             />
@@ -176,15 +177,15 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
               <Button label={`${r.member_name} 반려 확정`} variant="destructive" isLoading={rejecting} onClick={reject}>
                 반려 확정
               </Button>
-              <Button label={`${r.member_name} 취소`} variant="ghost" onClick={() => setForm(undefined)}>
-                취소
+              <Button label={`${r.member_name} 반려 닫기`} variant="ghost" onClick={() => setForm(undefined)}>
+                닫기
               </Button>
             </HStack>
           </VStack>
         ) : (
           <HStack gap={2} wrap="wrap">
-            <Button label={`${r.member_name} 입금 확인 · 연장 승인`} variant="primary" isLoading={approving} onClick={approve}>
-              입금 확인 · 연장 승인
+            <Button label={`${r.member_name} ${approveLabel}`} variant="primary" isLoading={approving} onClick={approve}>
+              {approveLabel}
             </Button>
             <Button label={`${r.member_name} 반려`} onClick={() => setForm({ reason: REASONS[0], note: '', refund: false, error: '' })}>
               반려

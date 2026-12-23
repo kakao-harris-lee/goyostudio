@@ -27,11 +27,23 @@ const InstructorApp = lazyScreen(() => import('./instructor/InstructorApp').then
 const Login = lazyScreen(() => import('./instructor/Login').then((m) => m.Login));
 const CreateStudio = lazyScreen(() => import('./instructor/CreateStudio').then((m) => m.CreateStudio));
 
+const SITE_NAME = '고요 스튜디오';
+const PAGE_TITLES: Record<string, string> = { qr: '출석 체크', trial: '체험 신청', register: '수강 등록', about: '소개', pass: '내 수강권' };
+
 export function App() {
   const { mode, studio: code, tab } = useRoute();
   const showError = useErrorToast();
   const [loaded, setLoaded] = useState<{ studio: Studio; products: Product[]; isInstructor: boolean } | null>(null);
   const current = loaded?.studio.code === code ? loaded : null;
+  const titleName = current?.studio.name;
+  const isLoading = !!code && !current;
+
+  // 서버가 넣어 준 제목은 처음 연 화면의 것이라, 앱 안에서 화면을 옮기면 맞춰 준다
+  useEffect(() => {
+    if (isLoading) return;
+    const page = PAGE_TITLES[mode];
+    document.title = titleName && page ? `${titleName} · ${page}` : SITE_NAME;
+  }, [isLoading, titleName, mode]);
   const studio = current?.studio;
   const loginOpened = useLoginOpened();
   const [creating, setCreating] = useState(false);
@@ -215,7 +227,7 @@ export function App() {
         ) : (
           <VStack gap={4}>
             {studio?.is_demo && (
-              <Banner status="info" title="누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요." />
+              <Banner status="info" title="누구나 볼 수 있는 데모예요. 실제 개인정보는 입력하지 마세요." />
             )}
             <StudentScreens
               key={current.studio.code}

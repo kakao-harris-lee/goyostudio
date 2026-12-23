@@ -17,7 +17,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type ComponentProps } from 'react';
 import { api } from '../lib/api';
-import { wdText, WEEKDAYS, won } from '../lib/format';
+import { dateText, monthDay, monthText, wdText, WEEKDAYS, won } from '../lib/format';
 import { navigate } from '../lib/route';
 import { renderTpl, studioLink } from '../lib/templates';
 import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
@@ -32,7 +32,7 @@ type IsoDate = ComponentProps<typeof DateInput>['value'];
 
 type Props = {
   dashboard: Dashboard;
-  schedule: { month: string; sessions: ScheduleSession[] };
+  schedule: { month: string; sessions?: ScheduleSession[]; failed?: boolean };
   onShiftMonth: (delta: number) => void;
   reload: () => Promise<void>;
 };
@@ -102,20 +102,30 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
         <VStack gap={2}>
           <HStack gap={2} align="center" justify="between">
             <IconButton label="이전 달" icon={<Icon icon="chevronLeft" />} onClick={() => onShiftMonth(-1)} />
-            <Heading level={2}>{`${schedule.month} 월간 수업 미리보기`}</Heading>
+            <Heading level={4} accessibilityLevel={2}>
+              {`${monthText(schedule.month)} 수업 미리보기`}
+            </Heading>
             <IconButton label="다음 달" icon={<Icon icon="chevronRight" />} onClick={() => onShiftMonth(1)} />
           </HStack>
-          <Text type="supporting" color="secondary">
-            {`총 ${schedule.sessions.length}개 수업 슬롯 (상위 18건 표시)`}
-          </Text>
-          {schedule.sessions.length === 0 ? (
-            <Text color="secondary">해당 월 수업이 없어요.</Text>
+          {!schedule.sessions ? (
+            <Text color="secondary">{schedule.failed ? '불러오지 못했어요.' : '불러오는 중...'}</Text>
+          ) : schedule.sessions.length === 0 ? (
+            <Text color="secondary">이 달에는 수업이 없어요.</Text>
           ) : (
-            <List hasDividers density="compact">
+            <List
+              hasDividers
+              density="compact"
+              header={
+                <Text type="supporting" color="secondary">
+                  {schedule.sessions.length > 18
+                    ? `이 달 수업 ${schedule.sessions.length}번 중 앞의 18번을 보여 드려요`
+                    : `이 달 수업 ${schedule.sessions.length}번`}
+                </Text>
+              }>
               {schedule.sessions.slice(0, 18).map((s) => (
                 <ListItem
                   key={`${s.date}-${s.class_id}`}
-                  label={`${s.date.slice(5)}(${WEEKDAYS[s.weekday]}) ${s.start_time} ${s.title}`}
+                  label={`${monthDay(s.date)}(${WEEKDAYS[s.weekday]}) ${s.start_time} ${s.title}`}
                   endContent={<Token label={`${s.booked}/${s.capacity}`} color={s.remaining > 0 ? 'green' : 'red'} />}
                 />
               ))}
@@ -143,7 +153,7 @@ function TrialShare({ studio, onQr }: { studio: Dashboard['studio']; onQr: () =>
           <Button label="공유" onClick={() => send('SHARE', message)} />
           <Button label="문자" onClick={() => send('SMS', message)} />
           <Button label="링크 복사" onClick={() => copy(message, '체험 링크를 복사했어요.')} />
-          <Button label="QR" onClick={onQr} />
+          <Button label="QR 보기" onClick={onQr} />
           <Button label="미리보기" variant="ghost" onClick={() => navigate({ mode: 'trial' })} />
         </HStack>
       </VStack>
@@ -178,7 +188,14 @@ function DateChips({ dates, busy, onRemove }: { dates: string[]; busy: boolean; 
   return (
     <HStack gap={2} wrap="wrap">
       {dates.map((date) => (
-        <Button key={date} label={`${date} ✕`} isDisabled={busy} onClick={() => onRemove(date)} />
+        <Button
+          key={date}
+          label={`${dateText(date)} 삭제`}
+          endContent={<Icon icon="close" size="sm" />}
+          isDisabled={busy}
+          onClick={() => onRemove(date)}>
+          {dateText(date)}
+        </Button>
       ))}
     </HStack>
   );
@@ -214,7 +231,7 @@ function StudioClosed({ dashboard, reload }: { dashboard: Dashboard; reload: () 
           button="휴무 추가"
           busy={busy}
           onAdd={(date) =>
-            save(addDate(studio.closed_dates, date), () => notify(date, `${date} 휴무일이 추가됐어요.`))
+            save(addDate(studio.closed_dates, date), () => notify(date, `${dateText(date)} 휴무일을 추가했어요.`))
           }
         />
         <DateChips
@@ -286,18 +303,18 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
         </HStack>
         <HStack gap={2} wrap="wrap">
           <Button
-            label={`체험 ${c.allow_trial ? 'ON' : 'OFF'}`}
+            label={c.allow_trial ? '체험 끄기' : '체험 켜기'}
             isLoading={trialBusy}
             onClick={() => toggle(runTrial, { allow_trial: !c.allow_trial })}
           />
-          <Button label="휴강 문구" variant="ghost" onClick={closedNotice} />
+          <Button label="공지 복사" variant="ghost" onClick={closedNotice} />
           <MoreMenu
             label={`${c.start_time} ${c.title} 더보기`}
             isDisabled={activeBusy || deleteBusy}
             icon={activeBusy || deleteBusy ? <Spinner size="sm" /> : undefined}
             items={[
               { label: '수정', onClick: onEdit },
-              { label: c.is_active ? '휴지' : '재개', onClick: () => toggle(runActive, { is_active: !c.is_active }) },
+              { label: c.is_active ? '중지' : '재개', onClick: () => toggle(runActive, { is_active: !c.is_active }) },
               { label: '삭제', onClick: () => setConfirming(true) },
             ]}
           />
@@ -309,7 +326,7 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
               button="휴강 추가"
               busy={closedBusy}
               onAdd={(date) =>
-                saveClosed(addDate(c.closed_dates, date), () => notify(date, `${date} 휴강일이 추가됐어요.`, c.id))
+                saveClosed(addDate(c.closed_dates, date), () => notify(date, `${dateText(date)} 휴강일을 추가했어요.`, c.id))
               }
             />
             <DateChips
@@ -325,7 +342,7 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
         onOpenChange={setConfirming}
         title="이 수업을 삭제할까요?"
         description={`${c.start_time} ${c.title}`}
-        cancelLabel="취소"
+        cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {
           setConfirming(false);
