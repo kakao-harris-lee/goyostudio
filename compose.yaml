@@ -4,6 +4,7 @@ services:
     environment:
       GOYO_ENV: ${GOYO_ENV:-}
       GOYO_SECRET_KEY: ${GOYO_SECRET_KEY:-}
+      GOYO_BASE_URL: ${GOYO_BASE_URL:-}
     ports:
       - "${GOYO_PUBLISH:-127.0.0.1:8000}:8000"
     volumes:

@@ -8,18 +8,23 @@ export type Mode = (typeof MODES)[number];
 export type AdminTab = (typeof ADMIN_TABS)[number];
 export type Route = { mode: Mode; studio: string; tab: AdminTab };
 
-function parseRoute(search: string): Route {
+const STUDIO_PATH = /^\/([a-z0-9-]+)(?:\/(trial|register|about|pass|admin)?)?$/;
+
+// 이미 인쇄·공유한 ?mode=…&studio=… 주소도 읽는다
+function parseRoute({ pathname, search }: { pathname: string; search: string }): Route {
   const params = new URLSearchParams(search);
-  const mode = params.get('mode') as Mode;
+  const path = STUDIO_PATH.exec(pathname);
+  const mode = (path ? (path[2] ?? 'qr') : params.get('mode')) as Mode;
+  const studio = path ? path[1] : (params.get('studio') ?? '').trim().toLowerCase();
   const tab = params.get('tab') as AdminTab;
   return {
     mode: MODES.includes(mode) ? mode : 'qr',
-    studio: (params.get('studio') ?? '').trim().toLowerCase(),
+    studio: /^[a-z0-9-]*$/.test(studio) ? studio : '',
     tab: ADMIN_TABS.includes(tab) ? tab : 'care',
   };
 }
 
-export const readRoute = () => parseRoute(location.search);
+export const readRoute = () => parseRoute(location);
 
 // 강사 화면 밖의 주소에는 tab이 없어서, 돌아올 때 쓸 값을 따로 들고 있는다
 let lastTab = readRoute().tab;
@@ -28,19 +33,15 @@ export function navigate(next: Partial<Route>, replace = false) {
   const current = readRoute();
   const { mode, studio, tab } = { ...current, tab: current.mode === 'admin' ? current.tab : lastTab, ...next };
   const params = new URLSearchParams(location.search);
-  if (studio) {
-    params.set('mode', mode);
-    params.set('studio', studio);
-  } else {
-    params.delete('mode');
-    params.delete('studio');
-  }
+  params.delete('mode');
+  params.delete('studio');
   if (studio && mode === 'admin') {
     params.set('tab', tab);
     lastTab = tab;
   } else params.delete('tab');
-  const url = params.size ? `?${params}` : location.pathname;
-  const unchanged = url === (location.search || location.pathname);
+  const path = studio ? `/${studio}/${mode === 'qr' ? '' : mode}` : '/';
+  const url = params.size ? `${path}?${params}` : path;
+  const unchanged = url === location.pathname + location.search;
   // 덮어 연 로그인을 덮어쓰면 같은 주소가 히스토리에 두 번 남는다
   if (unchanged && !replace && history.state?.login) return history.back();
   if (replace || unchanged) history.replaceState(history.state?.login ? null : history.state, '', url);
@@ -91,6 +92,6 @@ function subscribe(onChange: () => void) {
 }
 
 export function useRoute() {
-  const search = useSyncExternalStore(subscribe, () => location.search);
-  return useMemo(() => parseRoute(search), [search]);
+  const href = useSyncExternalStore(subscribe, () => location.href);
+  return useMemo(() => parseRoute(new URL(href)), [href]);
 }

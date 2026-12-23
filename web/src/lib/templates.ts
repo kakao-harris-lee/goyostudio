@@ -1,8 +1,10 @@
 import { dateText } from './format';
 import type { Dashboard } from './types';
 
+const baseUrl = document.querySelector<HTMLMetaElement>('meta[name="goyo-base-url"]')?.content || location.origin;
+
 export const studioLink = (mode: 'qr' | 'trial' | 'register' | 'about' | 'pass', code: string) =>
-  `${location.origin}/?mode=${mode}&studio=${encodeURIComponent(code)}`;
+  `${baseUrl}/${encodeURIComponent(code)}/${mode === 'qr' ? '' : mode}`;
 
 export function renderTpl(dashboard: Dashboard, code: string, tone: string, vars: Record<string, string>) {
   const { templates, studio } = dashboard;

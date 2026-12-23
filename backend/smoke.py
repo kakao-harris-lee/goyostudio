@@ -1581,6 +1581,62 @@ def production_check():
           blocked == [403] * 6 and allowed == [200] * 6 and stored == ("", "", "") and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, tries, other))
 
 
+def share_address_check():
+    goyo.SIGNUP_LOG.clear()
+    evil = '"><script>x()</script>'
+    cs, _, _ = create_studio("share-yoga", "공유" + evil)
+    create_studio("share-off", "정지될곳")
+    upload(cs, "share-yoga", "PROFILE", b"\xff\xd8\xff\xd9")
+    run_manage("suspend", "share-off")
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    dist = os.path.join(TMP_DIR, "dist")
+    os.makedirs(dist)
+    shutil.copy(os.path.join(root, "web", "index.html"), dist)
+    shutil.copy(os.path.join(root, "web", "public", "manifest.webmanifest"), dist)
+    real_dist, goyo.WEB_DIST_DIR = goyo.WEB_DIST_DIR, dist
+    anon = new_client()
+    get = lambda path, **kwargs: anon.get(path, **kwargs)
+    try:
+        pages = [get(f"/share-yoga/{p}") for p in ("", "trial", "register", "about", "pass", "admin")]
+        missing = [get(p) for p in ("/no-such-studio/", "/assets/", "/about/trial")]
+        outside = [get(p).status_code for p in ("/ab/", "/Share-Yoga/", "/share-yoga/qr", "/share-yoga/trial/x")]
+        slash = get("/share-yoga?x=1")
+        api_get = get("/api/register")
+        check("스튜디오 주소는 index.html(no-cache), 없는 코드는 앱 본문 404, 형식 밖 404, /api/ 응답은 JSON 그대로",
+              all(r.status_code == 200 and r.headers["Cache-Control"] == "no-cache" and '<div id="root">' in r.text for r in pages)
+              and all(r.status_code == 404 and '<div id="root">' in r.text for r in missing) and outside == [404] * 4
+              and (slash.status_code, slash.headers["Location"]) == (301, "/share-yoga/?x=1") and api_get.status_code == 404 and api_get.is_json,
+              ([r.status_code for r in pages], [r.status_code for r in missing], outside, slash.status_code, api_get.status_code))
+
+        trial, admin, passed = pages[1].text, pages[5].text, pages[4].text
+        off = get("/share-off/trial").text
+        check("미리보기 태그: 스튜디오 이름(이스케이프)·프로필 사진, admin·정지 스튜디오는 기본값, admin·pass는 noindex",
+              'og:title" content="공유&quot;&gt;&lt;script&gt;x()&lt;/script&gt; · 체험 신청"' in trial and "<script>x()" not in trial
+              and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
+              and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off))
+              and "noindex" in admin and "noindex" in passed and "noindex" not in trial, trial)
+
+        manifest = get("/share-yoga/manifest.webmanifest")
+        data = json.loads(manifest.data)
+        check("스튜디오별 매니페스트: start_url·scope·이름, index.html이 그것을 가리키고 없는 코드는 404",
+              manifest.mimetype == "application/manifest+json" and data["start_url"] == data["scope"] == "/share-yoga/"
+              and data["name"] == "공유" + evil and 'href="/share-yoga/manifest.webmanifest"' in trial
+              and get("/no-such-studio/manifest.webmanifest").status_code == 404, data)
+
+        goyo.BASE_URL = "https://goyostudio.kr"
+        www = get("/share-yoga/trial?x=1", base_url="https://www.goyostudio.kr")
+        health = get("/api/health", base_url="http://127.0.0.1:8000").status_code
+        main_host = get("/share-yoga/", base_url="https://goyostudio.kr")
+        check("대표 주소 설정: 다른 호스트는 301(/api/는 제외), 대표 호스트는 goyo-base-url과 대표 주소의 og:url",
+              (www.status_code, www.headers["Location"]) == (301, "https://goyostudio.kr/share-yoga/trial?x=1") and health == 200
+              and 'name="goyo-base-url" content="https://goyostudio.kr"' in main_host.text
+              and 'og:url" content="https://goyostudio.kr/share-yoga/"' in main_host.text, (www.status_code, health, main_host.status_code))
+    finally:
+        goyo.WEB_DIST_DIR = real_dist
+        goyo.BASE_URL = ""
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
@@ -1809,6 +1865,7 @@ def main():
     retention_check()
     decision_guard_check()
     delete_studio_check()
+    share_address_check()
     production_check()
     schema_mismatch_check()
 
