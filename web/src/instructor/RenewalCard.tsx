@@ -5,7 +5,6 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { useToast } from '@astryxdesign/core/Toast';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -16,10 +15,9 @@ import { readRoute } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardRenewal, Member } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { useErrorToast } from '../lib/useErrorToast';
 import { errorStatus } from '../student/formParts';
-import { keepMemberToast } from './memberToasts';
 import type { Notice } from './NoticeBanner';
+import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 
 const CUSTOM = '직접 입력';
@@ -33,8 +31,7 @@ type Props = {
 };
 
 export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) {
-  const toast = useToast();
-  const showError = useErrorToast();
+  const { notify, showError } = useInstructorToast();
   const attempt = useAction();
   const { code } = dashboard.studio;
   const [approving, runApprove] = useBusy(`renewal-approve:${code}:${r.id}`);
@@ -66,7 +63,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
                 runRefund(async () => {
                   await attempt(async () => {
                     await api(`/api/renewals/${r.id}/refunded`, { method: 'POST' });
-                    toast({ body: '환불 완료로 처리했어요.' });
+                    notify('환불 완료로 처리했어요.');
                     await reload();
                   });
                 })
@@ -92,7 +89,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             end_date: member.status.end_date,
           }),
         });
-        keepMemberToast(toast({ body: `${r.member_name}님 연장 승인 완료!` }));
+        notify(`${r.member_name}님 연장 승인 완료!`);
         await reload();
       });
     });
@@ -108,7 +105,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
           body: JSON.stringify({ note, refund_needed: form.refund }),
         });
         if (code !== readRoute().studio) return;
-        toast({ body: form.refund ? '반려 처리됨 (환불 필요 표기)' : '재등록 요청을 반려했어요.' });
+        notify(form.refund ? '반려 처리됨 (환불 필요 표기)' : '재등록 요청을 반려했어요.');
         onNotice({
           title: `${r.member_name}님 재등록 반려`,
           name: r.member_name,

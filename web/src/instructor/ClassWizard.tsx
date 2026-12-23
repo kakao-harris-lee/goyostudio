@@ -1,8 +1,8 @@
-import { useToast } from '@astryxdesign/core/Toast';
 import { useState } from 'react';
 import type { Dashboard } from '../lib/types';
 import { classFlow } from './classFlow';
 import { patched, startProgress, type Progress, type ProgressChange } from './flow';
+import { useInstructorToast } from './toasts';
 import { Wizard } from './Wizard';
 
 type Open = { classId?: number; progress: Progress };
@@ -15,12 +15,12 @@ export const forgetClassDraft = () => {
 };
 
 export function useClassWizard(dashboard: Dashboard, reload: () => Promise<void>) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   const { studio } = dashboard;
   const [wizard, setWizard] = useState<Open | null>(null);
 
   const saved = async (message: string) => {
-    toast({ body: message });
+    notify(message);
     await reload();
   };
   const editing = dashboard.classes.find((c) => c.id === wizard?.classId);

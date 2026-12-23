@@ -11,7 +11,6 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
-import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type ComponentProps } from 'react';
@@ -21,9 +20,9 @@ import { navigate } from '../lib/route';
 import { renderTpl, studioLink } from '../lib/templates';
 import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { useErrorToast } from '../lib/useErrorToast';
 import { useClassWizard } from './ClassWizard';
 import { QrPoster } from './QrPoster';
+import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
 
@@ -46,7 +45,7 @@ const oneOffText = (iso: string) => {
 };
 
 function useTrialNotice(dashboard: Dashboard) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   return (date: string, done: string, classId?: number) => {
     const trials = dashboard.trial_bookings.filter(
       (t) =>
@@ -54,12 +53,11 @@ function useTrialNotice(dashboard: Dashboard) {
         t.target_date === date &&
         ['REQUESTED', 'CONFIRMED'].includes(t.status),
     ).length;
-    toast({ body: trials ? `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.` : done });
+    notify(trials ? `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.` : done);
   };
 }
 
 export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
-  const toast = useToast();
   const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, today } = dashboard;
   const classWizard = useClassWizard(dashboard, reload);
@@ -160,13 +158,15 @@ function DateAdder({ label, button, busy, onAdd }: DateAdderProps) {
       <StackItem size="fill">
         <DateInput label={label} isLabelHidden value={date} onChange={setDate} />
       </StackItem>
-      <Button
-        label={button}
-        isLoading={busy}
-        onClick={async () => {
-          if (date && (await onAdd(date))) setDate((now) => (now === date ? undefined : now));
-        }}
-      />
+      <StackItem>
+        <Button
+          label={button}
+          isLoading={busy}
+          onClick={async () => {
+            if (date && (await onAdd(date))) setDate((now) => (now === date ? undefined : now));
+          }}
+        />
+      </StackItem>
     </HStack>
   );
 }

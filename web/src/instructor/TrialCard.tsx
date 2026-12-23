@@ -3,7 +3,6 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
-import { useToast } from '@astryxdesign/core/Toast';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -14,8 +13,8 @@ import { readRoute } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardTrial } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { useErrorToast } from '../lib/useErrorToast';
 import type { Notice } from './NoticeBanner';
+import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
 
@@ -61,8 +60,7 @@ type Props = {
 };
 
 export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: Props) {
-  const toast = useToast();
-  const showError = useErrorToast();
+  const { notify, showError } = useInstructorToast();
   const attempt = useAction();
   const { send, copy } = useShare();
   const { code } = dashboard.studio;
@@ -96,18 +94,17 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
         });
         if (code !== readRoute().studio) return;
         setRejectReason(undefined);
-        toast({
-          body:
-            decision === 'CONFIRMED'
-              ? '체험이 확정되었어요. 아래 안내 문자를 보내보세요.'
-              : decision === 'REJECTED'
-                ? b.payment_status === 'REFUND_NEEDED'
-                  ? '거절 처리됨 (환불 필요 표기)'
-                  : '거절 처리되었어요.'
-                : decision === 'ATTENDED'
-                  ? '체험 출석 처리했어요.'
-                  : '노쇼 처리했어요.',
-        });
+        notify(
+          decision === 'CONFIRMED'
+            ? '체험이 확정되었어요. 아래 안내 문자를 보내보세요.'
+            : decision === 'REJECTED'
+              ? b.payment_status === 'REFUND_NEEDED'
+                ? '거절 처리됨 (환불 필요 표기)'
+                : '거절 처리되었어요.'
+              : decision === 'ATTENDED'
+                ? '체험 출석 처리했어요.'
+                : '노쇼 처리했어요.',
+        );
         onNotice({
           title: `${b.name}님 ${DECISIONS[decision].label}`,
           name: b.name,
@@ -224,7 +221,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                   runRefund(async () => {
                     await attempt(async () => {
                       await api(`/api/trials/${t.id}/refunded`, { method: 'POST' });
-                      toast({ body: '환불 완료로 처리했어요.' });
+                      notify('환불 완료로 처리했어요.');
                       await reload();
                     });
                   })
@@ -253,7 +250,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
           runClose(async () => {
             await attempt(async () => {
               await api(`/api/trials/${t.id}/close`, { method: 'POST' });
-              toast({ body: '목록에서 내렸어요.' });
+              notify('목록에서 내렸어요.');
               await reload();
             });
           });

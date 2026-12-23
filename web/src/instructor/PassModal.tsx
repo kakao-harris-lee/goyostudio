@@ -4,7 +4,6 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { Text } from '@astryxdesign/core/Text';
-import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { api } from '../lib/api';
@@ -20,9 +19,8 @@ import type {
   PaymentMethod,
 } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { useErrorToast } from '../lib/useErrorToast';
-import { keepMemberToast } from './memberToasts';
 import type { Notice } from './NoticeBanner';
+import { useInstructorToast } from './toasts';
 
 export type PassTarget =
   { kind: 'TRIAL'; trial: DashboardTrial } | { kind: 'REGISTER' | 'EXTEND'; member: InstructorMember };
@@ -53,7 +51,7 @@ type Open = { target: PassTarget; productId: number; pay: PaymentMethod };
 type Options = { dashboard: Dashboard; reload: () => Promise<void>; onNotice: (notice: Notice) => void };
 
 export function usePassModal(options: Options) {
-  const showError = useErrorToast();
+  const { showError } = useInstructorToast();
   const [state, setState] = useState<Open | null>(null);
 
   const open = (target: PassTarget) => {
@@ -84,8 +82,7 @@ type DialogProps = Options & {
 };
 
 function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDone }: DialogProps) {
-  const toast = useToast();
-  const showError = useErrorToast();
+  const { notify, showError } = useInstructorToast();
   const { target, productId, pay } = state;
   const { code } = dashboard.studio;
   const id = target.kind === 'TRIAL' ? target.trial.id : target.member.id;
@@ -117,15 +114,12 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
             end_date: member.status.end_date,
           }),
         });
-        keepMemberToast(
-          toast({
-            body:
-              target.kind === 'TRIAL'
-                ? `${member.name}님이 정식 회원으로 전환됐어요!`
-                : target.kind === 'REGISTER'
-                  ? '수강권이 부여되어 바로 출석할 수 있어요!'
-                  : '수강권이 연장됐어요.',
-          }),
+        notify(
+          target.kind === 'TRIAL'
+            ? `${member.name}님이 정식 회원으로 전환됐어요!`
+            : target.kind === 'REGISTER'
+              ? '수강권이 부여되어 바로 출석할 수 있어요!'
+              : '수강권이 연장됐어요.',
         );
         await reload();
       } catch (e) {

@@ -1,7 +1,7 @@
-import { useErrorToast } from '../lib/useErrorToast';
+import { useInstructorToast } from './toasts';
 
 export function useAction() {
-  const showError = useErrorToast();
+  const { showError } = useInstructorToast();
   return async (task: () => Promise<void>) => {
     try {
       await task();

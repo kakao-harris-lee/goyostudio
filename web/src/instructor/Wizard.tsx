@@ -152,11 +152,16 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
                 .map((s) => (
                   <ListItem
                     key={s.key}
-                    label={s.label}
-                    endContent={
-                      <Text weight="semibold" maxLines={1}>
-                        {isEmpty(draft[s.key]) ? '-' : (s.show?.(draft[s.key]) ?? String(draft[s.key]))}
-                      </Text>
+                    // endContent는 줄어들지 않아, 긴 값이 항목 이름을 화면 밖으로 민다
+                    label={
+                      <HStack gap={3} justify="between">
+                        <Text textWrap="nowrap">{s.label}</Text>
+                        <StackItem size="fill">
+                          <Text weight="semibold" maxLines={1} justify="end" display="block">
+                            {isEmpty(draft[s.key]) ? '-' : (s.show?.(draft[s.key]) ?? String(draft[s.key]))}
+                          </Text>
+                        </StackItem>
+                      </HStack>
                     }
                     onClick={() => go(s.key, { fromSummary: true })}
                   />

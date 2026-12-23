@@ -5,8 +5,8 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
+import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
-import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type ReactNode } from 'react';
@@ -18,11 +18,13 @@ import type { CashReceipt, Dashboard, InstructorMember, Roster } from '../lib/ty
 import { useBusy } from '../lib/useBusy';
 import { CareCard } from './CareCard';
 import { useClassWizard } from './ClassWizard';
+import { useMemberWizard } from './MemberWizard';
 import { NoticeBanner, type Notice } from './NoticeBanner';
 import { usePassModal } from './PassModal';
 import { QrPoster } from './QrPoster';
 import { RenewalCard } from './RenewalCard';
 import { RosterCard } from './RosterCard';
+import { useInstructorToast } from './toasts';
 import { TrialCard } from './TrialCard';
 import { useAction } from './useAction';
 
@@ -41,6 +43,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
   const { studio, counts, care_list, pending_list, paused_visits, renewal_requests, cash_receipts } = dashboard;
   const [showQr, setShowQr] = useState(false);
   const classWizard = useClassWizard(dashboard, reload);
+  const memberWizard = useMemberWizard(dashboard, reload);
   const passModal = usePassModal({ dashboard, reload, onNotice });
 
   const trials = dashboard.trial_bookings.filter(
@@ -70,6 +73,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
         dashboard={dashboard}
         onClass={() => classWizard.open()}
         onQr={openQr}
+        onMember={() => memberWizard.open()}
         onMembers={() => onTab('members')}
       />
       {roster && <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />}
@@ -89,7 +93,9 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
                 {`회원 탭에서 수강권을 부여해 주세요.${paidPending ? ` 입금 확인 요청 ${paidPending}건` : ''}`}
               </Text>
             </VStack>
-            <Button label="확인" variant="primary" onClick={() => onTab('members')} />
+            <StackItem>
+              <Button label="확인" variant="primary" onClick={() => onTab('members')} />
+            </StackItem>
           </HStack>
         </Card>
       )}
@@ -151,14 +157,15 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
       )}
       {showQr && <QrPoster studio={studio} mode="qr" onClose={() => setShowQr(false)} />}
       {classWizard.element}
+      {memberWizard.element}
       {passModal.element}
     </VStack>
   );
 }
 
-function Count({ value, label }: { value: number; label: string }) {
+export function Count({ value, label }: { value: number; label: string }) {
   return (
-    <Card padding={2}>
+    <Card padding={1}>
       <VStack gap={0} align="center">
         <Text size="lg" weight="bold" hasTabularNumbers>
           {value}
@@ -171,9 +178,15 @@ function Count({ value, label }: { value: number; label: string }) {
   );
 }
 
-type ChecklistProps = { dashboard: Dashboard; onClass: () => void; onQr: () => void; onMembers: () => void };
+type ChecklistProps = {
+  dashboard: Dashboard;
+  onClass: () => void;
+  onQr: () => void;
+  onMember: () => void;
+  onMembers: () => void;
+};
 
-function StarterChecklist({ dashboard, onClass, onQr, onMembers }: ChecklistProps) {
+function StarterChecklist({ dashboard, onClass, onQr, onMember, onMembers }: ChecklistProps) {
   const { studio, classes, members } = dashboard;
   if (studio.is_demo || (classes.length && members.length)) return null;
   const steps: { label: string; done: boolean; actions: [string, () => void][] }[] = [
@@ -183,7 +196,7 @@ function StarterChecklist({ dashboard, onClass, onQr, onMembers }: ChecklistProp
       label: '첫 회원 받기',
       done: members.length > 0,
       actions: [
-        ['회원 추가', onMembers],
+        ['회원 추가', onMember],
         ['등록 링크', onMembers],
       ],
     },
@@ -219,7 +232,7 @@ function StarterChecklist({ dashboard, onClass, onQr, onMembers }: ChecklistProp
 type PausedProps = { dashboard: Dashboard; member: InstructorMember; reload: () => Promise<void> };
 
 function PausedCard({ dashboard, member: m, reload }: PausedProps) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`hold:${dashboard.studio.code}:${m.id}`);
   const resume = () =>
@@ -229,11 +242,9 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
           method: 'PUT',
           body: JSON.stringify({ pass_status: 'ACTIVE' }),
         });
-        toast({
-          body: res.held_days
-            ? `쉰 ${res.held_days}일만큼 만료일이 ${res.pass.end_date}로 늘었어요`
-            : '수강을 재개했어요.',
-        });
+        notify(
+          res.held_days ? `쉰 ${res.held_days}일만큼 만료일이 ${res.pass.end_date}로 늘었어요` : '수강을 재개했어요.',
+        );
       });
       await reload();
     });
@@ -258,7 +269,7 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
 type ReceiptProps = { dashboard: Dashboard; receipt: CashReceipt; reload: () => Promise<void> };
 
 function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`receipt:${dashboard.studio.code}:${c.id}`);
   const [confirming, setConfirming] = useState(false);
@@ -298,7 +309,7 @@ function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
           run(async () => {
             await attempt(async () => {
               await api(`/api/payments/${c.id}/cash-receipt-issued`, { method: 'POST' });
-              toast({ body: '현금영수증 발급을 기록했어요.' });
+              notify('현금영수증 발급을 기록했어요.');
               await reload();
             });
           });

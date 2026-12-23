@@ -176,7 +176,21 @@ export type InstructorMember = {
   phone_last4: string;
   preferred_product_id: number | null;
   register_paid_at: string | null;
-  pass: { pass_type: PassType; total_count: number | null; used_count: number | null } | null;
+  register_depositor: string;
+  preferred_pass: string;
+  memo: string;
+  emergency_contact: string;
+  emergency_relation: string;
+  last_renewal: { confirmed_at: string | null; pass_title: string } | null;
+  pass: {
+    title: string;
+    pass_type: PassType;
+    total_count: number | null;
+    used_count: number | null;
+    status: 'PENDING' | 'ACTIVE' | 'PAUSED' | 'CANCELLED';
+    end_date: string;
+    cancelled_at: string | null;
+  } | null;
   status: Member['status'] & { dormant?: boolean };
   contacted_today: { channel: string; sent_at: string } | null;
 };
@@ -194,6 +208,8 @@ export type DashboardProduct = {
 export type DashboardRenewal = {
   id: number;
   status: 'REQUESTED' | 'REJECTED';
+  member_id: number;
+  refund_status: string | null;
   member_name: string;
   phone: string;
   pass_title: string;
@@ -275,4 +291,58 @@ export type ScheduleSession = {
   capacity: number;
   booked: number;
   remaining: number;
+};
+
+export type CheckStatus = 'NORMAL' | 'EXPIRING' | 'OVERDUE_VISIT' | 'MAKEUP_APPROVED';
+
+export type AttendanceHistory = {
+  month: string;
+  kpi: { total: number; normal: number; overdue: number; makeup: number };
+  logs: { id: number; member_name: string; checked_at: string; check_status: CheckStatus; note: string | null }[];
+};
+
+export type PaymentKind = 'REGISTER' | 'RENEWAL' | 'EXTEND' | 'TRIAL' | 'REFUND' | 'REFUND_REVERSAL';
+
+export type ItemHistory =
+  | {
+      month: string;
+      kind: 'payments';
+      items: {
+        member_name: string;
+        kind: PaymentKind;
+        product_title: string;
+        amount: number;
+        payment_method: PaymentMethod;
+        paid_at: string;
+        cash_receipt_status: string | null;
+      }[];
+    }
+  | {
+      month: string;
+      kind: 'trials';
+      items: {
+        name: string;
+        target_date: string;
+        start_time: string;
+        class_title: string;
+        status: TrialBooking['status'];
+        payment_status: TrialBooking['payment_status'];
+        price: number;
+      }[];
+    }
+  | {
+      month: string;
+      kind: 'contacts';
+      items: { member_name: string; channel: string; reason: string; sent_at: string }[];
+    };
+
+export type PaySummary = {
+  month: string;
+  paid: { total: number; by_method: Record<string, number>; by_kind: Record<string, number> };
+  receivable: {
+    count: number;
+    total: number;
+    items: { kind: 'REGISTER' | 'RENEWAL' | 'TRIAL'; name: string; amount: number; payment_status?: string }[];
+  };
+  cash_receipt_needed: number;
 };

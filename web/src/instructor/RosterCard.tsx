@@ -11,7 +11,6 @@ import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useRef, useState, type ReactNode } from 'react';
@@ -20,6 +19,7 @@ import { monthDay } from '../lib/format';
 import { readRoute } from '../lib/route';
 import type { Attendee, Dashboard, InstructorMember, Roster } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 
 const CHECK = {
@@ -167,7 +167,11 @@ function FoldRow({ label, description, endContent, isOpen, onToggle, children }:
           interactiveRef={toggleRef}
         />
       </List>
-      {isOpen && <List density="compact">{children}</List>}
+      {isOpen && (
+        <List density="compact" aria-label={`${label} 명단`}>
+          {children}
+        </List>
+      )}
     </>
   );
 }
@@ -175,7 +179,7 @@ function FoldRow({ label, description, endContent, isOpen, onToggle, children }:
 type AttendeeProps = { dashboard: Dashboard; attendee: Attendee; date: string; reload: () => Promise<void> };
 
 function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`attendance-cancel:${dashboard.studio.code}:${x.log_id}`);
   const [confirming, setConfirming] = useState(false);
@@ -205,7 +209,7 @@ function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
           run(async () => {
             await attempt(async () => {
               await api(`/api/attendance/${x.log_id}`, { method: 'DELETE' });
-              toast({ body: '출석을 취소했어요.' });
+              notify('출석을 취소했어요.');
               await reload();
             });
           });
@@ -286,7 +290,7 @@ type CandidateProps = {
 };
 
 function Candidate({ dashboard, member, date, row, onDone }: CandidateProps) {
-  const toast = useToast();
+  const { notify } = useInstructorToast();
   const attempt = useAction();
   const { code } = dashboard.studio;
   const [busy, run] = useBusy(`manual:${code}:${member.id}:${row.id}`);
@@ -321,12 +325,11 @@ function Candidate({ dashboard, member, date, row, onDone }: CandidateProps) {
                 body: JSON.stringify({ member_id: member.id, date, class_id: row.id }),
               });
               if (code !== readRoute().studio) return;
-              toast({
-                body:
-                  res.check_status === 'OVERDUE_VISIT'
-                    ? '차감 없이 기록만 남겼어요. 수강권 상태를 확인해 주세요.'
-                    : '출석 처리했어요.',
-              });
+              notify(
+                res.check_status === 'OVERDUE_VISIT'
+                  ? '차감 없이 기록만 남겼어요. 수강권 상태를 확인해 주세요.'
+                  : '출석 처리했어요.',
+              );
               await onDone();
             });
           });

@@ -66,6 +66,8 @@ export const goyoTheme = defineTheme({
     tab: {
       selected: { color: 'var(--color-text-accent)' },
     },
+    // Text의 기본값 break-word는 flex 안의 최소 폭을 줄이지 않아, 공백 없는 긴 이름이 옆의 상태 표시를 밀어낸다
+    text: { base: wordWrap },
     toast: { base: wordWrap },
     dialog: { base: wordWrap },
     token: {

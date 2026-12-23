@@ -1,16 +1,14 @@
-import { useToast } from '@astryxdesign/core/Toast';
 import { api } from '../lib/api';
-import { useErrorToast } from '../lib/useErrorToast';
+import { useInstructorToast } from './toasts';
 
 type Recipient = { phone?: string; memberId?: number; reason?: string };
 
 export function useShare() {
-  const toast = useToast();
-  const showError = useErrorToast();
+  const { notify, showError } = useInstructorToast();
   const copy = async (text: string, done = '복사됐어요.') => {
     try {
       await navigator.clipboard?.writeText(text);
-      toast({ body: done });
+      notify(done);
       return true;
     } catch {
       showError('복사 권한을 확인해 주세요.');

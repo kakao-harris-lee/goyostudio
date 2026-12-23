@@ -381,6 +381,10 @@ export const goyoTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "var(--text-display-3-leading)"
+      },
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
       }
     },
     "item": {

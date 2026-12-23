@@ -5,27 +5,24 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, onAuthRequired } from '../lib/api';
-import { isoDate } from '../lib/format';
+import { isoDate, shiftedMonth, thisMonth } from '../lib/format';
 import { navigate, readRoute, type AdminTab } from '../lib/route';
 import type { Dashboard, DashboardStudio, Roster, ScheduleSession, Studio } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { useErrorToast } from '../lib/useErrorToast';
 import { LoadBoundary } from '../shared/LoadBoundary';
 import { Care } from './Care';
 import { forgetClassDraft } from './ClassWizard';
-import { dismissMemberToasts } from './memberToasts';
+import { History } from './History';
+import { forgetKept, keep } from './kept';
+import { Members } from './Members';
 import type { Notice } from './NoticeBanner';
 import { Schedule } from './Schedule';
+import { closeToasts, openToastScope, useInstructorToast } from './toasts';
 
 const STUDIO_STATUS_NOTES = {
   PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
   SUSPENDED: '운영자가 스튜디오 공개를 멈췄어요. 검색, 수강생의 등록·체험 신청, 송금 안내가 닫혀 있어요.',
   VERIFIED: '',
-};
-
-const thisMonth = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 
 // 탭을 다시 만들거나 수강생 화면에 다녀와도 보던 달이 남는다
@@ -34,11 +31,12 @@ let viewedMonth = thisMonth();
 let careView = { studio: '', rosterBack: 0, notice: null as Notice | null };
 const forgetCareView = () => {
   careView = { studio: '', rosterBack: 0, notice: null };
+  forgetKept();
 };
 onAuthRequired((_, target) => {
   if (target !== careView.studio) return;
   forgetCareView();
-  dismissMemberToasts();
+  closeToasts();
 });
 
 const daysBefore = (iso: string, days: number) => {
@@ -57,7 +55,12 @@ type Props = {
 };
 
 export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLoggedOut }: Props) {
-  const showError = useErrorToast();
+  const [toasts] = useState(openToastScope);
+  useEffect(() => {
+    toasts.isOpen = true;
+    return () => closeToasts(toasts);
+  }, [toasts]);
+  const { showError } = useInstructorToast();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [schedule, setSchedule] = useState<{ month: string; sessions: ScheduleSession[] }>(() => ({
@@ -70,7 +73,10 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   const [roster, setRoster] = useState<Roster | null>(null);
   const latestRoster = useRef(0);
   const [notice, setNotice] = useState(() => {
-    if (careView.studio !== studio.code) careView = { studio: studio.code, rosterBack: 0, notice: null };
+    if (careView.studio !== studio.code) {
+      forgetCareView();
+      careView.studio = studio.code;
+    }
     return careView.notice;
   });
   const shownBack = useRef(careView.rosterBack);
@@ -104,6 +110,8 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   const loadDashboard = useCallback(() => {
     const seq = latestDashboard.current.seq + 1;
     const request = async (): Promise<void> => {
+      // 사라진 화면의 재조회는 401을 받아 수강생 화면에 로그인 안내를 띄운다
+      if (!toasts.isOpen) return;
       try {
         const data = await api<Dashboard>('/api/dashboard');
         if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
@@ -123,9 +131,10 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
     };
     latestDashboard.current = { seq };
     return (latestDashboard.current.done = request());
-  }, [loadRoster, onStudio, showError]);
+  }, [loadRoster, onStudio, showError, toasts]);
 
   const loadSchedule = useCallback(async () => {
+    if (!toasts.isOpen) return;
     const seq = ++latestSchedule.current;
     const month = viewedMonth;
     try {
@@ -137,7 +146,7 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
       if (seq === latestSchedule.current) viewedMonth = shownMonth.current;
       showError((e as Error).message);
     }
-  }, [studio.code, showError]);
+  }, [studio.code, showError, toasts]);
 
   useEffect(() => {
     loadDashboard();
@@ -150,9 +159,7 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   };
 
   const shiftMonth = (delta: number) => {
-    const [y, m] = viewedMonth.split('-').map(Number);
-    const d = new Date(y, m - 1 + delta, 1);
-    viewedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    viewedMonth = shiftedMonth(viewedMonth, delta);
     loadSchedule();
   };
 
@@ -183,7 +190,8 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
               size="lg"
               onClick={() => {
                 setLoadFailed(false);
-                reload();
+                loadDashboard();
+                if (tab === 'schedule') loadSchedule();
               }}
             />
           }
@@ -205,22 +213,34 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
               reload={loadDashboard}
               onTab={onTab}
             />
+          ) : tab === 'members' ? (
+            <Members
+              dashboard={dashboard}
+              notice={notice}
+              onNotice={showNotice}
+              reload={loadDashboard}
+              onMessage={(memberId) => {
+                keep('message:to', memberId);
+                onTab('message');
+              }}
+            />
+          ) : tab === 'history' ? (
+            <History dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
           ) : tab === 'schedule' ? (
             <Schedule dashboard={dashboard} schedule={schedule} onShiftMonth={shiftMonth} reload={reload} />
           ) : (
-            <VStack gap={4}>
-              <EmptyState title="준비 중인 화면이에요" />
-              {tab === 'settings' && !studio.is_demo && <Logout code={studio.code} onLoggedOut={onLoggedOut} />}
-            </VStack>
+            <EmptyState title="준비 중인 화면이에요" />
           )}
         </LoadBoundary>
       )}
+      {/* 조회가 계속 실패해도 로그아웃은 할 수 있어야 한다 */}
+      {tab === 'settings' && !studio.is_demo && <Logout code={studio.code} onLoggedOut={onLoggedOut} />}
     </VStack>
   );
 }
 
 function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: string) => void }) {
-  const showError = useErrorToast();
+  const { showError } = useInstructorToast();
   const [busy, run] = useBusy(`logout:${code}`);
   return (
     <Button
@@ -237,7 +257,7 @@ function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: strin
           }
           forgetClassDraft();
           forgetCareView();
-          dismissMemberToasts();
+          closeToasts();
           if (readRoute().studio !== code) return;
           navigate({ mode: 'qr' });
           onLoggedOut(code);
