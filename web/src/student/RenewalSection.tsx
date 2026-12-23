@@ -38,7 +38,7 @@ type Props = {
 export function RenewalSection({ studio, member, products, canRenew, onChange }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`renewal:${member.id}`);
   const [isGuideOpen, setGuideOpen] = useState(false);
   const [productId, setProductId] = useState<number | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('TRANSFER');

@@ -4,13 +4,14 @@ import { Link } from '@astryxdesign/core/Link';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { readRoute } from '../lib/route';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
 
 export function ReportFooter() {
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`report:${readRoute().studio}`);
   const [isOpen, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [sent, setSent] = useState(false);
@@ -24,9 +25,8 @@ export function ReportFooter() {
         await api('/api/public/report', { method: 'POST', body: JSON.stringify({ reason }) });
         setSent(true);
       } catch (e) {
-        const { message, status } = e as Error & { status?: number };
-        if (status === 400) setError(message);
-        else showError(message);
+        if (e instanceof ApiError && e.status === 400) setError(e.message);
+        else showError((e as Error).message);
       }
     });
 

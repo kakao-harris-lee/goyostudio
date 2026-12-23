@@ -25,7 +25,7 @@ const lookup = <T,>(body: object) => api<T>('/api/pass/lookup', { method: 'POST'
 
 export function Pass({ studio, products }: Props) {
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`pass-lookup:${studio.code}`);
   const savedKey = studioKey('goyo_last_member', studio.code);
   const [isLoading, setLoading] = useState(() => !!storeGet(savedKey));
   const [member, setMember] = useState<Member | null>(null);
@@ -60,6 +60,7 @@ export function Pass({ studio, products }: Props) {
       setError('연락처 뒤 4자리를 숫자로 입력해 주세요.');
       return;
     }
+    setError('');
     run(async () => {
       try {
         setCandidates((await lookup<{ candidates: Candidate[] }>({ phone_last4: last4 })).candidates);
@@ -154,7 +155,7 @@ export function Pass({ studio, products }: Props) {
             member={member}
             products={products}
             canRenew={!pending}
-            onChange={setMember}
+            onChange={(next) => setMember((prev) => (prev?.id === next.id ? next : prev))}
           />
           {!pending && !cancelled && (studio.hold_guide || pausedAt) ? (
             <Card variant="muted">

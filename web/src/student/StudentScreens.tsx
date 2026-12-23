@@ -1,5 +1,4 @@
 import { Button } from '@astryxdesign/core/Button';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
 import { lazy, useState } from 'react';
@@ -46,10 +45,8 @@ export function StudentScreens({ studio, products, isInstructor, mode }: Props) 
             state={register}
             setState={setRegister}
           />
-        ) : mode === 'about' ? (
-          <About studio={studio} />
         ) : (
-          <EmptyState title="준비 중인 화면이에요" />
+          <About studio={studio} />
         )}
       </LoadBoundary>
       {!studio.is_demo && <ReportFooter />}

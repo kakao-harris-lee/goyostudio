@@ -106,11 +106,15 @@ export function ConsentFields({ privacyLabel, value, onChange }: ConsentProps) {
   );
 }
 
-type DepositorProps = { defaultName: string; onSubmit: (depositorName: string) => Promise<void> };
+type DepositorProps = {
+  busyKey: string;
+  defaultName: string;
+  onSubmit: (depositorName: string) => Promise<void>;
+};
 
-export function DepositorForm({ defaultName, onSubmit }: DepositorProps) {
+export function DepositorForm({ busyKey, defaultName, onSubmit }: DepositorProps) {
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(busyKey);
   const [name, setName] = useState(defaultName);
   const [error, setError] = useState('');
 

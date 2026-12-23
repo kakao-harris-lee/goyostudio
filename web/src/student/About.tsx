@@ -3,6 +3,7 @@ import { Avatar } from '@astryxdesign/core/Avatar';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Carousel } from '@astryxdesign/core/Carousel';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -12,7 +13,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { Fragment, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { WEEKDAYS, won } from '../lib/format';
-import { navigate } from '../lib/route';
+import { isIntroCheckPending, navigate } from '../lib/route';
 import type { About as AboutData, AboutClass, AboutProduct, Studio } from '../lib/types';
 import { useErrorToast } from '../lib/useErrorToast';
 import { ContactButtons } from '../shared/ContactButtons';
@@ -60,17 +61,58 @@ function TextSection({ title, body }: { title: string; body: string }) {
 export function About({ studio }: { studio: Studio }) {
   const showError = useErrorToast();
   const [about, setAbout] = useState<AboutData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let stale = false;
     api<AboutData>('/api/public/about').then(
-      (data) => !stale && setAbout(data),
-      (e: Error) => !stale && showError(e.message),
+      (data) => {
+        if (stale) return;
+        setAbout(data);
+        const hasIntro = [
+          data.intro_tagline,
+          data.intro_studio,
+          data.intro_instructor,
+          data.studio_guide,
+          data.link_instagram,
+          data.link_kakao,
+          data.link_map,
+          data.photos.profile,
+          data.photos.studio.length,
+          data.classes.length,
+        ].some(Boolean);
+        if (!hasIntro && isIntroCheckPending()) navigate({ mode: 'qr' }, true);
+      },
+      (e: Error) => {
+        if (stale) return;
+        setFailed(true);
+        showError(e.message);
+      },
     );
     return () => {
       stale = true;
     };
-  }, [showError]);
+  }, [attempt, showError]);
+
+  if (failed) {
+    return (
+      <EmptyState
+        title="소개를 불러오지 못했어요"
+        actions={
+          <Button
+            label="다시 불러오기"
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}
+          />
+        }
+      />
+    );
+  }
 
   if (!about) {
     return (

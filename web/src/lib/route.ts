@@ -40,6 +40,15 @@ export function navigate(next: Partial<Route>, replace = false) {
   dispatchEvent(new PopStateEvent('popstate'));
 }
 
+let introCheck = false;
+export const isIntroCheckPending = () => introCheck;
+
+// 홈에서 고른 스튜디오는 소개가 비었으면 출석 화면으로 보낸다. 소개를 두 번 부르지 않으려고 판단은 소개 화면이 한다
+export function openStudioAbout(studio: string) {
+  navigate({ studio, mode: 'about' });
+  introCheck = true;
+}
+
 export function showHome() {
   storeSet(LAST_STUDIO_KEY, null);
   navigate({ studio: '' });
@@ -54,6 +63,7 @@ export function leaveFailedStudio(forgetLast: boolean) {
 
 // navigate가 직접 쏘는 popstate(isTrusted=false)와 달리 뒤로 가기로 온 홈은 새로고침 때 자동 진입하지 않아야 한다
 addEventListener('popstate', (e) => {
+  introCheck = false;
   if (e.isTrusted && !readRoute().studio) storeSet(LAST_STUDIO_KEY, null);
 });
 

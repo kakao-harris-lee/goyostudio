@@ -37,7 +37,7 @@ function expiryText(iso: string) {
 type Props = {
   studio: Studio;
   result: TrialApplication;
-  onChange: (result: TrialApplication) => void;
+  onChange: (bookingId: number, next: (current: TrialApplication) => TrialApplication) => void;
   onRefresh: (result: TrialApplication) => Promise<void>;
   onReset: () => void;
 };
@@ -45,7 +45,7 @@ type Props = {
 export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`trial-cancel:${result.booking.id}`);
   const [isConfirmOpen, setConfirmOpen] = useState(false);
   const { booking: b, payment_guide: guide, phone, depositor_name: depositor } = result;
   const badge = statusBadge(b);
@@ -56,8 +56,10 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
       method: 'POST',
       body: JSON.stringify({ phone, depositor_name: name }),
     });
-    const booking = { ...b, ...res.booking };
-    onChange({ ...result, booking, depositor_name: name || booking.name });
+    onChange(b.id, (now) => {
+      const booking = { ...now.booking, ...res.booking };
+      return { ...now, booking, depositor_name: name || booking.name };
+    });
     toast({
       body:
         res.booking.payment_status === 'REFUND_NEEDED'
@@ -73,7 +75,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           method: 'POST',
           body: JSON.stringify({ phone }),
         });
-        onChange({ ...result, booking: { ...b, ...res.booking } });
+        onChange(b.id, (now) => ({ ...now, booking: { ...now.booking, ...res.booking } }));
         toast({ body: '신청을 취소했어요.' });
       } catch (e) {
         showError((e as Error).message);
@@ -129,7 +131,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
                 {expiryText(b.expires_at)}까지 입금 확인 요청이 없으면 신청이 자동으로 취소돼요
               </Text>
             )}
-            <DepositorForm defaultName={b.name} onSubmit={reportPaid} />
+            <DepositorForm busyKey={`trial-paid:${b.id}`} defaultName={b.name} onSubmit={reportPaid} />
           </VStack>
         )}
       </VStack>

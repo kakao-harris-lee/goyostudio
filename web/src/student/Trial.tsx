@@ -13,7 +13,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { api, ApiError } from '../lib/api';
 import { isMobile, WEEKDAYS, won } from '../lib/format';
-import { storeSet, studioKey } from '../lib/storage';
+import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { Studio, TrialApplication, TrialBooking, TrialSlot } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
@@ -51,6 +51,18 @@ export function Trial({ studio, state, setState }: Props) {
     [key, setState],
   );
 
+  // 늦게 온 응답이 그사이 지웠거나 바꾼 신청을 되살리면 안 된다
+  const update = useCallback(
+    (bookingId: number, next: (current: TrialApplication) => TrialApplication | null) => {
+      const saved = storeGet<TrialApplication>(key);
+      if (saved?.booking?.id === bookingId) storeSet(key, next(saved));
+      setState((prev) =>
+        prev.result?.booking.id === bookingId ? { ...prev, result: next(prev.result) } : prev,
+      );
+    },
+    [key, setState],
+  );
+
   const loadSlots = useCallback(async () => {
     try {
       const { slots } = await api<{ slots: TrialSlot[] }>('/api/trials/slots');
@@ -72,13 +84,19 @@ export function Trial({ studio, state, setState }: Props) {
           method: 'POST',
           body: JSON.stringify({ phone: current.phone }),
         });
-        save({ ...current, booking: { ...current.booking, ...res.booking } });
+        update(current.booking.id, (now) =>
+          // 조회를 보낸 뒤에 입금 보고나 취소가 반영됐으면 이 응답이 더 오래된 값이다
+          now.booking.status === current.booking.status &&
+          now.booking.payment_status === current.booking.payment_status
+            ? { ...now, booking: { ...now.booking, ...res.booking } }
+            : now,
+        );
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) save(null);
+        if (e instanceof ApiError && e.status === 404) update(current.booking.id, () => null);
         else showError((e as Error).message);
       }
     },
-    [save, showError],
+    [update, showError],
   );
 
   const [stored] = useState(state.result);
@@ -93,7 +111,7 @@ export function Trial({ studio, state, setState }: Props) {
         key={state.result.booking.id}
         studio={studio}
         result={state.result}
-        onChange={save}
+        onChange={update}
         onRefresh={refresh}
         onReset={() => {
           save(null);
@@ -106,7 +124,7 @@ export function Trial({ studio, state, setState }: Props) {
 
   return (
     <VStack gap={4}>
-      <TrialLookup onFound={save} />
+      <TrialLookup studioCode={studio.code} onFound={save} />
       <TrialForm
         studio={studio}
         state={state}
@@ -122,8 +140,10 @@ export function Trial({ studio, state, setState }: Props) {
   );
 }
 
-function TrialLookup({ onFound }: { onFound: (result: TrialApplication) => void }) {
-  const [busy, run] = useBusy();
+type LookupProps = { studioCode: string; onFound: (result: TrialApplication) => void };
+
+function TrialLookup({ studioCode, onFound }: LookupProps) {
+  const [busy, run] = useBusy(`trial-lookup:${studioCode}`);
   const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
 
@@ -180,7 +200,7 @@ type Errors = { name?: string; phone?: string; form?: string };
 
 function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps) {
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`trial-book:${studio.code}`);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [memo, setMemo] = useState('');

@@ -14,7 +14,7 @@ import { useState, type Dispatch, type SetStateAction } from 'react';
 import { api, ApiError } from '../lib/api';
 import { fmtPhone, isMobile, isPhone, won } from '../lib/format';
 import { navigate } from '../lib/route';
-import { storeSet, studioKey } from '../lib/storage';
+import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { PaymentInfo, Product, Registration, Studio, TrialApplication } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
@@ -52,7 +52,9 @@ export function Register(props: Props) {
       <Submitted
         studio={studio}
         registration={state.submitted}
-        onChange={(submitted) => setState((prev) => ({ ...prev, submitted }))}
+        onChange={(memberId, submitted) =>
+          setState((prev) => (prev.submitted?.member_id === memberId ? { ...prev, submitted } : prev))
+        }
       />
     );
   }
@@ -63,7 +65,7 @@ export function Register(props: Props) {
 type SubmittedProps = {
   studio: Studio;
   registration: Registration;
-  onChange: (registration: Registration | null) => void;
+  onChange: (memberId: number, registration: Registration | null) => void;
 };
 
 function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
@@ -77,10 +79,12 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
       ? ({ label: '입금 확인 요청 완료', color: 'green' } as const)
       : ({ label: '입금 확인 대기', color: 'yellow' } as const);
 
-  const forget = () => {
-    onChange(null);
-    storeSet(key, null);
+  // 응답이 늦게 오는 사이에 새 등록 카드를 냈으면 그 카드는 화면에도 저장소에도 남아야 한다
+  const settle = (next: Registration | null) => {
+    if (storeGet<Registration>(key)?.member_id === r.member_id) storeSet(key, null);
+    onChange(r.member_id, next);
   };
+  const forget = () => settle(null);
 
   const reportPaid = async (name: string) => {
     try {
@@ -88,8 +92,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
         method: 'POST',
         body: JSON.stringify({ phone: r.phone, depositor_name: name }),
       });
-      onChange({ ...r, paid_reported: true, depositor_name: res.depositor_name });
-      storeSet(key, null);
+      settle({ ...r, paid_reported: true, depositor_name: res.depositor_name });
       toast({ body: '입금 완료 알림을 보냈어요. 강사님 확인 후 등록됩니다.' });
     } catch (e) {
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) throw e;
@@ -123,7 +126,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
                 description={`${studio.instructor_name} 확인 후 등록이 완료돼요.`}
               />
             ) : (
-              <DepositorForm defaultName={r.name} onSubmit={reportPaid} />
+              <DepositorForm busyKey={`register-paid:${r.member_id}`} defaultName={r.name} onSubmit={reportPaid} />
             )}
           </VStack>
         ) : (
@@ -150,7 +153,7 @@ type Errors = { name?: string; phone?: string; emergency?: string; form?: string
 
 function RegisterForm({ studio, products, trial, onRegistered, state, setState }: Props) {
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`register-card:${studio.code}`);
   const [name, setName] = useState(trial?.booking.name ?? '');
   const [phone, setPhone] = useState(fmtPhone(trial?.phone ?? ''));
   const [relation, setRelation] = useState('');

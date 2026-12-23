@@ -75,7 +75,7 @@ type Props = {
 export function Qr({ studio, products, isInstructor, state, setState }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
-  const [busy, run] = useBusy();
+  const [busy, run] = useBusy(`checkin:${studio.code}`);
   const [candidates, setCandidates] = useState<{ last4: string; list: Candidate[] } | null>(null);
   const { pin, debugTime, result, selection, trial, isChangingClass } = state;
   const savedKey = studioKey('goyo_last_member', studio.code);
@@ -83,6 +83,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
   const update = (patch: Partial<CheckinState>) => setState((prev) => ({ ...prev, ...patch }));
 
   const checkin = async (last4: string, memberId: number, opts: object = {}) => {
+    const hadSaved = !!storeGet(savedKey);
     try {
       const res = await api<CheckinResult | ClassSelection>('/api/checkin', {
         method: 'POST',
@@ -99,7 +100,10 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
         return;
       }
       update({ pin: '', trial: null, selection: null, result: { ...res, seq: Date.now() }, isChangingClass: false });
-      storeSet(savedKey, { id: res.member.id, name: res.member.name, last4: res.member.phone_last4 });
+      // 응답을 기다리는 동안 "다른 사람이에요"로 지운 회원은 되살리지 않는다
+      if (!hadSaved || storeGet(savedKey)) {
+        storeSet(savedKey, { id: res.member.id, name: res.member.name, last4: res.member.phone_last4 });
+      }
     } catch (e) {
       update({ pin: '' });
       showError((e as Error).message);
@@ -279,7 +283,11 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               member={result.member}
               products={products}
               canRenew={result.check_status === 'EXPIRING' || result.check_status === 'OVERDUE_VISIT'}
-              onChange={(member) => setState((prev) => ({ ...prev, result: prev.result && { ...prev.result, member } }))}
+              onChange={(member) =>
+                setState((prev) =>
+                  prev.result?.member.id === member.id ? { ...prev, result: { ...prev.result, member } } : prev,
+                )
+              }
             />
             <Button label="닫기" onClick={() => update({ result: null, isChangingClass: false })} />
           </VStack>
