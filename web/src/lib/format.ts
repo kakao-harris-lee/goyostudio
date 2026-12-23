@@ -1,3 +1,5 @@
+export const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
+
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 
 export function fmtPhone(value: string) {

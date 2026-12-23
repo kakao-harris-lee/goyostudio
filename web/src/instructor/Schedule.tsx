@@ -22,11 +22,10 @@ import { renderTpl, studioLink } from '../lib/templates';
 import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
-import { classFlow } from './classFlow';
-import { patched, startProgress, type Progress, type ProgressChange } from './flow';
+import { useClassWizard } from './ClassWizard';
 import { QrPoster } from './QrPoster';
+import { useAction } from './useAction';
 import { useShare } from './useShare';
-import { Wizard } from './Wizard';
 
 type IsoDate = ComponentProps<typeof DateInput>['value'];
 
@@ -35,15 +34,6 @@ type Props = {
   schedule: { month: string; sessions: ScheduleSession[] };
   onShiftMonth: (delta: number) => void;
   reload: () => Promise<void>;
-};
-
-type Open = { classId?: number; progress: Progress };
-
-// 새 수업 위자드는 닫거나 다른 화면에 다녀와도 입력하던 단계가 남아야 한다
-let kept: { studio: string; progress: Progress } | null = null;
-
-export const forgetClassDraft = () => {
-  kept = null;
 };
 
 const csv = (value: string) => value.split(',').filter(Boolean);
@@ -72,41 +62,16 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
   const toast = useToast();
   const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, today } = dashboard;
-  const [wizard, setWizard] = useState<Open | null>(null);
+  const classWizard = useClassWizard(dashboard, reload);
   const [showQr, setShowQr] = useState(false);
   const [showPast, setShowPast] = useState(false);
-
-  const saved = async (message: string) => {
-    toast({ body: message });
-    await reload();
-  };
-  const editing = dashboard.classes.find((c) => c.id === wizard?.classId);
-  // 수정하던 수업이 그사이 삭제되면 "수업 추가"로 바뀌지 않게 닫는다
-  const flow = wizard && (wizard.classId === undefined || editing) ? classFlow(editing, saved) : null;
-
-  const open = (classId?: number) => {
-    const resumed = classId === undefined && kept?.studio === studio.code ? kept.progress : null;
-    const target = dashboard.classes.find((c) => c.id === classId);
-    const progress = resumed ?? startProgress(classFlow(target, saved));
-    // 닫지 않고 화면이 내려가도(401, 뒤로 가기) 남도록 열 때부터 담아 둔다
-    kept = classId === undefined ? { studio: studio.code, progress } : null;
-    setWizard({ classId, progress });
-  };
-  const change: ProgressChange = (id, patch) => {
-    if (kept?.progress.id === id) kept = { ...kept, progress: patched(kept.progress, patch) };
-    setWizard((prev) => (prev?.progress.id === id ? { ...prev, progress: patched(prev.progress, patch) } : prev));
-  };
-  const done = (id: number) => {
-    if (kept?.progress.id === id) kept = null;
-    setWizard((prev) => (prev?.progress.id === id ? null : prev));
-  };
 
   const isPast = (c: ClassRow) => !!c.one_off_date && c.one_off_date < today;
   const classes = dashboard.classes.filter((c) => !isPast(c));
   const past = dashboard.classes.filter(isPast);
   const columns = isWide ? 2 : 1;
   const card = (c: ClassRow) => (
-    <ClassCard key={c.id} dashboard={dashboard} row={c} reload={reload} onEdit={() => open(c.id)} />
+    <ClassCard key={c.id} dashboard={dashboard} row={c} reload={reload} onEdit={() => classWizard.open(c.id)} />
   );
 
   return (
@@ -116,7 +81,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
         <TrialShare studio={studio} onQr={() => setShowQr(true)} />
         <StudioClosed dashboard={dashboard} reload={reload} />
       </Grid>
-      <Button label="＋ 수업 개설" variant="primary" size="lg" onClick={() => open()} />
+      <Button label="＋ 수업 개설" variant="primary" size="lg" onClick={() => classWizard.open()} />
       <Heading level={2}>{`개설된 수업 (${classes.length}개)`}</Heading>
       <Grid columns={columns} gap={3} align="start">
         {classes.map(card)}
@@ -159,16 +124,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
         </VStack>
       </Card>
       {showQr && <QrPoster studio={studio} mode="trial" onClose={() => setShowQr(false)} />}
-      {wizard && flow && (
-        <Wizard
-          flow={flow}
-          progress={wizard.progress}
-          busyKey={`flow:${studio.code}:${flow.key}`}
-          onChange={change}
-          onDone={done}
-          onClose={() => setWizard(null)}
-        />
-      )}
+      {classWizard.element}
     </VStack>
   );
 }
@@ -224,19 +180,6 @@ function DateChips({ dates, busy, onRemove }: { dates: string[]; busy: boolean; 
       ))}
     </HStack>
   );
-}
-
-function useAction() {
-  const showError = useErrorToast();
-  return async (task: () => Promise<void>) => {
-    try {
-      await task();
-      return true;
-    } catch (e) {
-      showError((e as Error).message);
-      return false;
-    }
-  };
 }
 
 function StudioClosed({ dashboard, reload }: { dashboard: Dashboard; reload: () => Promise<void> }) {

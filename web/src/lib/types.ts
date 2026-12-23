@@ -148,6 +148,7 @@ export type DashboardStudio = Studio & {
   studio_guide: string;
   msg_soft: string;
   msg_plain: string;
+  grace_days: number;
 };
 
 export type ClassRow = {
@@ -166,12 +167,103 @@ export type ClassRow = {
 
 export type MessageTemplate = { code: string; tone: string; body: string };
 
+export type PassType = 'BOTH' | 'WEEKLY' | 'PERIOD';
+
+export type InstructorMember = {
+  id: number;
+  name: string;
+  phone: string;
+  phone_last4: string;
+  preferred_product_id: number | null;
+  register_paid_at: string | null;
+  pass: { pass_type: PassType; total_count: number | null; used_count: number | null } | null;
+  status: Member['status'] & { dormant?: boolean };
+  contacted_today: { channel: string; sent_at: string } | null;
+};
+
+export type DashboardProduct = {
+  id: number;
+  title: string;
+  pass_type: PassType;
+  total_count: number | null;
+  days: number;
+  price: number;
+  is_active: number;
+};
+
+export type DashboardRenewal = {
+  id: number;
+  status: 'REQUESTED' | 'REJECTED';
+  member_name: string;
+  phone: string;
+  pass_title: string;
+  add_days: number;
+  amount: number;
+  payment_method: PaymentMethod;
+  depositor_name: string | null;
+  requested_at: string;
+  decision_note: string | null;
+};
+
+export type DashboardTrial = {
+  id: number;
+  class_id: number;
+  name: string;
+  phone: string;
+  class_title: string;
+  target_date: string;
+  start_time: string;
+  price: number;
+  status: TrialBooking['status'];
+  payment_status: TrialBooking['payment_status'];
+  depositor_name: string | null;
+  memo: string | null;
+};
+
+export type CashReceipt = {
+  id: number;
+  member_name: string;
+  product_title: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  paid_at: string;
+};
+
 export type Dashboard = {
   today: string;
   studio: DashboardStudio;
+  counts: {
+    renewals: number;
+    trials_pending: number;
+    overdue: number;
+    today_checkins: number;
+    dormant: number;
+  };
+  care_list: InstructorMember[];
+  pending_list: InstructorMember[];
+  paused_visits: InstructorMember[];
+  members: InstructorMember[];
+  products: DashboardProduct[];
+  renewal_requests: DashboardRenewal[];
+  trial_bookings: DashboardTrial[];
+  cash_receipts: CashReceipt[];
   classes: ClassRow[];
   templates: MessageTemplate[];
-  trial_bookings: { class_id: number; target_date: string; status: TrialBooking['status'] }[];
+};
+
+export type Attendee = {
+  log_id: number;
+  member_id: number;
+  name: string;
+  phone_last4: string;
+  checked_at: string;
+  check_status: 'NORMAL' | 'EXPIRING' | 'OVERDUE_VISIT' | 'MAKEUP_APPROVED';
+};
+
+export type Roster = {
+  date: string;
+  classes: { id: number; title: string; start_time: string; attendees: Attendee[]; trials: string[] }[];
+  others: Attendee[];
 };
 
 export type ScheduleSession = {

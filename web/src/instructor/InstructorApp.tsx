@@ -6,7 +6,7 @@ import { navigate, type AdminTab } from '../lib/route';
 import { InstructorFrame } from './InstructorFrame';
 import { InstructorScreens } from './InstructorScreens';
 
-type Props = Omit<ComponentProps<typeof InstructorScreens>, 'visit'> & {
+type Props = Omit<ComponentProps<typeof InstructorScreens>, 'visit' | 'onTab'> & {
   onCreate: () => void;
 };
 
@@ -27,7 +27,7 @@ export function InstructorApp({ studio, onCreate, ...screens }: Props) {
             endContent={<Button label="내 스튜디오 만들기" onClick={onCreate} />}
           />
         )}
-        <InstructorScreens key={studio.code} studio={studio} visit={visit} {...screens} />
+        <InstructorScreens key={studio.code} studio={studio} visit={visit} onTab={openTab} {...screens} />
       </VStack>
     </InstructorFrame>
   );
