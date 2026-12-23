@@ -26,7 +26,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
       authRequiredListener(data.error);
-      // 안내는 위에서 한 번만 하므로 호출부의 토스트가 겹치지 않게 메시지를 비운다
+      // 안내는 리스너가 맡으므로 호출부가 같은 문구를 다시 띄우지 않게 메시지를 비운다
       throw new ApiError('', res.status, data.code);
     }
     throw new ApiError(data.error || '요청 실패', res.status, data.code);

@@ -23,13 +23,13 @@ type Props = { studioName?: string; tab: AdminTab; children: ReactNode };
 export function InstructorFrame({ studioName, tab, children }: Props) {
   const isWide = useMediaQuery('(min-width: 768px)');
 
-  if (isWide) {
-    return (
-      <AppShell
-        mobileNav={false}
-        variant="wash"
-        contentPadding={4}
-        sideNav={
+  // 폭이 바뀌어도 children이 다시 마운트되지 않도록 두 폭의 요소 구조를 같게 두고 슬롯만 바꾼다
+  return (
+    <AppShell
+      mobileNav={false}
+      variant="wash"
+      sideNav={
+        isWide ? (
           <SideNav header={<BrandButton studioName={studioName} />}>
             {SIDE_TABS.map(([value, label]) => (
               <SideNavItem
@@ -41,38 +41,36 @@ export function InstructorFrame({ studioName, tab, children }: Props) {
               />
             ))}
           </SideNav>
-        }
-      >
-        {children}
-      </AppShell>
-    );
-  }
-
-  return (
-    <AppShell mobileNav={false} variant="wash">
+        ) : undefined
+      }
+    >
       <Layout
         padding={4}
         header={
-          <LayoutHeader hasDivider>
-            <HStack justify="between" align="center">
-              <BrandButton studioName={studioName} />
-              <Button
-                label="설정"
-                variant={tab === 'settings' ? 'secondary' : 'ghost'}
-                onClick={() => navigate({ tab: 'settings' })}
-              />
-            </HStack>
-          </LayoutHeader>
+          isWide ? undefined : (
+            <LayoutHeader hasDivider>
+              <HStack justify="between" align="center">
+                <BrandButton studioName={studioName} />
+                <Button
+                  label="설정"
+                  variant={tab === 'settings' ? 'secondary' : 'ghost'}
+                  onClick={() => navigate({ tab: 'settings' })}
+                />
+              </HStack>
+            </LayoutHeader>
+          )
         }
         content={<LayoutContent>{children}</LayoutContent>}
         footer={
-          <LayoutFooter hasDivider padding={1}>
-            <TabList value={tab} onChange={(value) => navigate({ tab: value as AdminTab })} layout="fill" size="lg">
-              {BOTTOM_TABS.map(([value, label]) => (
-                <Tab key={value} value={value} label={label} />
-              ))}
-            </TabList>
-          </LayoutFooter>
+          isWide ? undefined : (
+            <LayoutFooter hasDivider padding={1}>
+              <TabList value={tab} onChange={(value) => navigate({ tab: value as AdminTab })} layout="fill" size="lg">
+                {BOTTOM_TABS.map(([value, label]) => (
+                  <Tab key={value} value={value} label={label} />
+                ))}
+              </TabList>
+            </LayoutFooter>
+          )
         }
       />
     </AppShell>
