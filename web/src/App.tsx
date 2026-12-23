@@ -1,7 +1,9 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, onAuthRequired } from './lib/api';
 import {
   leaveFailedStudio,
@@ -15,6 +17,7 @@ import {
 import { LAST_STUDIO_KEY, RECENT_STUDIOS_KEY, recentStudios, storeSet } from './lib/storage';
 import type { DashboardStudio, Product, Studio } from './lib/types';
 import { useErrorToast } from './lib/useErrorToast';
+import { BrandButton } from './shared/BrandButton';
 import { lazyScreen, LoadBoundary, loading } from './shared/LoadBoundary';
 import { Home } from './student/Home';
 import { StudentFrame } from './student/StudentFrame';
@@ -149,13 +152,27 @@ export function App() {
     );
   }
 
+  const adminFrame = (content: ReactNode) => (
+    <AppShell mobileNav={false} variant="wash">
+      <Layout
+        padding={4}
+        header={
+          <LayoutHeader hasDivider>
+            <HStack>
+              <BrandButton studioName={studio?.name} />
+            </HStack>
+          </LayoutHeader>
+        }
+        content={<LayoutContent>{content}</LayoutContent>}
+      />
+    </AppShell>
+  );
+
   if (!loginOpened && mode === 'admin' && (!current || checkingAuth)) {
     return (
       <>
         {createWizard}
-        <AppShell mobileNav={false} variant="wash">
-          {loading}
-        </AppShell>
+        {adminFrame(loading)}
       </>
     );
   }
@@ -164,13 +181,7 @@ export function App() {
     return (
       <>
         {createWizard}
-        <LoadBoundary
-          frame={(failure) => (
-            <AppShell mobileNav={false} variant="wash">
-              {failure}
-            </AppShell>
-          )}
-        >
+        <LoadBoundary frame={adminFrame}>
           <InstructorApp
             studio={current.studio}
             tab={tab}

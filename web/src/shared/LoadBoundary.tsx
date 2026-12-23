@@ -38,7 +38,7 @@ export class LoadBoundary extends Component<Props, { failure: 'load' | 'render' 
   render() {
     const { children, frame = (failure) => failure, onHome } = this.props;
     const { failure } = this.state;
-    if (!failure) return <Suspense fallback={loading}>{children}</Suspense>;
+    if (!failure) return <Suspense fallback={frame(loading)}>{children}</Suspense>;
     return frame(
       <EmptyState
         title={failure === 'load' ? '화면을 불러오지 못했어요' : '화면에서 문제가 생겼어요'}

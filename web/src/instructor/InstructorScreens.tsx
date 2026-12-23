@@ -49,6 +49,7 @@ type Props = {
 export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLoggedOut }: Props) {
   const showError = useErrorToast();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [schedule, setSchedule] = useState<{ month: string; sessions: ScheduleSession[] }>(() => ({
     month: viewedMonth,
     sessions: [],
@@ -100,10 +101,14 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
         await loadRoster(data.today).catch(() => setRoster(null));
         if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
         setDashboard(data);
+        setLoadFailed(false);
         onStudio(data.studio);
       } catch (e) {
         showError((e as Error).message);
         if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
+        // 저장 직후였다면 옛 값이 남은 화면에서 다시 저장해 방금 저장한 값을 지우게 된다
+        setDashboard(null);
+        setLoadFailed(true);
       }
     };
     latestDashboard.current = { seq };
@@ -158,7 +163,22 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   return (
     <VStack gap={4}>
       {note && <Banner status="info" title={note} />}
-      {!dashboard ? (
+      {loadFailed ? (
+        <EmptyState
+          title="불러오지 못했어요"
+          actions={
+            <Button
+              label="다시 시도"
+              variant="primary"
+              size="lg"
+              onClick={() => {
+                setLoadFailed(false);
+                reload();
+              }}
+            />
+          }
+        />
+      ) : !dashboard ? (
         <Text color="secondary" justify="center">
           불러오는 중...
         </Text>
