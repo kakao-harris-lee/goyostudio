@@ -4,6 +4,7 @@ import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
+import logoLockup from '../assets/logo-lockup.svg';
 import { navigate, type Mode } from '../lib/route';
 import { BrandButton } from '../shared/BrandButton';
 
@@ -19,9 +20,15 @@ export function StudentFrame({ studioName, mode, children }: Props) {
         header={
           <LayoutHeader hasDivider>
             <VStack gap={2}>
-              <HStack>
-                <BrandButton studioName={studioName} />
-              </HStack>
+              {studioName ? (
+                <HStack>
+                  <BrandButton studioName={studioName} />
+                </HStack>
+              ) : (
+                <HStack height="var(--size-element-md)">
+                  <img src={logoLockup} alt="고요 스튜디오" height="100%" />
+                </HStack>
+              )}
               {studioName && (
                 <TabList value={mode} onChange={(value) => navigate({ mode: value as Mode })} layout="fill">
                   <Tab value="qr" label="출석" />
