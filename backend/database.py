@@ -101,8 +101,6 @@ def copy_db(source, path):
 
 def backup_before_migration(conn, version):
     base = f"{DB_PATH}.pre-migration-v{version}"
-    made = sorted(glob.glob(f"{glob.escape(base)}.????????-??????"))
-    latest = made[-1] if made else None
     handle, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(base)), prefix=f"{os.path.basename(base)}.", suffix=".tmp")
     os.close(handle)
     try:
@@ -110,9 +108,13 @@ def backup_before_migration(conn, version):
         copy = sqlite3.connect(temp)
         copied = user_version(copy)
         copy.close()
-        # 버전이 다르면 다른 프로세스가 먼저 올린 것이고, 같은 내용을 또 남기면 재시작이 반복될 때 사본이 쌓인다
-        if copied != version or (latest and filecmp.cmp(latest, temp, shallow=False)):
-            return latest
+        # 다른 프로세스가 먼저 올렸으면 이 사본도, 전부터 있던 사본도 이번 적용 직전 상태라고 말할 수 없다
+        if copied != version:
+            return None
+        # 동시에 시작한 프로세스가 만든 사본도 보이도록 복사 뒤에 찾는다. 같은 내용을 또 남기면 사본이 쌓인다
+        made = sorted(glob.glob(f"{glob.escape(base)}.????????-??????"))
+        if made and filecmp.cmp(made[-1], temp, shallow=False):
+            return made[-1]
         stamp = now_kst()
         while os.path.exists(path := f"{base}.{stamp:%Y%m%d-%H%M%S}"):
             stamp += timedelta(seconds=1)
@@ -176,9 +178,8 @@ def apply_migration(conn, number, path, backup_path):
             raise RuntimeError(
                 f"다른 프로세스가 DB를 쓰고 있어 마이그레이션 {number}번을 시작하지 못했습니다. 잠시 뒤 다시 시작해 주세요. DB는 버전 {version} 그대로입니다."
             ) from e
-        raise RuntimeError(
-            f"마이그레이션 {number}번이 실패해 그 변경을 되돌렸습니다. DB는 버전 {version} 그대로입니다. 마이그레이션 전 백업: {backup_path}"
-        ) from e
+        saved = f" 마이그레이션 전 백업: {backup_path}" if backup_path else ""
+        raise RuntimeError(f"마이그레이션 {number}번이 실패해 그 변경을 되돌렸습니다. DB는 버전 {version} 그대로입니다.{saved}") from e
     finally:
         conn.set_authorizer(None)
         conn.execute("PRAGMA foreign_keys = ON")

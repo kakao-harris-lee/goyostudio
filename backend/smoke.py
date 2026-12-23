@@ -1292,7 +1292,7 @@ def migration_checks():
         late = database.backup_before_migration(conn, 1)
         conn.close()
         check("사본의 버전이 기대와 다르면(다른 프로세스가 먼저 올림) 새 사본을 남기지 않는다",
-              late == copies[0] and pre_migration_copies() == copies and not glob.glob(database.DB_PATH + "*.tmp"), (late, pre_migration_copies()))
+              late is None and pre_migration_copies() == copies and not glob.glob(database.DB_PATH + "*.tmp"), (late, pre_migration_copies()))
 
         outcomes = []
         for name, broken_sql in (("syntax.db", "SELECT * FROM no_such_table;"),
@@ -1513,7 +1513,7 @@ def backup_guard_check():
         failed = []
         for _ in range(2):
             code, out = run_manage("restore", old, "--yes")
-            failed.append((code, "no_such_table" in out, state(database.DB_PATH), state(before)))
+            failed.append((code, "no_such_table" in out and f"{database.DB_PATH}.pre-migration" not in out, state(database.DB_PATH), state(before)))
         check("복원 뒤 마이그레이션이 실패하면 이번에 생긴 사전 백업만 지우고 전부터 있던 사본은 둔다",
               pre_migration_copies() == [earlier] and read_bytes(earlier) == b"earlier copy", pre_migration_copies())
         write_second("ALTER TABLE studios ADD COLUMN added TEXT;")

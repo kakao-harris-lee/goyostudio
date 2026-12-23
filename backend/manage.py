@@ -296,9 +296,11 @@ def restore(path, confirmed):
                 if os.path.exists(database.DB_PATH + suffix):
                     os.remove(database.DB_PATH + suffix)
         # 이번에 생긴 사본은 복원하려던 파일의 내용이라, 파기한 기록이 든 채 적용 전 백업으로 남는다
+        reason = str(e)
         for copy in migration_copies() - earlier_copies:
             os.remove(copy)
-        print(f"복원한 파일을 지금 버전으로 올리지 못해 DB를 복원 전으로 되돌렸어요. 원인: {e} ({e.__cause__ or type(e).__name__})", file=sys.stderr)
+            reason = reason.replace(f" 마이그레이션 전 백업: {copy}", " 이번 시도에서 만든 사전 백업은 지웠어요.")
+        print(f"복원한 파일을 지금 버전으로 올리지 못해 DB를 복원 전으로 되돌렸어요. 원인: {reason} ({e.__cause__ or type(e).__name__})", file=sys.stderr)
         return 1
     kept = f" 복원 전 DB: {before}" if exists else ""
     print(f"{path} 내용으로 복원했어요.{kept}")
