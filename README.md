@@ -82,13 +82,31 @@ docker compose down                 # DB 볼륨은 남음
 ### 스키마를 바꿀 때
 1. `db/schema_sqlite.sql`(새 DB가 쓰는 최신 모양)을 고칩니다.
 2. 같은 변경을 다음 번호의 `db/migrations/NNNN_이름.sql`로 더합니다. 번호는 `0001`부터 빠짐없이 이어져야 하고(어긋나면 시작 거부), 가장 큰 번호가 현재 버전(`PRAGMA user_version`)입니다. 이미 있는 마이그레이션 파일은 고치지 않습니다.
-3. `cd backend && python smoke.py`가 두 경로로 만든 DB의 모양이 같은지 확인합니다.
+3. 새 파일의 SHA-256을 `backend/smoke.py`의 `MIGRATION_HASHES`에 더합니다(`shasum -a 256 db/migrations/NNNN_이름.sql`). 목록에 없는 파일이나 내용이 바뀐 옛 파일이 있으면 스모크가 실패합니다.
+4. `cd backend && python smoke.py`가 두 경로로 만든 DB의 모양이 같은지 확인합니다. 테이블·인덱스·트리거·뷰의 SQL과 열 순서를 비교하므로, `ALTER TABLE ... ADD COLUMN`으로 더한 열은 `schema_sqlite.sql`에서도 그 테이블의 마지막 열로 적습니다.
 
-- 마이그레이션 파일에는 `BEGIN`·`COMMIT`을 쓰지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
-- SQLite의 `ALTER TABLE`로 안 되는 변경(제약·타입 변경 등)은 테이블을 다시 만듭니다. 새 정의로 `<테이블>_new` 생성 → `INSERT INTO <테이블>_new (...) SELECT ... FROM <테이블>` → `DROP TABLE <테이블>` → `ALTER TABLE <테이블>_new RENAME TO <테이블>` → 인덱스 다시 생성. `AUTOINCREMENT` 테이블은 지운 행의 번호가 다시 쓰이지 않게 `sqlite_sequence` 값도 옮깁니다.
-- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<지금 버전>`에 백업한 뒤 차례로 적용합니다. 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
-- 적용 전 백업에는 개인정보가 들어 있고 `purge`가 지우지 않습니다. 새 버전이 정상인 것을 확인하면 지웁니다.
+- 마이그레이션 파일에 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`이나 `PRAGMA user_version = ...`을 쓰면 거부하고 전부 되돌립니다(`CREATE TRIGGER ... BEGIN ... END`는 됩니다). 파일은 `;`로 끝나야 하고(뒤에 주석은 됩니다), 닫히지 않은 주석이 있거나 빈 파일이면 실행하지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
+- SQLite의 `ALTER TABLE`로 안 되는 변경(제약·타입 변경 등)은 테이블을 다시 만듭니다.
+  1. 그 테이블에 딸린 인덱스·트리거와, 그 테이블을 읽는 뷰의 정의를 적어 둡니다. 뷰는 먼저 `DROP VIEW` 합니다.
+  2. 새 정의로 `<테이블>_new`를 만들고 `INSERT INTO <테이블>_new (...) SELECT ... FROM <테이블>`로 옮깁니다.
+  3. `AUTOINCREMENT` 테이블은 지운 행의 번호가 다시 쓰이지 않게 `DROP` 전에 `sqlite_sequence` 값을 옮깁니다(`t`를 테이블 이름으로 바꿉니다).
+     ```sql
+     INSERT INTO sqlite_sequence(name,seq) SELECT 't_new',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='t_new');
+     UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='t') WHERE name='t_new';
+     ```
+  4. `DROP TABLE <테이블>` → `ALTER TABLE <테이블>_new RENAME TO <테이블>`
+  5. 인덱스·트리거·뷰를 다시 만듭니다.
+- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<지금 버전>`에 백업한 뒤 차례로 적용합니다. 같은 이름의 파일이 이미 있으면 덮어쓰지도 새로 뜨지도 않습니다. 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
+- 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 새 버전이 정상인 것을 확인하면 지웁니다. 남겨 두면 같은 버전에서 다시 올릴 때 새 백업을 뜨지 않습니다.
 - DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
+
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>`, `N`은 되돌아갈 버전. `/data/backups` 안이 아닙니다)을 **옛 이미지로** 복원합니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라집니다.
+
+1. `docker compose stop app`
+2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
+3. `docker compose run --rm app python manage.py restore /data/goyo.db.pre-migration-v<N> --yes`
+4. `docker compose start app`이 아니라 `docker compose up -d app`으로 띄웁니다(새 이미지의 컨테이너가 남아 있으면 `start`는 그것을 다시 켭니다).
+5. 다시 새 버전으로 올리기 전에 `/data/goyo.db.pre-migration-v<N>`을 다른 이름으로 옮깁니다. 남아 있으면 되돌린 뒤에 쌓인 데이터가 백업되지 않습니다.
 
 지금까지의 스키마·동작 변경 내역입니다.
 
@@ -140,15 +158,19 @@ python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀.
 
 ### 백업·복원
 - DB는 WAL 모드라 DB 파일 옆에 `-wal`·`-shm` 파일이 생깁니다. DB 파일 하나만 복사하면 최근 내용이 빠질 수 있으니 `backup` 명령을 씁니다. 서버를 켠 채 실행할 수 있습니다.
-- `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다.
-- `restore`는 파일이 온전하고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 옛 버전 파일은 이어서 마이그레이션합니다.
+- `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다. DB 파일이 없거나 고요 스튜디오 DB가 아니면 아무것도 만들지 않고 종료 코드 1입니다.
+- `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌립니다.
+- 복원하면 백업 뒤에 지운 기록, 삭제한 스튜디오, 바꾸기 전의 비밀번호가 되살아납니다. 복원한 뒤 `python manage.py purge`를 실행하고, 그 사이에 한 삭제와 비밀번호 재설정을 다시 합니다.
+- WAL 모드는 네트워크 파일시스템에서 쓸 수 없으므로 DB는 로컬 디스크(볼륨)에 둡니다.
+- `purge`·`delete-studio`가 「지웠지만 WAL 파일을 비우지 못했어요」를 내고 종료 코드 1로 끝나면 삭제는 반영됐지만 지운 값이 `-wal` 파일에 남아 있습니다. 서버가 한가할 때 `python manage.py purge`를 다시 실행합니다(삭제한 스튜디오는 `delete-studio`를 다시 실행해도 WAL을 비우지 않습니다).
 - 지금 DB가 손상돼 `restore`가 실패하면 서버를 멈추고 `goyo.db`·`goyo.db-wal`·`goyo.db-shm`을 다른 곳으로 옮긴 뒤 다시 실행합니다.
-- 백업 파일에는 개인정보가 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 백업에는 남습니다.
+- 백업 파일과 `.before-restore`·`.pre-migration-v<N>` 사본에는 회원 정보뿐 아니라 비밀번호 해시와 신고 사유가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
+- `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본은 운영자가 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
 
 Docker Compose에서는 다음과 같이 합니다.
 ```bash
 docker compose exec app python manage.py backup /data/backups
-docker compose cp app:/data/backups ./goyo-backups    # 볼륨 밖(외부 저장소)에도 보관. 저장소 폴더에 두었다면 커밋하지 않습니다
+docker compose cp app:/data/backups ~/goyo-backups    # 볼륨 밖, 저장소 밖에도 보관
 
 docker compose stop app
 docker compose run --rm app python manage.py restore /data/backups/goyo-YYYYmmdd-HHMMSS.db --yes
@@ -182,7 +204,7 @@ cd backend && python smoke.py
 | 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정(`phone_public` 연락처 공개, `hold_guide` 홀딩 규칙 300자 포함, 입력 규칙은 아래)·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history?month=&kind=`(`kind`는 `attendance`(기본)·`payments`·`trials`·`contacts`·`cancellations`이고 나머지는 `{month, kind, items}`로 주며 모르는 값은 400, 체험 줄에는 연락처·메모·입금자명·거절 사유를 싣지 않음) | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 이미 인정한 출석의 보강 인정은 409. 출석은 `member_id`+`phone_last4`가 맞을 때만 받고(`member_id` 없으면 400, 불일치 404), 같은 뒤 4자리 회원은 `/api/pass/lookup` 후보에서 고릅니다(출석 화면은 `include_trials: true`로 불러 오늘 확정된 체험자도 `kind: "trial"` 후보로 받고, 그 후보는 `POST /api/checkin/trial`(`trial_id`+`phone_last4`)로 출석합니다. 오늘 날짜의 `CONFIRMED` 신청만 `ATTENDED`로 바뀌고 이미 출석했으면 200, 확정 전이면 409, 그 밖은 404이며 회원 수강권·출석 기록은 건드리지 않습니다). 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
-| 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |
+| 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. `PUT`의 `closed_dates`는 실제 `YYYY-MM-DD` 날짜를 쉼표로 이은 문자열이 아니면 400이고 아무것도 저장하지 않습니다. 만들기(`POST /api/classes`)는 잘못된 날짜를 버리고 나머지만 저장합니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |
 | 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`, 같은 연락처의 회원이나 대기 카드가 있으면 409이고 본인 확인 실패로 셈), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/pass/cancel`(`refund_amount` 0~9,999,999, 0보다 크면 `payment_method` 필수)·`pass/restore`(취소한 수강권만, 이용 중·만료·홀딩만 취소되고 나머지는 409), `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 회원 추가(`POST`)는 휴대폰 번호(아래 입력 규칙), `end_date`는 오늘 기준 5년 이내, 횟수권이면 선택 `remaining_count`(0~총 횟수)를 받습니다. 수정(`PUT`)은 이름 비움·휴대폰 번호가 아니면 400이고, 승인된 회원의 가장 최근 수강권에 `end_date`(시작일 이상 오늘+5년 이하)와 횟수권의 `remaining_count`(0~총 횟수, `used_count`로 환산)를 보낼 수 있으며(승인 대기 회원은 409), 하나라도 400이면 아무것도 저장하지 않습니다. 등록 카드·승인·홀딩(`pass_status`는 `ACTIVE`/`PAUSED`만, 해제하면 쉰 날수만큼 `end_date` 연장하고 응답에 `held_days`)·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`·`cancel`(신청 연락처 필요, 취소는 `REQUESTED`/`CONFIRMED`이고 수업 시작 전일 때만이며 입금한 건은 `REFUND_NEEDED`로 남음), `POST /api/trials/<id>/close`(`ATTENDED` 완료 건을 할 일 목록에서 내림, 상태는 그대로), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert` | 정원 계산·입금 보고·수락/거절(환불 표기, 확정 전 신청의 `ATTENDED`·`NO_SHOW`는 409)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400 |
 | 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |

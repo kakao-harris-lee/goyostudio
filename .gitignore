@@ -9,3 +9,6 @@ backend/goyo.db.*
 !.env.example
 web/node_modules/
 web/dist/
+goyo-*.db*
+goyo-backups/
+backups/

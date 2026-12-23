@@ -1,7 +1,9 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -22,6 +24,10 @@ import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goy
 RESULTS = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
+# 배포된 DB는 이미 지난 번호를 다시 실행하지 않으므로 옛 파일을 고치면 그 변경을 영영 받지 못한다
+MIGRATION_HASHES = {
+    "0001_baseline.sql": "3166a281921ac4c05898d3d17a07b359160e470a9a890911f406804da0db754d",
+}
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"]}
 
 
@@ -1180,14 +1186,17 @@ def concurrent_approval_check():
     check("같은 재등록 요청을 동시에 두 번 승인해도 한 번만 처리됨(결제 한 줄, 횟수 한 번만 증가)", set(outcomes) == {((200, 404), 1, 20)}, outcomes)
 
 
+def normalized_sql(sql):
+    tokens = re.findall(r"""'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/|"[^"]*"|`[^`]*`|\[[^\]]*\]|\w+|[^\s\w]""", sql or "", re.S)
+    return " ".join(t.strip('"`[]') for t in tokens if not t.startswith(("--", "/*")))
+
+
 def db_shape(conn):
-    tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"], r["pk"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
+    objects = {(r["type"], r["name"]): normalized_sql(r["sql"]) for r in conn.execute("SELECT type, name, sql FROM sqlite_master")}
+    tables = [name for kind, name in objects if kind == "table"]
+    columns = {t: [tuple(r) for r in conn.execute(f"PRAGMA table_xinfo({t})")] for t in tables}
     foreign_keys = {t: {(r["table"], r["from"], r["to"], r["on_delete"], r["on_update"]) for r in conn.execute(f"PRAGMA foreign_key_list({t})")} for t in tables}
-    index_sql = {r["name"]: " ".join((r["sql"] or "").split()) for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'")}
-    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")), index_sql[r["name"]])
-               for t in tables for r in conn.execute(f"PRAGMA index_list({t})")}
-    return columns, foreign_keys, indexes
+    return objects, columns, foreign_keys
 
 
 def query(sql, *args):
@@ -1216,6 +1225,17 @@ def baseline_db(name):
     conn.execute("PRAGMA user_version = 1")
     conn.commit()
     conn.close()
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def frozen_migration_check():
+    found = {n: hashlib.sha256(read_bytes(os.path.join(database.MIGRATIONS_DIR, n))).hexdigest()
+             for n in os.listdir(database.MIGRATIONS_DIR) if n.endswith(".sql")}
+    check("마이그레이션 파일은 MIGRATION_HASHES에 적힌 그대로다(새 파일은 목록에 더하고 옛 파일은 고치지 않는다)", found == MIGRATION_HASHES, found)
 
 
 def migration_checks():
@@ -1270,6 +1290,65 @@ def migration_checks():
         check("중간에 실패하거나 FK를 깨는 마이그레이션은 RuntimeError이고 DB는 버전 1 그대로(부분 반영 없음)",
               outcomes == [(True, [(1,)], [(1,)], False)] * 2, outcomes)
 
+        write_second("""
+            CREATE TRIGGER fake_trigger AFTER INSERT ON studios BEGIN SELECT 1; END;
+            ALTER TABLE studios ADD COLUMN added TEXT; -- 끝 주석""")
+        baseline_db("trigger.db")
+        error = refuses_to_start()
+        accepted = error, query("PRAGMA user_version")
+        outcomes = []
+        add = "ALTER TABLE studios ADD COLUMN doomed TEXT;\n"
+        for n, sql in enumerate((add + "COMMIT;\nSELECT * FROM no_such_table;", add + "COMMIT;", add + "END;", add + "ROLLBACK;",
+                                 add + "PRAGMA user_version = 2;", add + "/* 안 닫힘", add + "SELECT 1", "")):
+            write_second(sql)
+            baseline_db(f"refused-{n}.db")
+            backup_path = database.DB_PATH + ".pre-migration-v1"
+            with open(backup_path, "wb") as f:
+                f.write(b"first backup")
+            error = refuses_to_start()
+            outcomes.append((
+                "버전 1 그대로" in str(error), query("PRAGMA user_version"),
+                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")], read_bytes(backup_path),
+            ))
+        check("마이그레이션 파일의 COMMIT·END·ROLLBACK·버전 변경·덜 닫힌 끝은 거부(DB·버전 그대로, 기존 적용 전 백업을 덮어쓰지 않음), 트리거와 끝 주석은 통과",
+              accepted == (None, [(2,)]) and outcomes == [(True, [(1,)], False, b"first backup")] * 8, (accepted, outcomes))
+
+        write_second("UPDATE studios SET name = name || '!';")
+        baseline_db("twice.db")
+        database.init_db()
+        conn = database.get_conn()
+        conn.isolation_level = None
+        skipped = []
+        for sql in ("UPDATE studios SET name = name || '!';", "ALTER TABLE studios ADD COLUMN phone TEXT;"):
+            write_second(sql)
+            try:
+                database.apply_migration(conn, 2, second, "unused")
+                skipped.append(conn.in_transaction)
+            except RuntimeError as e:
+                skipped.append(str(e))
+        conn.close()
+        check("다른 프로세스가 이미 올린 번호는 다시 적용하지 않고 건너뛴다(데이터 변경·DDL 모두)",
+              skipped == [False, False] and query("SELECT name FROM studios") == [("옛 스튜디오!",)], (skipped, query("SELECT name FROM studios")))
+
+        baseline_db("rebuild.db")
+        query("INSERT INTO studios (code, name) VALUES ('gone', '지운 번호')")
+        query("DELETE FROM studios WHERE code = 'gone'")
+        table = query("SELECT sql FROM sqlite_master WHERE name = 'studios'")[0][0].replace("CREATE TABLE studios", "CREATE TABLE studios_new", 1)
+        index = query("SELECT sql FROM sqlite_master WHERE name = 'idx_studios_owner_email'")[0][0]
+        write_second(f"""
+            {table};
+            INSERT INTO studios_new SELECT * FROM studios;
+            INSERT INTO sqlite_sequence(name,seq) SELECT 'studios_new',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='studios_new');
+            UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='studios') WHERE name='studios_new';
+            DROP TABLE studios;
+            ALTER TABLE studios_new RENAME TO studios;
+            {index};
+        """)
+        database.init_db()
+        rebuilt = query("SELECT s.name, m.name FROM studios s JOIN members m ON m.studio_id = s.id"), query("SELECT seq FROM sqlite_sequence WHERE name = 'studios'")
+        check("참조되는 테이블을 다시 만드는 마이그레이션 뒤에도 참조 행과 AUTOINCREMENT 번호가 남는다",
+              rebuilt == ([("옛 스튜디오", "옛 회원")], [(2,)]), rebuilt)
+
         os.remove(second)
         baseline_db("versions.db")
         refused = []
@@ -1301,6 +1380,11 @@ def backup_restore_check():
         copy = os.path.join(folder, files[-1])
         mode = os.stat(copy).st_mode & 0o777
         query("UPDATE studios SET name = '바뀐 뒤'")
+        holder = database.get_conn()
+        holder.execute("BEGIN IMMEDIATE")
+        code, out = run_manage("restore", copy, "--yes")
+        holder.close()
+        busy = code, "쓰는 중" in out, names(), os.path.exists(database.DB_PATH + ".before-restore")
         dry = run_manage("restore", copy)[0], names()
         done = run_manage("restore", copy, "--yes")[0], names(), query("PRAGMA journal_mode")
         undone = run_manage("restore", database.DB_PATH + ".before-restore", "--yes")[0], names()
@@ -1310,10 +1394,79 @@ def backup_restore_check():
         rejected = run_manage("restore", broken, "--yes")[0], names()
         check("백업(0600, --keep만큼만 남김) → 변경 → 복원하면 백업 시점, --yes 없이는 그대로, 복원 전 DB로 되돌릴 수 있고 깨진 파일은 거부",
               made == 0 and len(files) == 2 and files[0] == "goyo-20000102-000000.db" and mode == 0o600 and dry == (0, ["바뀐 뒤"])
-              and done == (0, ["백업 시점"], [("wal",)]) and undone == (0, ["바뀐 뒤"]) and rejected == (1, ["바뀐 뒤"]),
-              (made, files, oct(mode), dry, done, undone, rejected))
+              and done == (0, ["백업 시점"], [("wal",)]) and undone == (0, ["바뀐 뒤"]) and rejected == (1, ["바뀐 뒤"])
+              and busy == (1, True, ["바뀐 뒤"], False),
+              (made, files, oct(mode), dry, done, undone, rejected, busy))
     finally:
         database.DB_PATH = scenario_db
+
+
+def backup_guard_check():
+    scenario_db, real_dir = database.DB_PATH, database.MIGRATIONS_DIR
+    try:
+        folder = os.path.join(TMP_DIR, "guarded")
+        database.DB_PATH = os.path.join(TMP_DIR, "missing.db")
+        missing = run_manage("backup", folder)[0], os.path.exists(database.DB_PATH), os.path.exists(folder)
+        open(database.DB_PATH, "w").close()
+        empty = run_manage("backup", folder)[0], os.path.exists(folder)
+        database.init_db()
+        os.makedirs(folder, exist_ok=True)
+        open(os.path.join(folder, "goyo-manual.db"), "w").close()
+        open(os.path.join(folder, "goyo-20000101-000000.db"), "w").close()
+        code, out = run_manage("backup", folder, "--keep", "1")
+        made = out.split(": ", 1)[-1].strip()
+        check("DB가 없거나 비어 있으면 backup은 아무것도 만들지 않고 실패하고, 정리는 goyo-날짜-시각.db만 지운다",
+              missing == (1, False, False) and empty == (1, False) and code == 0
+              and sorted(os.listdir(folder)) == sorted(["goyo-manual.db", os.path.basename(made)]),
+              (missing, empty, code, os.listdir(folder)))
+
+        fake = os.path.join(TMP_DIR, "restore-migrations")
+        os.mkdir(fake)
+        shutil.copy(database.load_migrations()[0], fake)
+        database.MIGRATIONS_DIR = fake
+        second = os.path.join(fake, "0002_fake.sql")
+
+        def write_second(sql):
+            with open(second, "w", encoding="utf-8") as f:
+                f.write(sql)
+
+        baseline_db("old.db")
+        old = database.DB_PATH
+        other = os.path.join(TMP_DIR, "other.db")
+        conn = sqlite3.connect(other)
+        conn.executescript("CREATE TABLE notes (body TEXT); PRAGMA user_version = 1;")
+        conn.close()
+        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
+        database.DB_PATH = os.path.join(TMP_DIR, "current.db")
+        database.init_db()
+        query("INSERT INTO studios (code, name) VALUES ('now', '지금 것')")
+        before = database.DB_PATH + ".before-restore"
+
+        def state(path):
+            conn = sqlite3.connect(path)
+            found = [r[0] for r in conn.execute("SELECT name FROM studios")], conn.execute("PRAGMA user_version").fetchone()[0]
+            conn.close()
+            return found
+
+        foreign = run_manage("restore", other, "--yes")[0], state(database.DB_PATH), os.path.exists(before)
+        write_second("SELECT * FROM no_such_table;")
+        failed = []
+        for _ in range(2):
+            code, out = run_manage("restore", old, "--yes")
+            failed.append((code, "no_such_table" in out, state(database.DB_PATH), state(before)))
+        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
+        upgraded = run_manage("restore", old, "--yes")[0], state(database.DB_PATH), state(before)
+        current = (["지금 것"], 2)
+        check("고요 DB가 아닌 파일은 복원 거부, 복원 뒤 마이그레이션이 실패하면 복원 전으로 되돌리고 .before-restore도 보존(반복해도 같음), 옛 버전 파일은 올려서 복원",
+              foreign == (1, current, False) and failed == [(1, True, current, current)] * 2 and upgraded == (0, (["옛 스튜디오"], 2), current),
+              (foreign, failed, upgraded))
+
+        database.DB_PATH = os.path.join(TMP_DIR, "nothing.db")
+        write_second("SELECT * FROM no_such_table;")
+        code = run_manage("restore", old, "--yes")[0]
+        check("DB가 없던 자리에 복원하다 실패하면 만들어진 DB를 남기지 않는다", code == 1 and not os.path.exists(database.DB_PATH), code)
+    finally:
+        database.DB_PATH, database.MIGRATIONS_DIR = scenario_db, real_dir
 
 
 def wal_purge_check():
@@ -1341,13 +1494,28 @@ def wal_purge_check():
         holder.close()
         check("WAL 모드이고 purge 뒤에는 지운 값이 DB 파일과 -wal 파일 어디에도 남지 않는다",
               mode == "wal" and any(before) and code == 0 and after == [False, False], (mode, before, code, after))
+
+        wal = database.DB_PATH + "-wal"
+        holder = database.get_conn()
+        holder.execute("SELECT COUNT(*) FROM studios").fetchone()
+        query("INSERT INTO studios (code, name) VALUES ('doomed', '삭제될 곳')")
+        size = os.path.getsize(wal)
+        deleted = run_manage("delete-studio", "doomed", "--yes")[0], os.path.getsize(wal)
+        check("delete-studio 뒤에도 WAL 파일이 비워진다", size > 0 and deleted == (0, 0), (size, deleted))
+
+        holder.execute("BEGIN")
+        holder.execute("SELECT COUNT(*) FROM studios").fetchone()
+        query("UPDATE studios SET name = '읽는 중에 바뀜'")
+        code, out = run_manage("purge")
+        holder.close()
+        check("읽는 연결 때문에 WAL을 못 비우면 purge는 알리고 종료 코드 1", code == 1 and "WAL 파일을 비우지 못했어요" in out, (code, out))
     finally:
         database.DB_PATH = scenario_db
 
 
 def run_manage(*argv):
     out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = manage.main(list(argv))
     return code, out.getvalue()
 
@@ -1982,8 +2150,10 @@ def main():
     decision_guard_check()
     delete_studio_check()
     production_check()
+    frozen_migration_check()
     migration_checks()
     backup_restore_check()
+    backup_guard_check()
     wal_purge_check()
 
     failed = RESULTS.count(False)
