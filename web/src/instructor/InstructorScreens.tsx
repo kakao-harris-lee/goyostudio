@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, onAuthRequired } from '../lib/api';
 import { isoDate, shiftedMonth, thisMonth } from '../lib/format';
 import { navigate, readRoute, type AdminTab } from '../lib/route';
@@ -15,9 +15,12 @@ import { forgetClassDraft } from './ClassWizard';
 import { History } from './History';
 import { forgetKept, keep } from './kept';
 import { Members } from './Members';
+import { Messages } from './Messages';
 import type { Notice } from './NoticeBanner';
 import { Schedule } from './Schedule';
-import { closeToasts, openToastScope, useInstructorToast } from './toasts';
+import { Settings } from './Settings';
+import { SetupWizard } from './SettingsWizard';
+import { closeToasts, newToastScope, openToasts, ToastScopeContext, useInstructorToast } from './toasts';
 
 const STUDIO_STATUS_NOTES = {
   PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
@@ -55,12 +58,12 @@ type Props = {
 };
 
 export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLoggedOut }: Props) {
-  const [toasts] = useState(openToastScope);
+  const [toasts] = useState(newToastScope);
   useEffect(() => {
-    toasts.isOpen = true;
+    openToasts(toasts);
     return () => closeToasts(toasts);
   }, [toasts]);
-  const { showError } = useInstructorToast();
+  const { showError } = useInstructorToast(toasts);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [schedule, setSchedule] = useState<{ month: string; sessions: ScheduleSession[] }>(() => ({
@@ -178,69 +181,75 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   const note = dashboard && STUDIO_STATUS_NOTES[dashboard.studio.status];
 
   return (
-    <VStack gap={4}>
-      {note && <Banner status="info" title={note} />}
-      {loadFailed ? (
-        <EmptyState
-          title="불러오지 못했어요"
-          actions={
-            <Button
-              label="다시 시도"
-              variant="primary"
-              size="lg"
-              onClick={() => {
-                setLoadFailed(false);
-                loadDashboard();
-                if (tab === 'schedule') loadSchedule();
-              }}
-            />
-          }
-        />
-      ) : !dashboard ? (
-        <Text color="secondary" justify="center">
-          불러오는 중...
-        </Text>
-      ) : (
-        // key가 없으면 한 탭의 화면 오류가 다른 탭에도 남는다
-        <LoadBoundary key={tab}>
-          {tab === 'care' ? (
-            <Care
-              dashboard={dashboard}
-              roster={roster}
-              onShiftRoster={(step) => shiftRoster(dashboard.today, step)}
-              notice={notice}
-              onNotice={showNotice}
-              reload={loadDashboard}
-              onTab={onTab}
-            />
-          ) : tab === 'members' ? (
-            <Members
-              dashboard={dashboard}
-              notice={notice}
-              onNotice={showNotice}
-              reload={loadDashboard}
-              onMessage={(memberId) => {
-                keep('message:to', memberId);
-                onTab('message');
-              }}
-            />
-          ) : tab === 'history' ? (
-            <History dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
-          ) : tab === 'schedule' ? (
-            <Schedule dashboard={dashboard} schedule={schedule} onShiftMonth={shiftMonth} reload={reload} />
-          ) : (
-            <EmptyState title="준비 중인 화면이에요" />
-          )}
-        </LoadBoundary>
-      )}
-      {/* 조회가 계속 실패해도 로그아웃은 할 수 있어야 한다 */}
-      {tab === 'settings' && !studio.is_demo && <Logout code={studio.code} onLoggedOut={onLoggedOut} />}
-    </VStack>
+    <ToastScopeContext value={toasts}>
+      <VStack gap={4}>
+        {note && <Banner status="info" title={note} />}
+        {loadFailed ? (
+          <EmptyState
+            title="불러오지 못했어요"
+            actions={
+              <Button
+                label="다시 시도"
+                variant="primary"
+                size="lg"
+                onClick={() => {
+                  setLoadFailed(false);
+                  loadDashboard();
+                  if (tab === 'schedule') loadSchedule();
+                }}
+              />
+            }
+          />
+        ) : !dashboard ? (
+          <Text color="secondary" justify="center">
+            불러오는 중...
+          </Text>
+        ) : (
+          // key가 없으면 한 탭의 화면 오류가 다른 탭에도 남는다
+          <LoadBoundary key={tab}>
+            {tab === 'care' ? (
+              <Care
+                dashboard={dashboard}
+                roster={roster}
+                onShiftRoster={(step) => shiftRoster(dashboard.today, step)}
+                notice={notice}
+                onNotice={showNotice}
+                reload={loadDashboard}
+                onTab={onTab}
+              />
+            ) : tab === 'members' ? (
+              <Members
+                dashboard={dashboard}
+                notice={notice}
+                onNotice={showNotice}
+                reload={loadDashboard}
+                onMessage={(memberId) => {
+                  keep('message:to', memberId);
+                  onTab('message');
+                }}
+              />
+            ) : tab === 'history' ? (
+              <History dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
+            ) : tab === 'schedule' ? (
+              <Schedule dashboard={dashboard} schedule={schedule} onShiftMonth={shiftMonth} reload={reload} />
+            ) : tab === 'message' ? (
+              <Messages dashboard={dashboard} reload={loadDashboard} />
+            ) : (
+              <Settings dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
+            )}
+          </LoadBoundary>
+        )}
+        {dashboard && <SetupWizard dashboard={dashboard} reload={loadDashboard} />}
+        {/* 조회가 계속 실패해도 로그아웃은 할 수 있어야 한다 */}
+        {tab === 'settings' && !studio.is_demo && <Logout code={studio.code} onLoggedOut={onLoggedOut} />}
+      </VStack>
+    </ToastScopeContext>
   );
 }
 
 function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: string) => void }) {
   const { showError } = useInstructorToast();
+  const toasts = useContext(ToastScopeContext);
   const [busy, run] = useBusy(`logout:${code}`);
   return (
     <Button
@@ -257,7 +266,7 @@ function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: strin
           }
           forgetClassDraft();
           forgetCareView();
-          closeToasts();
+          closeToasts(toasts);
           if (readRoute().studio !== code) return;
           navigate({ mode: 'qr' });
           onLoggedOut(code);

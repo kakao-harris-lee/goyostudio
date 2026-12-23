@@ -43,7 +43,10 @@ const DECISIONS = {
 };
 const REJECT_REASONS = ['정원 마감', '일정 불가', '다른 시간 제안'];
 
-const trialVars = (t: DashboardTrial) => ({
+export const isActiveTrial = (t: DashboardTrial) =>
+  ['REQUESTED', 'CONFIRMED', 'ATTENDED'].includes(t.status) || t.payment_status === 'REFUND_NEEDED';
+
+export const trialVars = (t: DashboardTrial) => ({
   name: t.name,
   target_date: t.target_date,
   start_time: t.start_time,
@@ -82,6 +85,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
     (t.status === 'REQUESTED' || t.status === 'CONFIRMED') &&
     [...(cls?.closed_dates || '').split(','), ...dashboard.studio.closed_dates.split(',')].includes(t.target_date);
   const main = closedDay ? 'secondary' : 'primary';
+  const smsLabel = ended ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자';
   const [payLabel, payColor] = PAY_TOKENS[t.payment_status];
   const sms = (message: string) => send('SMS', message, { phone: t.phone });
 
@@ -160,12 +164,15 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
             </HStack>
             <HStack gap={2} wrap="wrap">
               <Button
-                label="거절 확정"
+                label={`${t.name} 거절 확정`}
                 variant="destructive"
                 isLoading={deciding}
-                onClick={() => decide('REJECTED', rejectReason)}
-              />
-              <Button label="취소" variant="ghost" onClick={() => setRejectReason(undefined)} />
+                onClick={() => decide('REJECTED', rejectReason)}>
+거절 확정
+</Button>
+              <Button label={`${t.name} 취소`} variant="ghost" onClick={() => setRejectReason(undefined)}>
+취소
+</Button>
             </HStack>
           </VStack>
         ) : (
@@ -173,34 +180,46 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
             {t.status === 'REQUESTED' && (
               <>
                 <Button
-                  label="수락 · 확정"
+                  label={`${t.name} 수락 · 확정`}
                   variant={main}
                   isLoading={deciding}
-                  onClick={() => decide('CONFIRMED', '입금 확인')}
-                />
-                <Button label="거절" onClick={() => setRejectReason(REJECT_REASONS[0])} />
+                  onClick={() => decide('CONFIRMED', '입금 확인')}>
+수락 · 확정
+</Button>
+                <Button label={`${t.name} 거절`} onClick={() => setRejectReason(REJECT_REASONS[0])}>
+거절
+</Button>
               </>
             )}
             {t.status === 'CONFIRMED' && (
               <>
-                <Button label="출석 완료" variant={main} isLoading={deciding} onClick={() => decide('ATTENDED', '')} />
-                <Button label="노쇼" isDisabled={deciding} onClick={() => decide('NO_SHOW', '노쇼')} />
+                <Button label={`${t.name} 출석 완료`} variant={main} isLoading={deciding} onClick={() => decide('ATTENDED', '')}>
+출석 완료
+</Button>
+                <Button label={`${t.name} 노쇼`} isDisabled={deciding} onClick={() => decide('NO_SHOW', '노쇼')}>
+노쇼
+</Button>
                 <Button
-                  label="노쇼 문자"
+                  label={`${t.name} 노쇼 문자`}
                   variant="ghost"
-                  onClick={() => sms(renderTpl(dashboard, 'TRIAL_NOSHOW', 'soft', trialVars(t)))}
-                />
+                  onClick={() => sms(renderTpl(dashboard, 'TRIAL_NOSHOW', 'soft', trialVars(t)))}>
+노쇼 문자
+</Button>
               </>
             )}
             {t.status === 'ATTENDED' && (
               <>
-                <Button label="본 등록 전환" variant="primary" onClick={onConvert} />
-                <Button label="목록에서 내리기" isLoading={closing} onClick={() => setConfirming(true)} />
+                <Button label={`${t.name} 본 등록 전환`} variant="primary" onClick={onConvert}>
+본 등록 전환
+</Button>
+                <Button label={`${t.name} 목록에서 내리기`} isLoading={closing} onClick={() => setConfirming(true)}>
+목록에서 내리기
+</Button>
               </>
             )}
             {closedDay && (
               <Button
-                label="휴강 안내 문자"
+                label={`${t.name} 휴강 안내 문자`}
                 variant="primary"
                 onClick={() =>
                   sms(
@@ -209,12 +228,13 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                       class_title: t.class_title,
                     }),
                   )
-                }
-              />
+                }>
+휴강 안내 문자
+</Button>
             )}
             {t.payment_status === 'REFUND_NEEDED' && (
               <Button
-                label="환불 완료"
+                label={`${t.name} 환불 완료`}
                 variant={t.status === 'ATTENDED' ? 'secondary' : 'primary'}
                 isLoading={refunding}
                 onClick={() =>
@@ -225,15 +245,16 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
                       await reload();
                     });
                   })
-                }
-              />
+                }>
+환불 완료
+</Button>
             )}
-            <Button
-              label={ended ? '환불 문자' : t.status === 'ATTENDED' ? '전환 문자' : '확정 문자'}
-              variant="ghost"
-              onClick={() => sms(preview)}
-            />
-            <Button label="복사" variant="ghost" onClick={() => copy(preview)} />
+            <Button label={`${t.name} ${smsLabel}`} variant="ghost" onClick={() => sms(preview)}>
+              {smsLabel}
+            </Button>
+            <Button label={`${t.name} 복사`} variant="ghost" onClick={() => copy(preview)}>
+복사
+</Button>
           </HStack>
         )}
       </VStack>

@@ -1,7 +1,9 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
@@ -37,6 +39,7 @@ type Props = {
 };
 
 export function Members({ dashboard, notice, onNotice, reload, onMessage }: Props) {
+  const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, members } = dashboard;
   const { send, copy } = useShare();
   const [query, setQuery] = useKept('members:query', '');
@@ -54,6 +57,19 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
     (m) =>
       (filter === 'ALL' || memberGroup(m) === filter) &&
       (!q || m.name.toLowerCase().includes(q) || m.phone_last4.includes(q)),
+  );
+
+  const row = (m: InstructorMember) => (
+    <MemberRow
+      key={m.id}
+      dashboard={dashboard}
+      member={m}
+      reload={reload}
+      onPass={(kind) => passModal.open({ kind, member: m })}
+      onCancel={() => setCancelling(m)}
+      onEdit={() => memberWizard.open(m)}
+      onMessage={() => onMessage(m.id)}
+    />
   );
 
   return (
@@ -97,23 +113,20 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
           )}
         </HStack>
       </VStack>
-      {list.length > 0 && (
-        <Card padding={1}>
-          <List hasDividers>
-            {list.map((m) => (
-              <MemberRow
-                key={m.id}
-                dashboard={dashboard}
-                member={m}
-                reload={reload}
-                onPass={(kind) => passModal.open({ kind, member: m })}
-                onCancel={() => setCancelling(m)}
-                onEdit={() => memberWizard.open(m)}
-                onMessage={() => onMessage(m.id)}
-              />
-            ))}
-          </List>
-        </Card>
+      {isWide ? (
+        <Grid columns={2} gap={3} align="start">
+          {list.map((m) => (
+            <Card key={m.id} padding={1}>
+              <List>{row(m)}</List>
+            </Card>
+          ))}
+        </Grid>
+      ) : (
+        list.length > 0 && (
+          <Card padding={1}>
+            <List hasDividers>{list.map(row)}</List>
+          </Card>
+        )
       )}
       {showQr && <QrPoster studio={studio} mode="register" onClose={() => setShowQr(false)} />}
       {cancelling && (
@@ -244,27 +257,44 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
             </VStack>
             <HStack gap={1} wrap="wrap">
               {isPending ? (
-                <Button label="승인" variant="primary" onClick={() => onPass('REGISTER')} />
+                <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
+승인
+</Button>
               ) : isCancelled ? (
                 <>
                   <Button
-                    label="복원"
+                    label={`${m.name} 복원`}
                     variant="primary"
                     isLoading={restoreBusy}
-                    onClick={() => setConfirming('restore')}
-                  />
-                  <Button label="+연장" onClick={() => onPass('EXTEND')} />
+                    onClick={() => setConfirming('restore')}>
+복원
+</Button>
+                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
++연장
+</Button>
                 </>
               ) : (
                 <>
-                  <Button label="+연장" onClick={() => onPass('EXTEND')} />
-                  <Button label={paused ? '홀딩 해제' : '홀딩'} isLoading={holdBusy} onClick={toggleHold} />
-                  <Button label="수강권 취소" onClick={onCancel} />
+                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
++연장
+</Button>
+                  <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
+                    {paused ? '홀딩 해제' : '홀딩'}
+                  </Button>
+                  <Button label={`${m.name} 수강권 취소`} onClick={onCancel}>
+수강권 취소
+</Button>
                 </>
               )}
-              <Button label="수정" variant="ghost" onClick={onEdit} />
-              <Button label="메시지" variant="ghost" onClick={onMessage} />
-              <Button label="삭제" variant="ghost" isLoading={deleteBusy} onClick={() => setConfirming('delete')} />
+              <Button label={`${m.name} 수정`} variant="ghost" onClick={onEdit}>
+수정
+</Button>
+              <Button label={`${m.name} 메시지`} variant="ghost" onClick={onMessage}>
+메시지
+</Button>
+              <Button label={`${m.name} 삭제`} variant="ghost" isLoading={deleteBusy} onClick={() => setConfirming('delete')}>
+삭제
+</Button>
             </HStack>
           </VStack>
         }

@@ -54,6 +54,8 @@ export function InstructorFrame({ studioName, tab, onTab, children }: Props) {
                 <BrandButton studioName={studioName} />
                 <Button
                   label="설정"
+                  // 긴 스튜디오 이름이 이 버튼을 눌러 글자가 잘리지 않게 한다
+                  style={{ flexShrink: 0 }}
                   variant={tab === 'settings' ? 'secondary' : 'ghost'}
                   onClick={() => onTab('settings')}
                 />

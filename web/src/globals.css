@@ -7,3 +7,19 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+
+/* 대화상자를 열어도 뒤의 화면이 문서에 남아 있어, 인쇄에서는 QR 포스터만 남긴다 */
+@media print {
+  body:has(.qr-poster) * {
+    visibility: hidden;
+  }
+
+  body .qr-poster,
+  body .qr-poster * {
+    visibility: visible;
+  }
+
+  .qr-poster button {
+    display: none;
+  }
+}

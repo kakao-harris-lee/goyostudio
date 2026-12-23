@@ -12,11 +12,12 @@ const VERIFY_CHANNELS = [
   ['etc', '그 밖의 홈페이지', '홈페이지', 'https://로 시작하는 주소예요.'],
 ] as const;
 
-const linkCheck = (v: string) =>
+export const linkCheck = (v: string) =>
   /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v) && v.length <= 300 ? '' : 'https://로 시작하는 주소를 300자 이내로 입력해 주세요.';
 
 export const createStudioFlow = (onCreated: (studio: Studio) => void): Flow => ({
   key: 'create',
+  title: '스튜디오 만들기',
   draft: { name: '', code: '', owner_email: '', password: '', password2: '', owner_phone: '', verify_kinds: '' },
   noSummary: true,
   submitLabel: '스튜디오 만들기',

@@ -99,6 +99,7 @@ export function classFlow(editing: ClassRow | undefined, onSaved: (message: stri
   if (editing) {
     return {
       key: `class:${editing.id}`,
+      title: '수업 수정',
       draft: { ...editing, repeat: !editing.one_off_date },
       submitLabel: '저장',
       startAt: '_summary',
@@ -124,6 +125,7 @@ export function classFlow(editing: ClassRow | undefined, onSaved: (message: stri
   }
   return {
     key: 'class',
+    title: '수업 개설',
     draft: { weekdays: '1,3,5' },
     steps: CLASS_STEPS,
     submitLabel: '수업 추가',

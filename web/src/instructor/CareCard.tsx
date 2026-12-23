@@ -26,7 +26,9 @@ export function CareCard({ dashboard, member: m, reload, onExtend }: Props) {
   });
   const contact = (channel: 'SMS' | 'SHARE' | 'COPY') =>
     run(async () => {
-      if (await send(channel, message, { phone: m.phone, memberId: m.id, reason: m.status.state })) await reload();
+      // 공유 창을 닫아도 연락 기록은 남았으므로 결과와 상관없이 다시 읽는다
+      await send(channel, message, { phone: m.phone, memberId: m.id, reason: m.status.state });
+      await reload();
     });
 
   return (
@@ -53,10 +55,18 @@ export function CareCard({ dashboard, member: m, reload, onExtend }: Props) {
         </HStack>
         <MessageBox message={message} />
         <HStack gap={2} wrap="wrap">
-          <Button label="문자" variant={m.contacted_today ? 'secondary' : 'primary'} onClick={() => contact('SMS')} />
-          <Button label="카톡 공유" onClick={() => contact('SHARE')} />
-          <Button label="복사" variant="ghost" onClick={() => contact('COPY')} />
-          <Button label="+연장" variant="ghost" onClick={onExtend} />
+          <Button label={`${m.name} 문자`} variant={m.contacted_today ? 'secondary' : 'primary'} onClick={() => contact('SMS')}>
+문자
+</Button>
+          <Button label={`${m.name} 카톡 공유`} onClick={() => contact('SHARE')}>
+카톡 공유
+</Button>
+          <Button label={`${m.name} 복사`} variant="ghost" onClick={() => contact('COPY')}>
+복사
+</Button>
+          <Button label={`${m.name} +연장`} variant="ghost" onClick={onExtend}>
++연장
+</Button>
         </HStack>
       </VStack>
     </Card>

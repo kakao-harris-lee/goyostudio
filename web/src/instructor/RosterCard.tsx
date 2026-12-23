@@ -94,7 +94,9 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
               <FoldRow
                 label={`${k.start_time} ${k.title}`}
                 description={`출석 ${k.attendees.length}명${k.trials.length ? ` · 체험 ${k.trials.length}명` : ''}`}
-                endContent={<Button label="＋ 출석 추가" onClick={() => setAdding(k.id)} />}
+                endContent={<Button label={`${k.start_time} ${k.title} ＋ 출석 추가`} onClick={() => setAdding(k.id)}>
+                    ＋ 출석 추가
+                  </Button>}
                 isOpen={openKeys.includes(k.id)}
                 onToggle={() => toggle(k.id)}
               >
@@ -193,7 +195,9 @@ function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
         endContent={
           <HStack gap={2} align="center">
             {x.check_status !== 'NORMAL' && <Token label={label} color={color} />}
-            <Button label="취소" variant="ghost" isLoading={busy} onClick={() => setConfirming(true)} />
+            <Button label={`${x.name} 취소`} variant="ghost" isLoading={busy} onClick={() => setConfirming(true)}>
+취소
+</Button>
           </HStack>
         }
       />

@@ -149,6 +149,15 @@ export type DashboardStudio = Studio & {
   msg_soft: string;
   msg_plain: string;
   grace_days: number;
+  remind_days: number;
+  remind_count: number;
+  owner_email: string;
+  intro_tagline: string;
+  intro_studio: string;
+  intro_instructor: string;
+  link_instagram: string;
+  link_kakao: string;
+  link_map: string;
 };
 
 export type ClassRow = {
@@ -165,7 +174,15 @@ export type ClassRow = {
   is_active: number;
 };
 
-export type MessageTemplate = { code: string; tone: string; body: string };
+export type MessageTemplate = {
+  id: number;
+  code: string;
+  title: string;
+  tone: string;
+  body: string;
+  is_custom: number;
+  is_builtin: number;
+};
 
 export type PassType = 'BOTH' | 'WEEKLY' | 'PERIOD';
 
@@ -200,6 +217,7 @@ export type DashboardProduct = {
   title: string;
   pass_type: PassType;
   total_count: number | null;
+  weekly_limit: number | null;
   days: number;
   price: number;
   is_active: number;

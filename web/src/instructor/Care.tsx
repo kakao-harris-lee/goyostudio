@@ -25,7 +25,7 @@ import { QrPoster } from './QrPoster';
 import { RenewalCard } from './RenewalCard';
 import { RosterCard } from './RosterCard';
 import { useInstructorToast } from './toasts';
-import { TrialCard } from './TrialCard';
+import { isActiveTrial, TrialCard } from './TrialCard';
 import { useAction } from './useAction';
 
 type Props = {
@@ -46,9 +46,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
   const memberWizard = useMemberWizard(dashboard, reload);
   const passModal = usePassModal({ dashboard, reload, onNotice });
 
-  const trials = dashboard.trial_bookings.filter(
-    (t) => ['REQUESTED', 'CONFIRMED', 'ATTENDED'].includes(t.status) || t.payment_status === 'REFUND_NEEDED',
-  );
+  const trials = dashboard.trial_bookings.filter(isActiveTrial);
   const paidPending = pending_list.filter((m) => m.register_paid_at).length;
   const openQr = () => {
     storeSet(studioKey('goyo_qr_opened', studio.code), true);
@@ -259,7 +257,9 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
           오늘 홀딩 중에 출석을 시도했어요.
         </Text>
         <HStack>
-          <Button label="홀딩 해제" variant="primary" isLoading={busy} onClick={resume} />
+          <Button label={`${m.name} 홀딩 해제`} variant="primary" isLoading={busy} onClick={resume}>
+홀딩 해제
+</Button>
         </HStack>
       </VStack>
     </Card>
@@ -293,7 +293,9 @@ function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
           {dueIso < dashboard.today && <Token label="기한 지남" color="red" />}
         </HStack>
         <HStack>
-          <Button label="발급 완료" variant="primary" isLoading={busy} onClick={() => setConfirming(true)} />
+          <Button label={`${c.member_name} 발급 완료`} variant="primary" isLoading={busy} onClick={() => setConfirming(true)}>
+발급 완료
+</Button>
         </HStack>
       </VStack>
       <AlertDialog

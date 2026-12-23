@@ -1,0 +1,290 @@
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { CheckboxListItem } from '@astryxdesign/core/CheckboxList';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Heading } from '@astryxdesign/core/Heading';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { HStack } from '@astryxdesign/core/HStack';
+import { List } from '@astryxdesign/core/List';
+import { StackItem } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { Token } from '@astryxdesign/core/Token';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { fmtPhone } from '../lib/format';
+import { fillTpl } from '../lib/templates';
+import type { Dashboard } from '../lib/types';
+import { useBusy } from '../lib/useBusy';
+import { keep, readKept, useKept } from './kept';
+import { MessageBox } from './MessageBox';
+import { TemplateManager, ToneToggle, VarChips } from './TemplateManager';
+import { isActiveTrial, trialVars } from './TrialCard';
+import { useShare } from './useShare';
+
+const FILTERS = [
+  ['ALL', '전체'],
+  ['EXPIRING', '만료 임박'],
+  ['OVERDUE', '만료 후'],
+  ['TRIAL', '체험 신청자'],
+] as const;
+
+type Filter = (typeof FILTERS)[number][0];
+
+type Row = {
+  key: string;
+  kind: string;
+  name: string;
+  phone: string;
+  sub: string;
+  memberId?: number;
+  vars: Record<string, string>;
+};
+
+const messageRows = (dashboard: Dashboard): Row[] => [
+  ...dashboard.members.map((m) => ({
+    key: `m_${m.id}`,
+    kind: m.status.state,
+    name: m.name,
+    phone: m.phone,
+    sub: `${m.status.label} · 잔여 ${m.status.remain_text} · 만료 ${m.status.end_date || '-'}`,
+    memberId: m.id,
+    vars: { name: m.name, remain: m.status.remain_text, end_date: m.status.end_date, status_label: m.status.label },
+  })),
+  ...dashboard.trial_bookings.filter(isActiveTrial).map((t) => ({
+    key: `t_${t.id}`,
+    kind: 'TRIAL',
+    name: t.name,
+    phone: t.phone,
+    sub: `체험 ${t.target_date} ${t.start_time}`,
+    vars: trialVars(t),
+  })),
+];
+
+export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: () => Promise<void> }) {
+  const [tone, setTone] = useKept('message:tone', 'soft');
+  const [templateId, setTemplateId] = useKept<number | null>('message:template', null);
+  const [body, setBody] = useKept('message:body', '');
+  const [filter, setFilter] = useKept<Filter>('message:filter', 'ALL');
+  const [query, setQuery] = useKept('message:query', '');
+  const [selected, setSelected] = useKept<string[]>('message:selected', []);
+  // "보냄"은 다른 탭에 다녀오면 지워져야 해서 kept에 두지 않는다
+  const [sent, setSent] = useState<string[]>([]);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
+
+  useLayoutEffect(() => {
+    const to = readKept<number>('message:to');
+    if (to === undefined) return;
+    keep('message:to', undefined);
+    setSelected([`m_${to}`]);
+    setFilter('ALL');
+    setQuery('');
+  }, []);
+
+  const rows = messageRows(dashboard);
+  const q = query.trim().toLowerCase();
+  const visible = rows.filter(
+    (r) =>
+      (filter === 'ALL' || r.kind === filter) &&
+      (!q || r.name.toLowerCase().includes(q) || r.phone.replace(/\D/g, '').slice(-4).includes(q)),
+  );
+  const chosen = rows.filter((r) => selected.includes(r.key));
+  const select = (keys: string[], on: boolean) =>
+    setSelected(on ? [...new Set([...selected, ...keys])] : selected.filter((k) => !keys.includes(k)));
+  const write = (next: string) => {
+    setBody(next);
+    setSent([]);
+  };
+
+  return (
+    <VStack gap={4}>
+      <Heading level={1}>메시지 보내기</Heading>
+      <Grid columns={columns} gap={3} align="start">
+        <Card>
+          <VStack gap={2}>
+            <Text weight="bold">① 템플릿 고르기</Text>
+            <ToneToggle tone={tone} onTone={setTone} />
+            <HStack gap={2} wrap="wrap">
+              {dashboard.templates
+                .filter((t) => t.tone === tone && t.code !== 'RENEWAL_REJECT')
+                .map((t) => (
+                  <ToggleButton
+                    key={t.id}
+                    label={t.title}
+                    isPressed={templateId === t.id}
+                    onPressedChange={() => {
+                      setTemplateId(t.id);
+                      write(t.body);
+                    }}
+                  />
+                ))}
+            </HStack>
+            <Text type="supporting" color="secondary">
+              보낼 내용 (이번 발송에만 적용돼요)
+            </Text>
+            <VarChips textarea={textarea} onInsert={write} />
+            <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
+          </VStack>
+        </Card>
+        <Card>
+          <VStack gap={2}>
+            <Text weight="bold">② 받는 사람 고르기</Text>
+            <TextInput
+              label="받는 사람 검색"
+              isLabelHidden
+              size="lg"
+              placeholder="이름 또는 번호 뒤 4자리 검색"
+              value={query}
+              onChange={setQuery}
+            />
+            <HStack gap={2} wrap="wrap">
+              {FILTERS.map(([value, label]) => (
+                <ToggleButton
+                  key={value}
+                  label={label}
+                  isPressed={filter === value}
+                  onPressedChange={() => setFilter(value)}
+                />
+              ))}
+            </HStack>
+            <HStack gap={2} justify="between" align="center" wrap="wrap">
+              <Text type="supporting" color="secondary">{`${chosen.length}명 선택`}</Text>
+              <HStack gap={1}>
+                <Button
+                  label="전체 선택"
+                  size="sm"
+                  onClick={() =>
+                    select(
+                      visible.map((r) => r.key),
+                      true,
+                    )
+                  }
+                />
+                <Button
+                  label="선택 해제"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    select(
+                      visible.map((r) => r.key),
+                      false,
+                    )
+                  }
+                />
+              </HStack>
+            </HStack>
+            {visible.length === 0 ? (
+              <Text color="secondary">해당하는 사람이 없어요.</Text>
+            ) : (
+              // key가 바뀌면 다시 만들어져, 거르는 조건을 바꾼 목록이 처음부터 보인다
+              <VStack key={`${filter}:${q}`} isScrollable style={{ maxHeight: 'calc(var(--spacing-12) * 6)' }}>
+                <List hasDividers density="compact">
+                  {visible.map((r) => (
+                    <CheckboxListItem
+                      key={r.key}
+                      label={
+                        <HStack gap={2} align="center" wrap="wrap">
+                          <Text weight="bold">{r.name}</Text>
+                          <Text type="supporting" color="secondary" hasTabularNumbers>
+                            {fmtPhone(r.phone)}
+                          </Text>
+                        </HStack>
+                      }
+                      aria-label={`${r.name} ${fmtPhone(r.phone)}`}
+                      description={
+                        <Text type="supporting" color="secondary">
+                          {r.sub}
+                        </Text>
+                      }
+                      isChecked={selected.includes(r.key)}
+                      onCheck={(on) => select([r.key], on)}
+                    />
+                  ))}
+                </List>
+              </VStack>
+            )}
+          </VStack>
+        </Card>
+      </Grid>
+      <Heading level={2}>③ 보내기</Heading>
+      {!body.trim() || !chosen.length ? (
+        <Card>
+          <Text type="supporting" color="secondary">
+            템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
+          </Text>
+        </Card>
+      ) : (
+        <Grid columns={columns} gap={3} align="start">
+          {chosen.map((r) => (
+            <Preview
+              key={r.key}
+              code={dashboard.studio.code}
+              row={r}
+              message={fillTpl(dashboard, body, r.vars)}
+              isSent={sent.includes(r.key)}
+              onSent={() => setSent((now) => [...now, r.key])}
+              reload={reload}
+            />
+          ))}
+        </Grid>
+      )}
+      <TemplateManager dashboard={dashboard} tone={tone} onTone={setTone} reload={reload} />
+    </VStack>
+  );
+}
+
+type PreviewProps = {
+  code: string;
+  row: Row;
+  message: string;
+  isSent: boolean;
+  onSent: () => void;
+  reload: () => Promise<void>;
+};
+
+function Preview({ code, row, message, isSent, onSent, reload }: PreviewProps) {
+  const { send } = useShare();
+  const [busy, run] = useBusy(`message:${code}:${row.key}`);
+  const missing = [...new Set(message.match(/\{[a-z_]+\}/g) || [])];
+  const deliver = (channel: 'SMS' | 'SHARE' | 'COPY') =>
+    run(async () => {
+      const done = await send(channel, message, { phone: row.phone, memberId: row.memberId, reason: 'MESSAGE' });
+      if (done) onSent();
+      if (row.memberId) await reload();
+    });
+
+  return (
+    <Card>
+      <VStack gap={2}>
+        <HStack gap={2} justify="between" align="center">
+          <StackItem size="fill">
+            <HStack gap={2} align="center" wrap="wrap">
+              <Text weight="bold">{row.name}</Text>
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {fmtPhone(row.phone)}
+              </Text>
+            </HStack>
+          </StackItem>
+          {isSent && <Token label="보냄" color="green" />}
+        </HStack>
+        <MessageBox message={message} />
+        {missing.length > 0 && <Banner status="warning" title={`채워지지 않은 항목: ${missing.join(' ')}`} />}
+        <HStack gap={2} wrap="wrap">
+          <Button label={`${row.name} 문자`} variant="primary" isDisabled={busy} onClick={() => deliver('SMS')}>
+문자
+</Button>
+          <Button label={`${row.name} 카톡 공유`} isDisabled={busy} onClick={() => deliver('SHARE')}>
+카톡 공유
+</Button>
+          <Button label={`${row.name} 복사`} variant="ghost" isDisabled={busy} onClick={() => deliver('COPY')}>
+복사
+</Button>
+        </HStack>
+      </VStack>
+    </Card>
+  );
+}

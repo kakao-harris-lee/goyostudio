@@ -25,6 +25,7 @@ import {
   isEmpty,
   isOptional,
   missingStep,
+  shownValue,
   type Draft,
   type Flow,
   type Progress,
@@ -93,6 +94,7 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
   return (
     <Dialog
       isOpen
+      aria-label={flow.title}
       onOpenChange={(open) => !open && onClose()}
       purpose="form"
       variant={isWide ? 'standard' : 'fullscreen'}
@@ -150,19 +152,10 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
               {steps
                 .filter((s) => !s.hidden && s.kind !== 'password')
                 .map((s) => (
-                  <ListItem
+                  <SummaryRow
                     key={s.key}
-                    // endContent는 줄어들지 않아, 긴 값이 항목 이름을 화면 밖으로 민다
-                    label={
-                      <HStack gap={3} justify="between">
-                        <Text textWrap="nowrap">{s.label}</Text>
-                        <StackItem size="fill">
-                          <Text weight="semibold" maxLines={1} justify="end" display="block">
-                            {isEmpty(draft[s.key]) ? '-' : (s.show?.(draft[s.key]) ?? String(draft[s.key]))}
-                          </Text>
-                        </StackItem>
-                      </HStack>
-                    }
+                    label={s.label!}
+                    value={shownValue(s, draft[s.key])}
                     onClick={() => go(s.key, { fromSummary: true })}
                   />
                 ))}
@@ -175,6 +168,25 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
         )}
       </VStack>
     </Dialog>
+  );
+}
+
+export function SummaryRow({ label, value, onClick }: { label: string; value: string; onClick?: () => void }) {
+  return (
+    <ListItem
+      // endContent는 줄어들지 않아, 긴 값이 항목 이름을 화면 밖으로 민다
+      label={
+        <HStack gap={3} justify="between">
+          <Text textWrap="nowrap">{label}</Text>
+          <StackItem size="fill">
+            <Text weight="semibold" maxLines={1} justify="end" display="block">
+              {value}
+            </Text>
+          </StackItem>
+        </HStack>
+      }
+      onClick={onClick}
+    />
   );
 }
 

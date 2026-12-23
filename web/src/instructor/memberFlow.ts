@@ -10,6 +10,12 @@ const PASS_TYPE_LABELS: Record<PassType, string> = { BOTH: '횟수권', WEEKLY: 
 const endWithinRange = (v: string) =>
   v <= dateAfter(PASS_END_MAX_DAYS) ? '' : '만료일은 오늘 기준 5년 안으로 입력해 주세요.';
 
+// Date는 2027-02-30 같은 없는 날짜를 다음 달로 넘긴다
+const isRealDate = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(iso);
+};
+
 function parsePasted(d: Draft) {
   let rest: string = d.paste;
   const take = (re: RegExp) => {
@@ -27,7 +33,7 @@ function parsePasted(d: Draft) {
     pass_type: weekly ? 'WEEKLY' : count ? 'BOTH' : undefined,
     weekly_limit: weekly ? Number(weekly[1]) : undefined,
     total_count: !weekly && count ? Number(count[1]) : undefined,
-    end_date: end ? end[0] : undefined,
+    end_date: end && isRealDate(end[0]) ? end[0] : undefined,
   });
 }
 
@@ -114,6 +120,7 @@ export function memberFlow(member: InstructorMember | undefined, onSaved: (messa
   if (!member) {
     return {
       key: 'member',
+      title: '회원 등록',
       draft: {},
       steps: newMemberSteps(),
       submitLabel: '회원 등록',
@@ -155,6 +162,7 @@ export function memberFlow(member: InstructorMember | undefined, onSaved: (messa
   };
   return {
     key: `member:${member.id}`,
+    title: `${member.name}님 정보 수정`,
     startAt: '_summary',
     submitLabel: '저장',
     draft: {

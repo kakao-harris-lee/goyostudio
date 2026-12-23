@@ -1,0 +1,253 @@
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Heading } from '@astryxdesign/core/Heading';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { HStack } from '@astryxdesign/core/HStack';
+import { StackItem } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { Token } from '@astryxdesign/core/Token';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { api } from '../lib/api';
+import type { Dashboard, MessageTemplate } from '../lib/types';
+import { useBusy } from '../lib/useBusy';
+import { MessageBox } from './MessageBox';
+import { useInstructorToast } from './toasts';
+import { useAction } from './useAction';
+import { useShare } from './useShare';
+
+const TPL_VARS = [
+  ['{name}', '회원명'],
+  ['{studio}', '스튜디오'],
+  ['{end_date}', '만료일'],
+  ['{remain}', '잔여'],
+  ['{status_label}', '상태'],
+  ['{bank_info}', '계좌'],
+  ['{studio_guide}', '위치·주차'],
+  ['{target_date}', '날짜'],
+  ['{start_time}', '시간'],
+  ['{class_title}', '수업명'],
+  ['{reason}', '사유'],
+  ['{link}', '링크'],
+  ['{pass_link}', '내 수강권 링크'],
+  ['{price}', '체험비'],
+];
+
+type ChipProps = {
+  textarea: RefObject<HTMLTextAreaElement | null>;
+  hasReason?: boolean;
+  onInsert: (value: string) => void;
+};
+
+export function VarChips({ textarea, hasReason, onInsert }: ChipProps) {
+  const insert = (token: string) => {
+    const el = textarea.current!;
+    const { selectionStart: start, selectionEnd: end, value } = el;
+    // 커서는 새 값이 DOM에 들어간 뒤에 옮겨야 한다
+    flushSync(() => onInsert(value.slice(0, start) + token + value.slice(end)));
+    el.focus();
+    el.setSelectionRange(start + token.length, start + token.length);
+  };
+  return (
+    <HStack gap={1} wrap="wrap">
+      {TPL_VARS.filter(([token]) => hasReason || token !== '{reason}').map(([token, label]) => (
+        <Button key={token} label={label} size="sm" onClick={() => insert(token)} />
+      ))}
+    </HStack>
+  );
+}
+
+export function ToneToggle({ tone, onTone }: { tone: string; onTone: (tone: string) => void }) {
+  return (
+    <HStack gap={2}>
+      <ToggleButton label="부드럽게" isPressed={tone === 'soft'} onPressedChange={() => onTone('soft')} />
+      <ToggleButton label="담백하게" isPressed={tone === 'plain'} onPressedChange={() => onTone('plain')} />
+    </HStack>
+  );
+}
+
+type Props = {
+  dashboard: Dashboard;
+  tone: string;
+  onTone: (tone: string) => void;
+  reload: () => Promise<void>;
+};
+
+export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
+  const [editing, setEditing] = useState<number>();
+  const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
+  const { code } = dashboard.studio;
+
+  return (
+    <VStack gap={3}>
+      <Heading level={2}>자주 쓰는 안내 문구 (기본 + 커스텀)</Heading>
+      <ToneToggle tone={tone} onTone={onTone} />
+      <Grid columns={columns} gap={3} align="start">
+        {dashboard.templates
+          .filter((t) => t.tone === tone)
+          .map((t) => (
+            <TemplateCard
+              key={t.id}
+              code={code}
+              template={t}
+              isEditing={editing === t.id}
+              onEdit={(on) => setEditing(on ? t.id : undefined)}
+              reload={reload}
+            />
+          ))}
+        <NewTemplate code={code} tone={tone} reload={reload} />
+      </Grid>
+    </VStack>
+  );
+}
+
+type CardProps = {
+  code: string;
+  template: MessageTemplate;
+  isEditing: boolean;
+  onEdit: (on: boolean) => void;
+  reload: () => Promise<void>;
+};
+
+function TemplateCard({ code, template: t, isEditing, onEdit, reload }: CardProps) {
+  const { copy } = useShare();
+  return (
+    <Card padding={3}>
+      <VStack gap={2}>
+        <HStack gap={2} justify="between" align="start">
+          <StackItem size="fill">
+            <HStack gap={2} align="center" wrap="wrap">
+              <Text weight="bold">{t.title}</Text>
+              {!!t.is_custom && <Token label="수정됨" color="blue" />}
+            </HStack>
+          </StackItem>
+          <HStack gap={1}>
+            <Button label={`${t.title} 복사`} size="sm" variant="ghost" onClick={() => copy(t.body, '문구를 복사했어요.')}>
+              복사
+            </Button>
+            <Button label={`${t.title} ${isEditing ? '닫기' : '편집'}`} size="sm" onClick={() => onEdit(!isEditing)}>
+              {isEditing ? '닫기' : '편집'}
+            </Button>
+          </HStack>
+        </HStack>
+        {isEditing ? (
+          <TemplateEditor code={code} template={t} onClose={() => onEdit(false)} reload={reload} />
+        ) : (
+          <MessageBox message={t.body} />
+        )}
+      </VStack>
+    </Card>
+  );
+}
+
+type EditorProps = { code: string; template: MessageTemplate; onClose: () => void; reload: () => Promise<void> };
+
+function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
+  const { notify } = useInstructorToast();
+  const attempt = useAction();
+  const [busy, run] = useBusy(`template:${code}:${t.id}`);
+  const [title, setTitle] = useState(t.title);
+  const [body, setBody] = useState(t.body);
+  const [confirming, setConfirming] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
+  const change = (path: string, init: RequestInit, done?: string) =>
+    run(async () => {
+      await attempt(async () => {
+        await api(`/api/templates/${t.id}${path}`, init);
+        if (done) notify(done);
+        onClose();
+        await reload();
+      });
+    });
+
+  return (
+    <VStack gap={2}>
+      <TextInput label="문구 이름" value={title} onChange={(value) => setTitle(value.slice(0, 40))} />
+      <Text type="supporting" color="secondary">
+        변수 칩 (탭해서 삽입)
+      </Text>
+      <VarChips textarea={textarea} hasReason={t.code === 'RENEWAL_REJECT'} onInsert={setBody} />
+      <TextArea
+        ref={textarea}
+        label="문구 내용"
+        isLabelHidden
+        rows={4}
+        htmlMaxLength={1000}
+        value={body}
+        onChange={setBody}
+      />
+      <HStack gap={2} wrap="wrap">
+        <Button
+          label="저장"
+          variant="primary"
+          isLoading={busy}
+          onClick={() => change('', { method: 'PUT', body: JSON.stringify({ title, body }) }, '템플릿이 저장됐어요.')}
+        />
+        {t.is_builtin ? (
+          <Button
+            label="기본 복원"
+            isDisabled={busy}
+            onClick={() => change('/reset', { method: 'POST' }, '기본 문구로 복원했어요.')}
+          />
+        ) : (
+          <Button label="삭제" variant="destructive" isDisabled={busy} onClick={() => setConfirming(true)} />
+        )}
+      </HStack>
+      <AlertDialog
+        isOpen={confirming}
+        onOpenChange={() => setConfirming(false)}
+        title="이 사용자 문구를 삭제할까요?"
+        description=""
+        cancelLabel="취소"
+        actionLabel="삭제"
+        onAction={() => {
+          setConfirming(false);
+          change('', { method: 'DELETE' });
+        }}
+      />
+    </VStack>
+  );
+}
+
+function NewTemplate({ code, tone, reload }: { code: string; tone: string; reload: () => Promise<void> }) {
+  const { notify } = useInstructorToast();
+  const attempt = useAction();
+  const [busy, run] = useBusy(`template-new:${code}`);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const add = () =>
+    run(async () => {
+      await attempt(async () => {
+        await api('/api/templates', {
+          method: 'POST',
+          body: JSON.stringify({ title: title.trim(), body: body.trim(), tone }),
+        });
+        setTitle('');
+        setBody('');
+        notify('새 안내 문구가 추가됐어요.');
+        await reload();
+      });
+    });
+  return (
+    <Card>
+      <VStack gap={2}>
+        <Text weight="bold">+ 새 커스텀 문구 추가</Text>
+        <TextInput
+          label="문구 이름"
+          placeholder="예: 1:1 개인레슨 안내"
+          value={title}
+          onChange={(value) => setTitle(value.slice(0, 40))}
+        />
+        <TextArea label="내용" rows={2} htmlMaxLength={1000} placeholder="{name}님, ..." value={body} onChange={setBody} />
+        <Button label="문구 추가" isLoading={busy} onClick={add} />
+      </VStack>
+    </Card>
+  );
+}

@@ -114,7 +114,13 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
   }, [code, month, kind, filter, query, showError]);
   // 보강 인정이 끝났을 때 그사이 고른 달·종류로 다시 읽는다
   const latestLoad = useRef(load);
-  latestLoad.current = load;
+  useEffect(() => {
+    latestLoad.current = load;
+    // 닫힌 화면의 재조회는 401을 받아 수강생 화면에 로그인 안내를 띄운다
+    return () => {
+      latestLoad.current = async () => {};
+    };
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -347,7 +353,11 @@ function LogRow({ code, log, reload }: LogProps) {
       endContent={
         <VStack gap={1} align="end">
           <Token label={label} color={color} />
-          {log.check_status === 'OVERDUE_VISIT' && <Button label="보강 인정" isLoading={busy} onClick={approve} />}
+          {log.check_status === 'OVERDUE_VISIT' && (
+            <Button label={`${log.member_name} 보강 인정`} isLoading={busy} onClick={approve}>
+              보강 인정
+            </Button>
+          )}
         </VStack>
       }
     />

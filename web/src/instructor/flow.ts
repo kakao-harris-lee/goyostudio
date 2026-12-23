@@ -26,6 +26,7 @@ export type Step = {
 
 export type Flow = {
   key: string;
+  title: string;
   steps: Step[];
   draft: Draft;
   submitLabel: string;
@@ -57,6 +58,8 @@ export const startProgress = (flow: Flow): Progress => ({
 });
 
 export const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || Number.isNaN(v);
+
+export const shownValue = (step: Step, v: unknown) => (isEmpty(v) ? '-' : (step.show?.(v) ?? String(v)));
 
 export const isOptional = (step: Step, draft: Draft) =>
   typeof step.optional === 'function' ? step.optional(draft) : !!step.optional;

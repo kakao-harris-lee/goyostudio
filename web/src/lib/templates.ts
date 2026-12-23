@@ -6,7 +6,11 @@ export const studioLink = (mode: 'qr' | 'trial' | 'register' | 'about' | 'pass',
 export function renderTpl(dashboard: Dashboard, code: string, tone: string, vars: Record<string, string>) {
   const { templates, studio } = dashboard;
   const found = templates.find((t) => t.code === code && t.tone === tone) ?? templates.find((t) => t.code === code);
-  const body = found?.body ?? ((tone === 'plain' ? studio.msg_plain : studio.msg_soft) || '');
+  return fillTpl(dashboard, found?.body ?? ((tone === 'plain' ? studio.msg_plain : studio.msg_soft) || ''), vars);
+}
+
+export function fillTpl(dashboard: Dashboard, body: string, vars: Record<string, string>) {
+  const { studio } = dashboard;
   const merged: Record<string, string | undefined> = {
     studio: studio.name,
     bank_info: studio.bank_info,
