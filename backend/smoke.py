@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -16,7 +17,10 @@ from database import now_kst, today_kst
 TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
 database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
 
+SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
 import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
+if SHELL_BASE_URL is not None:
+    os.environ["GOYO_BASE_URL"] = SHELL_BASE_URL
 
 RESULTS = []
 DEMO = "goyo-jeju"
@@ -1588,6 +1592,9 @@ def share_address_check():
     create_studio("share-off", "정지될곳")
     upload(cs, "share-yoga", "PROFILE", b"\xff\xd8\xff\xd9")
     run_manage("suspend", "share-off")
+    create_studio("share-ok", "승인된곳")
+    run_manage("approve", "share-ok")
+    call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x00 줄\u202e\n둘째"})
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     dist = os.path.join(TMP_DIR, "dist")
@@ -1600,8 +1607,15 @@ def share_address_check():
     try:
         pages = [get(f"/share-yoga/{p}") for p in ("", "trial", "register", "about", "pass", "admin")]
         missing = [get(p) for p in ("/no-such-studio/", "/assets/", "/about/trial")]
-        outside = [get(p).status_code for p in ("/ab/", "/Share-Yoga/", "/share-yoga/qr", "/share-yoga/trial/x")]
+        outside = [get(p).status_code for p in ("/ab/", "/share-yoga/qr", "/share-yoga/trial/x", "/API/trial")]
         slash = get("/share-yoga?x=1")
+        canonical = [(r.status_code, r.headers.get("Location")) for r in map(get, (
+            "/share-yoga/trial/?x=%2F", "/share-yoga/admin/", "/SHARE-YOGA/", "/Share-Yoga", "/Share-Yoga/trial?x=1", "/share-yoga?q=%0d%0a"))]
+        raw_query = get("/share-yoga", environ_overrides={"QUERY_STRING": "q=\xff\r\n"})
+        check("끝 슬래시·대문자 코드는 정식 주소로 301(쿼리 보존), UTF-8이 아닌 바이트·줄바꿈 쿼리도 500이 아니다",
+              canonical == [(301, f"/share-yoga/{p}") for p in ("trial?x=%2F", "admin", "", "", "trial?x=1", "?q=%0d%0a")]
+              and (raw_query.status_code, raw_query.headers["Location"]) == (301, "/share-yoga/?q=%FF%0D%0A"),
+              (canonical, raw_query.status_code))
         api_get = get("/api/register")
         check("스튜디오 주소는 index.html(no-cache), 없는 코드는 앱 본문 404, 형식 밖 404, /api/ 응답은 JSON 그대로",
               all(r.status_code == 200 and r.headers["Cache-Control"] == "no-cache" and '<div id="root">' in r.text for r in pages)
@@ -1609,13 +1623,39 @@ def share_address_check():
               and (slash.status_code, slash.headers["Location"]) == (301, "/share-yoga/?x=1") and api_get.status_code == 404 and api_get.is_json,
               ([r.status_code for r in pages], [r.status_code for r in missing], outside, slash.status_code, api_get.status_code))
 
-        trial, admin, passed = pages[1].text, pages[5].text, pages[4].text
+        trial, admin = pages[1].text, pages[5].text
         off = get("/share-off/trial").text
-        check("미리보기 태그: 스튜디오 이름(이스케이프)·프로필 사진, admin·정지 스튜디오는 기본값, admin·pass는 noindex",
+        check("미리보기 태그: 스튜디오 이름(이스케이프)·프로필 사진, admin·정지 스튜디오는 기본값",
               'og:title" content="공유&quot;&gt;&lt;script&gt;x()&lt;/script&gt; · 체험 신청"' in trial and "<script>x()" not in trial
               and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
-              and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off))
-              and "noindex" in admin and "noindex" in passed and "noindex" not in trial, trial)
+              and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
+        check("미리보기 설명에서 제어·방향 전환 문자를 뺀다", 'og:description" content="첫 줄 둘째"' in trial, trial)
+
+        screens = ("", "trial", "register", "about", "pass", "admin")
+        hidden = {path: 'name="robots" content="noindex"' in get(path).text
+                  for path in [f"/{c}/{p}" for c in ("share-ok", "share-yoga", "share-off", "no-such-studio") for p in screens]
+                  + ["/", "/?mode=qr&studio=share-ok"]}
+        check("검색에 걸리는 것은 승인된 스튜디오의 소개와 홈뿐, 나머지는 noindex (승인 대기도 미리보기는 유지)",
+              [path for path, noindex in hidden.items() if not noindex] == ["/share-ok/about", "/"] and "share-yoga" in trial, hidden)
+
+        with open(os.path.join(root, "web", "src", "App.tsx"), encoding="utf-8") as f:
+            block = re.search(r"const PAGE_TITLES[^{]*\{([^}]*)\}", f.read())[1]
+        titles = dict(re.findall(r"(\w+): '([^']*)'", block))
+        check("화면 이름 문구가 서버(PAGE_META)와 App.tsx(PAGE_TITLES)에서 같다",
+              titles == {page: label for page, (label, _) in goyo.PAGE_META.items()}, titles)
+
+        def rejected(value, production=False):
+            try:
+                goyo.parse_base_url(value, production)
+            except RuntimeError:
+                return True
+            return False
+
+        bad = ("goyostudio.kr", "ftp://a.kr", "https://a.kr/app", "https://a.kr?x=1", "https://u@a.kr", "https://a.kr:99999", "https://", "/")
+        parsed = [goyo.parse_base_url(v, False) for v in ("", "https://GoyoStudio.kr:443/", "http://a.kr:80", "http://127.0.0.1:8000")]
+        check("GOYO_BASE_URL은 호스트[:포트]만 받고 기본 포트를 떼며, 운영에서는 https 값이 필수",
+              all(map(rejected, bad)) and rejected("", True) and rejected("http://a.kr", True) and not rejected("https://a.kr", True)
+              and parsed == ["", "https://goyostudio.kr", "http://a.kr", "http://127.0.0.1:8000"], (list(map(rejected, bad)), parsed))
 
         manifest = get("/share-yoga/manifest.webmanifest")
         data = json.loads(manifest.data)
@@ -1628,6 +1668,10 @@ def share_address_check():
         www = get("/share-yoga/trial?x=1", base_url="https://www.goyostudio.kr")
         health = get("/api/health", base_url="http://127.0.0.1:8000").status_code
         main_host = get("/share-yoga/", base_url="https://goyostudio.kr")
+        encoded = get("/share-yoga/a%2Fb%3Fc%23d%0d%0ae?x=%2F", base_url="https://www.goyostudio.kr")
+        check("대표 주소로 넘길 때 경로의 인코딩이 풀리지 않는다",
+              (encoded.status_code, encoded.headers["Location"]) == (301, "https://goyostudio.kr/share-yoga/a%2Fb%3Fc%23d%0d%0ae?x=%2F"),
+              (encoded.status_code, encoded.headers.get("Location")))
         check("대표 주소 설정: 다른 호스트는 301(/api/는 제외), 대표 호스트는 goyo-base-url과 대표 주소의 og:url",
               (www.status_code, www.headers["Location"]) == (301, "https://goyostudio.kr/share-yoga/trial?x=1") and health == 200
               and 'name="goyo-base-url" content="https://goyostudio.kr"' in main_host.text

@@ -66,10 +66,10 @@ docker compose down                 # DB 볼륨은 남음
 | 변수 | 설명 |
 | :--- | :--- |
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
-| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`가 없으면 기동을 거부합니다. HTTPS 배포용. |
+| `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
-| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. 비우면 접속한 주소를 씁니다. |
+| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`

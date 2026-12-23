@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
 from html import escape
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, redirect, request, send_from_directory, session
 from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -20,9 +20,24 @@ from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIST_DIR = os.path.join(BASE_DIR, "web", "dist")
-BASE_URL = os.environ.get("GOYO_BASE_URL", "").rstrip("/")
-
 IS_PRODUCTION = os.environ.get("GOYO_ENV") == "production"
+BASE_URL_RE = re.compile(r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::([0-9]{1,5}))?/?", re.IGNORECASE)
+
+
+def parse_base_url(value, production):
+    match = BASE_URL_RE.fullmatch(value)
+    if value and (not match or not 0 < int(match[3] or 1) < 65536):
+        raise RuntimeError("GOYO_BASE_URL은 https://호스트 또는 http://호스트:포트 형태여야 해요. (경로·쿼리·사용자 정보 불가)")
+    if production and not (match and match[1].lower() == "https"):
+        raise RuntimeError("GOYO_ENV=production에서는 https://로 시작하는 GOYO_BASE_URL이 필요해요.")
+    if not match:
+        return ""
+    scheme, host, port = match[1].lower(), match[2].lower(), int(match[3] or 0)
+    # request.host에는 기본 포트가 없어서, 남겨 두면 같은 주소로 끝없이 넘긴다
+    return f"{scheme}://{host}" + (f":{port}" if port not in (0, 443 if scheme == "https" else 80) else "")
+
+
+BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION)
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
 if not SECRET_KEY:
     if IS_PRODUCTION:
@@ -43,10 +58,15 @@ app.config.update(
 
 class StudioCodeConverter(BaseConverter):
     # api를 빼지 않으면 GET /api/register 같은 요청이 JSON 404 대신 화면을 받는다
-    regex = r"(?!api\Z)[a-z0-9-]{3,30}"
+    regex = r"(?!(?i:api)\Z)[A-Za-z0-9-]{3,30}"
 
 
 app.url_map.converters["studio"] = StudioCodeConverter
+
+
+def with_query(url):
+    query = quote(request.query_string, safe="!$%&'()*+,/:;=?@[]")
+    return f"{url}?{query}" if query else url
 
 
 @app.before_request
@@ -55,7 +75,10 @@ def redirect_to_base_url():
     if not BASE_URL or request.method not in ("GET", "HEAD") or request.path.startswith("/api/"):
         return None
     if request.host.lower() != urlsplit(BASE_URL).netloc.lower():
-        return redirect(BASE_URL + request.full_path.rstrip("?"), 301)
+        # request.path는 %2F·%3F까지 풀린 값이라 원본을 쓴다. 절대 형식 원본은 호스트를 바꿀 수 있어 쓰지 않는다
+        raw = request.environ.get("RAW_URI") or request.environ.get("REQUEST_URI") or ""
+        path = raw.partition("?")[0].encode("latin-1") if raw.startswith("/") else request.path
+        return redirect(with_query(BASE_URL + quote(path, safe="/%:@!$&'()*+,;=")), 301)
 
 
 @app.after_request
@@ -962,7 +985,8 @@ def render_index(code=None, page=None):
     if studio and studio["status"] != "SUSPENDED" and page != "admin":
         label, fallback = PAGE_META[page]
         title = f"{studio['name']} · {label}"
-        intro = " ".join((studio["intro_tagline"] or studio["intro_studio"]).split())
+        intro = studio["intro_tagline"] or studio["intro_studio"]
+        intro = " ".join("".join(c for c in intro if c.isprintable() or c.isspace()).split())
         description = intro[:OG_DESCRIPTION_MAX] or fallback
         conn = get_conn()
         photo = photo_ids(conn, studio["id"])["profile"]
@@ -974,7 +998,8 @@ def render_index(code=None, page=None):
     tags = [f"<title>{escape(title)}</title>"]
     tags += [f'<meta property="{key}" content="{escape(value, quote=True)}" />' for key, value in properties.items()]
     tags.append('<meta name="twitter:card" content="summary_large_image" />')
-    if page in ("admin", "pass"):
+    indexable = page == "about" and studio and studio["status"] == "VERIFIED" if code else "studio" not in request.args
+    if not indexable:
         tags.append('<meta name="robots" content="noindex" />')
     if BASE_URL:
         tags.append(f'<meta name="goyo-base-url" content="{escape(BASE_URL, quote=True)}" />')
@@ -991,13 +1016,16 @@ def serve_index():
 
 @app.route("/<studio:code>")
 def redirect_studio(code):
-    query = request.query_string.decode()
-    return redirect(f"/{code}/" + (f"?{query}" if query else ""), 301)
+    return redirect(with_query(f"/{code.lower()}/"), 301)
 
 
 @app.route("/<studio:code>/", defaults={"page": "qr"})
 @app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>")
+@app.route("/<studio:code>/<any(trial,register,about,pass,admin):page>/")
 def serve_studio(code, page):
+    canonical = f"/{code.lower()}/" + ("" if page == "qr" else page)
+    if request.path != canonical:
+        return redirect(with_query(canonical), 301)
     return render_index(code, page)
 
 
