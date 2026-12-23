@@ -2,12 +2,23 @@ import argparse
 import secrets
 import sqlite3
 import sys
+from datetime import timedelta
 
 from werkzeug.security import generate_password_hash
 
 from database import get_conn, normalize_email, now_kst, purge_expired_reports
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
+STUDIO_ROW_COUNTS = {
+    **{
+        table: f"SELECT COUNT(*) FROM {table} WHERE studio_id=?"
+        for table in (
+            "members", "classes", "trial_bookings", "renewal_requests", "attendance_logs", "attendance_cancellations",
+            "message_templates", "studio_photos", "pass_products", "payments", "studio_reports",
+        )
+    },
+    **{table: f"SELECT COUNT(*) FROM {table} t JOIN members m ON m.id=t.member_id WHERE m.studio_id=?" for table in ("passes", "contact_logs")},
+}
 
 
 def find_studio(conn, code):
@@ -64,6 +75,54 @@ def purge_reports():
     count = purge_expired_reports(conn)
     conn.close()
     print(f"기한 지난 신고 {count}건 삭제")
+    return 0
+
+
+def purge():
+    conn = get_conn()
+    now = now_kst()
+    year_ago = (now - timedelta(days=365)).isoformat(timespec="seconds")
+    stale = (now - timedelta(days=90)).isoformat(timespec="seconds")
+    counts = {
+        "1년 지난 결제 이력 삭제": conn.execute("DELETE FROM payments WHERE paid_at < ?", (year_ago,)).rowcount,
+        "1년 지난 출석 취소 이력 삭제": conn.execute("DELETE FROM attendance_cancellations WHERE cancelled_at < ?", (year_ago,)).rowcount,
+        "방치된 등록 카드 입금자명 비움": conn.execute(
+            "UPDATE members SET register_depositor='' WHERE register_depositor <> '' AND register_paid_at < ?", (stale,)
+        ).rowcount,
+        "방치된 재등록 요청 입금자명 비움": conn.execute(
+            "UPDATE renewal_requests SET depositor_name='' WHERE depositor_name <> '' AND COALESCE(confirmed_at, requested_at) < ?", (stale,)
+        ).rowcount,
+        # 입금 보고 시각은 따로 없고 updated_at에 남는다. requested_at만 보면 늦게 보고한 입금자명이 바로 지워진다
+        "방치된 체험 신청 입금자명 비움": conn.execute(
+            "UPDATE trial_bookings SET depositor_name='' WHERE depositor_name <> '' AND COALESCE(updated_at, requested_at) < ?", (stale,)
+        ).rowcount,
+        "기한 지난 신고 삭제": purge_expired_reports(conn),
+    }
+    conn.commit()
+    conn.close()
+    for label, count in counts.items():
+        print(f"{label} {count}건")
+    return 0
+
+
+def delete_studio(code, confirmed):
+    conn = get_conn()
+    studio = find_studio(conn, code)
+    if not studio:
+        conn.close()
+        return 1
+    if studio["is_demo"]:
+        conn.close()
+        print("데모 스튜디오는 삭제할 수 없어요.", file=sys.stderr)
+        return 1
+    counts = ", ".join(f"{table} {conn.execute(sql, (studio['id'],)).fetchone()[0]}" for table, sql in STUDIO_ROW_COUNTS.items())
+    if confirmed:
+        conn.execute("DELETE FROM studios WHERE id=?", (studio["id"],))
+        conn.commit()
+        print(f"{code}: 삭제함 ({counts})")
+    else:
+        print(f"{code}: 삭제 대상 ({counts})\n지우려면 --yes를 붙여 다시 실행해 주세요. 되돌릴 수 없어요.")
+    conn.close()
     return 0
 
 
@@ -141,7 +200,15 @@ def main(argv=None):
     sub.add_parser("reports", help="신고 목록(최근 순)").add_argument("code", nargs="?")
     sub.add_parser("resolve-reports", help="실행 시점의 미처리 신고를 모두 처리됨으로 표시(reports로 읽은 직후에 실행)").add_argument("code")
     sub.add_parser("purge-reports", help="기한 지난 신고 삭제(처리 90일·접수 1년)")
+    sub.add_parser("purge", help="매일 정리: 1년 지난 결제·출석 취소 이력, 방치 90일 입금자명, 기한 지난 신고")
+    p_delete = sub.add_parser("delete-studio", help="스튜디오와 모든 데이터 삭제(--yes 없으면 건수만 표시)")
+    p_delete.add_argument("code")
+    p_delete.add_argument("--yes", action="store_true")
     args = parser.parse_args(argv)
+    if args.cmd == "purge":
+        return purge()
+    if args.cmd == "delete-studio":
+        return delete_studio(args.code, args.yes)
     if args.cmd == "list":
         return list_studios(args.status)
     if args.cmd == "reports":

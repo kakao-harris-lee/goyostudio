@@ -27,7 +27,7 @@ OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instag
 def check(name, ok, detail=""):
     RESULTS.append(bool(ok))
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -> {detail}" if not ok and detail else ""))
-    for log in (goyo.VERIFY_FAILS, goyo.WRITE_LOG, goyo.SEARCH_LOG):
+    for log in (goyo.VERIFY_FAILS, goyo.WRITE_LOG, goyo.SEARCH_LOG, goyo.LOGIN_IP_LOG):
         log.clear()
 
 
@@ -581,7 +581,8 @@ def trial_lookup_check(ca):
 
     attended, other = book("출석 체험", "010-6161-7474"), book("다른 출석 체험", "010-6161-7575")
     for tid in (attended, other):
-        call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": "ATTENDED"})
+        for decision in ("CONFIRMED", "ATTENDED"):
+            call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": decision})
     _, card = call(anon, "POST", "/api/register", "studio-a", {"name": "출석 체험", "phone": "010-6161-7474", "privacy_agreed": True, "liability_agreed": True})
     trial_row = lambda tid=attended: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (tid,)).fetchone())
     after_card = trial_row()
@@ -1459,6 +1460,127 @@ def owner_protection_check(demo_client):
     check("purge-reports: 처리 91일·접수 366일 지난 신고만 지우고 처리 89일·미처리 364일은 남김", code == 0 and kept == sorted(["처리89", "미처리364"]), (code, out, kept))
 
 
+def retention_check():
+    goyo.SIGNUP_LOG.clear()
+    c, _, _ = create_studio("keep-a", "보관 확인")
+    run_manage("approve", "keep-a")
+    anon = new_client()
+    rows = lambda sql, *args: [tuple(r) for r in database.get_conn().execute(sql, args).fetchall()]
+    sid = rows("SELECT id FROM studios WHERE code='keep-a'")[0][0]
+    today_iso = today_kst().isoformat()
+    cls = call(c, "POST", "/api/classes", "keep-a", {"title": "취소반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00"})[1]["id"]
+    add = lambda name, phone: call(c, "POST", "/api/members", "keep-a", {"name": name, "phone": phone, "total_count": 10})[1]["id"]
+    mid, gone = add("이력회원", "010-8181-0001"), add("삭제회원", "010-8181-0002")
+    for member in (mid, gone):
+        log = call(c, "POST", "/api/attendance/manual", "keep-a", {"date": today_iso, "class_id": cls, "member_id": member})[1]["log_id"]
+        call(c, "DELETE", f"/api/attendance/{log}", "keep-a")
+    log = call(c, "POST", "/api/attendance/manual", "keep-a", {"date": today_iso, "class_id": cls, "member_id": mid})[1]["log_id"]
+    call(c, "PUT", f"/api/members/{mid}", "keep-a", {"remaining_count": 10})
+    call(c, "DELETE", f"/api/attendance/{log}", "keep-a")
+    call(c, "DELETE", f"/api/members/{gone}", "keep-a")
+    history = call(c, "GET", "/api/history?kind=cancellations", "keep-a")[1]["items"]
+    backup = call(c, "GET", "/api/backup", "keep-a")[1]["attendance_cancellations"]
+    looked = json.dumps(call(anon, "POST", "/api/pass/lookup", "keep-a", {"phone_last4": "0001"})[1])
+    check("출석 취소는 이력(수업·날짜·복원 횟수)으로 남아 강사 기록·백업에 나오고 수강생 응답에는 없으며 회원을 삭제하면 함께 지워진다",
+          [(x["member_name"], x["class_title"], x["session_date"], x["count_restored"]) for x in history] == [("이력회원", "취소반", today_iso, 0), ("이력회원", "취소반", today_iso, 1)]
+          and [x["member_id"] for x in backup] == [mid] * 2 and "cancel" not in looked, (history, backup, looked))
+
+    ago = lambda days: (now_kst() - timedelta(days=days)).isoformat(timespec="seconds")
+    pid = call(c, "GET", "/api/public/products", "keep-a")[1][0]["id"]
+    call(c, "POST", f"/api/members/{mid}/extend", "keep-a", {"product_id": pid, "payment_method": "CARD"})
+    call(c, "POST", f"/api/members/{mid}/pass/cancel", "keep-a", {"refund_amount": 1000, "payment_method": "CASH"})
+    conn = database.get_conn()
+    conn.execute("UPDATE payments SET paid_at=? WHERE studio_id=? AND kind='REFUND'", (ago(366), sid))
+    first, second = [r[0] for r in conn.execute("SELECT id FROM attendance_cancellations WHERE studio_id=? ORDER BY id", (sid,))]
+    conn.executemany("UPDATE attendance_cancellations SET cancelled_at=? WHERE id=?", [(ago(366), first), (ago(364), second)])
+    for days in (91, 89):
+        conn.execute("INSERT INTO members (studio_id, name, phone, phone_last4, register_paid_at, register_depositor) VALUES (?, ?, '01000000000', '0000', ?, '입금인')", (sid, f"카드{days}", ago(days)))
+        conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, requested_at) VALUES (?, ?, ?, '입금인', ?)", (sid, mid, f"요청{days}", ago(days)))
+        conn.execute("INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, depositor_name, payment_status, status, requested_at, updated_at) VALUES (?, ?, ?, ?, '01000000000', '입금인', 'REFUND_NEEDED', 'CANCELLED', ?, ?)",
+                     (sid, cls, today_iso, f"체험{days}", ago(200), ago(days)))
+    conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, status, refund_status, requested_at, confirmed_at) VALUES (?, ?, '최근반려', '입금인', 'REJECTED', 'NEEDED', ?, ?)", (sid, mid, ago(200), ago(1)))
+    conn.commit(); conn.close()
+    status, out = run_manage("purge")
+    restored = call(c, "POST", f"/api/members/{mid}/pass/restore", "keep-a")[0]
+    kept = (rows("SELECT name FROM members WHERE studio_id=? AND register_depositor <> ''", sid),
+            rows("SELECT pass_title FROM renewal_requests WHERE studio_id=? AND depositor_name <> '' ORDER BY pass_title", sid),
+            rows("SELECT name FROM trial_bookings WHERE studio_id=? AND depositor_name <> ''", sid),
+            rows("SELECT kind FROM payments WHERE studio_id=?", sid),
+            rows("SELECT COUNT(*) FROM attendance_cancellations WHERE studio_id=?", sid))
+    check("purge: 1년 지난 결제·취소 이력은 지우고 90일 넘게 방치된 입금자명만 비우며 건수만 출력, 환불 줄이 지워진 취소 수강권도 복원된다",
+          status == 0 and kept == ([("카드89",)], [("요청89",), ("최근반려",)], [("체험89",)], [("EXTEND",)], [(1,)]) and restored == 200
+          and not any(word in out for word in ("입금인", "카드9", "010")), (kept, out, restored))
+
+
+def decision_guard_check():
+    goyo.SIGNUP_LOG.clear()
+    c, _, _ = create_studio("guard-a", "처리 확인")
+    run_manage("approve", "guard-a")
+    cls = call(c, "POST", "/api/classes", "guard-a", {"title": "체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00"})[1]["id"]
+    tid = call(new_client(), "POST", "/api/trials", "guard-a", {"name": "확정전", "phone": "010-8282-0001", "class_id": cls, "target_date": (today_kst() + timedelta(days=1)).isoformat(), "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
+    early = [call(c, "POST", f"/api/trials/{tid}/decision", "guard-a", {"decision": d})[0] for d in ("ATTENDED", "NO_SHOW")]
+    state = database.get_conn().execute("SELECT status FROM trial_bookings WHERE id=?", (tid,)).fetchone()[0]
+    mid = call(c, "POST", "/api/members", "guard-a", {"name": "보강", "phone": "010-8282-0002"})[1]["id"]
+    log = call(c, "POST", "/api/attendance/manual", "guard-a", {"date": today_kst().isoformat(), "class_id": cls, "member_id": mid})[1]["log_id"]
+    makeups = [call(c, "POST", f"/api/attendance/{log}/makeup", "guard-a")[0] for _ in range(2)]
+    note = database.get_conn().execute("SELECT note FROM attendance_logs WHERE id=?", (log,)).fetchone()[0]
+    check("확정 전 체험의 출석·노쇼 처리는 409이고 상태 그대로, 보강 인정은 한 번만(두 번째 409)",
+          early == [409, 409] and state == "REQUESTED" and makeups == [200, 409] and note.count("보강 인정") == 1, (early, state, makeups, note))
+
+
+def delete_studio_check():
+    goyo.SIGNUP_LOG.clear()
+    c, _, _ = create_studio("bye-a", "삭제 대상")
+    call(c, "POST", "/api/members", "bye-a", {"name": "삭제될 회원", "phone": "010-8383-0001"})
+    upload(c, "bye-a", "STUDIO", b"\xff\xd8\xff0")
+    count = lambda table: database.get_conn().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    tables = ("studios", "members", "passes", "pass_products", "message_templates", "studio_photos")
+    before = [count(t) for t in tables]
+    dry = run_manage("delete-studio", "bye-a")
+    untouched = [count(t) for t in tables] == before
+    demo = run_manage("delete-studio", DEMO, "--yes")[0]
+    done = run_manage("delete-studio", "bye-a", "--yes")[0]
+    removed = [b - count(t) for b, t in zip(before, tables)]
+    orphans = database.get_conn().execute("PRAGMA foreign_key_check").fetchall()
+    gone = call(c, "GET", "/api/dashboard", "bye-a")[0]
+    goyo.SIGNUP_LOG.clear()
+    create_studio("bye-a", "같은 코드")
+    reused = call(c, "GET", "/api/dashboard", "bye-a")[0]
+    check("delete-studio: --yes 없이는 건수만, 데모 거절, --yes면 모든 행 삭제·옛 세션은 같은 코드가 다시 생겨도 401",
+          dry[0] == 0 and "members 1" in dry[1] and "삭제될" not in dry[1] and untouched and demo == 1 and done == 0
+          and removed == [1, 1, 1, 5, 22, 1] and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
+
+
+def production_check():
+    anon = new_client()
+    call(anon, "POST", "/api/reset", DEMO)
+    mid = call(anon, "GET", "/api/members", DEMO)[1][0]["id"]
+    trial = next(t for t in call(anon, "GET", "/api/dashboard", DEMO)[1]["trial_bookings"] if t["status"] == "REQUESTED")["id"]
+    status = lambda method, path, body=None: call(anon, method, path, DEMO, body)[0]
+    member = call(anon, "GET", "/api/members", DEMO)[1][0]
+    kept_fields = {"name": member["name"], "phone": member["phone"], "memo": member["memo"]}
+    cid = call(anon, "GET", "/api/classes", DEMO)[1][0]["id"]
+    goyo.IS_PRODUCTION = True
+    try:
+        card = call(anon, "POST", "/api/register", DEMO, {"name": "데모카드", "phone": "010-8484-0002", "memo": "글", "emergency_contact": "010-8484-0003",
+                                                          "emergency_relation": "글", "privacy_agreed": True, "liability_agreed": True})[1]["member"]["id"]
+        blocked = [status("POST", "/api/studio", {"name": "바뀐 이름"}), status("POST", "/api/members", {"name": "글", "phone": "010-8484-0001"}),
+                   status("PUT", f"/api/members/{mid}", {"memo": "글"}), status("POST", "/api/templates", {"title": "글", "body": "글"}),
+                   status("POST", "/api/classes", {"title": "글", "weekdays": "1"}), status("POST", f"/api/trials/{trial}/decision", {"decision": "REJECTED", "note": "아무 글"})]
+        allowed = [status("GET", "/api/dashboard"), status("PUT", f"/api/members/{mid}", {"pass_status": "PAUSED"}),
+                   status("PUT", f"/api/members/{member['id']}", kept_fields), status("POST", "/api/studio", {"closed_dates": ""}),
+                   status("PUT", f"/api/classes/{cid}", {"closed_dates": ""}),
+                   status("POST", f"/api/trials/{trial}/decision", {"decision": "CONFIRMED", "note": "입금 확인"})]
+    finally:
+        goyo.IS_PRODUCTION = False
+    login = lambda ip: anon.post("/api/auth/login", json={"email": "nobody", "password": "x"}, environ_overrides={"REMOTE_ADDR": ip}).status_code
+    tries = [login("10.9.0.1") for _ in range(31)]
+    other = login("10.9.0.2")
+    stored = tuple(database.get_conn().execute("SELECT memo, emergency_contact, emergency_relation FROM members WHERE id=?", (card,)).fetchone())
+    check("운영 데모는 글을 받는 쓰기만 403(버튼 상태 전이는 허용)이고 공개 폼의 자유 글은 저장하지 않으며, 로그인은 접속 주소별 10분 30번 뒤 429",
+          blocked == [403] * 6 and allowed == [200] * 6 and stored == ("", "", "") and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, tries, other))
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
@@ -1684,6 +1806,10 @@ def main():
     closed_studio_check()
     owner_protection_check(demo_client)
     concurrent_approval_check()
+    retention_check()
+    decision_guard_check()
+    delete_studio_check()
+    production_check()
     schema_mismatch_check()
 
     failed = RESULTS.count(False)
