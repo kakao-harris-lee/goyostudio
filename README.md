@@ -97,24 +97,24 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음
    - 접속 IP: PC에서 `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429일 때, 다른 회선의 휴대폰(와이파이 끔)에서는 스튜디오 검색이 돼야 합니다. 휴대폰도 막히면 앱이 접속자 IP를 못 보는 것입니다.
 
-- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 빼고 `error` 항목의 IPv4 주소를 가립니다.
+- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 빼고 `error` 항목의 IPv4 주소를 가립니다. 로그 문구(`msg`)는 거르지 못하고, 주소 가림은 실서버의 로그에서 아직 확인하지 못했습니다.
 - 접속 IP는 `app`의 포트가 서버 자신에만 열려 있다는 전제에서 믿을 수 있습니다. 프록시를 거치지 않는 요청은 `X-Forwarded-For`를 꾸밀 수 있습니다.
 - Cloudflare를 쓰면 DNS 전용(프록시 끔)으로 둡니다. Cloudflare 프록시를 켜면 이 구성 그대로는 접속자 IP가 아니라 Cloudflare 주소로 요청 제한이 묶입니다.
-- 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
+- 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. 전에 뜨던 설정이 거절될 수 있습니다: `GOYO_DOMAIN`이 있는데 `GOYO_ENV`가 `production`이 아닌 값이거나 `GOYO_BASE_URL`이 IPv6 리터럴이면 앱이 시작하지 않습니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
 - 내릴 때는 `docker compose --profile deploy down`입니다.
 
-**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있으면(직접 실행한 것 포함) 백업은 건너뜁니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
+**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있고 온전하면(직접 실행한 것 포함) 백업은 건너뜁니다. 비었거나 손상됐거나 열 수 없는 파일이면 새로 뜨고, 그 파일은 지우지 않습니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
 
 `jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
-- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
+- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
 - 수강생 QR 출석: `http://localhost:8000/<스튜디오 코드>/`
 - **1회 체험 신청:** `http://localhost:8000/<스튜디오 코드>/trial`
 - 신규 회원 등록 카드: `http://localhost:8000/<스튜디오 코드>/register`
 - 이용약관·개인정보 처리방침: `http://localhost:8000/terms`, `http://localhost:8000/privacy` (스튜디오 코드 없이 열립니다. 대문자나 끝 슬래시가 붙은 주소는 301로 넘깁니다)
 - 강사 관리 대시보드: `http://localhost:8000/<스튜디오 코드>/admin` (데모가 아니면 이메일+비밀번호 로그인)
-- 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
+- 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 소개 화면에도 `noindex`가 붙습니다. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
 ### 스키마를 바꿀 때
 1. `db/schema_sqlite.sql`(새 DB가 쓰는 최신 모양)을 고칩니다.

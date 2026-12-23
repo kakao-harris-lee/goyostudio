@@ -70,7 +70,7 @@ export function SocialCard({ code, status, reload }: Props) {
     else if (result === 'taken') showError(`이 ${account}은 다른 스튜디오에 연결돼 있어요.`);
     else if (result === 'failed') {
       // 로그인한 채 소셜 로그인이 어긋나도 이 화면으로 돌아온다
-      showError(`${(provider && PROVIDER_NAMES[provider]) || '소셜'} 로그인을 마치지 못했어요. 다시 시도해 주세요.`);
+      showError('소셜 로그인을 마치지 못했어요. 다시 시도해 주세요.');
     }
   }, [notify, showError]);
 

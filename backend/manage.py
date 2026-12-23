@@ -220,10 +220,15 @@ def is_intact(conn):
 
 
 def is_good_copy(path):
-    copy = sqlite3.connect(path)
-    good = is_intact(copy) and has_studios(copy)
-    copy.close()
-    return good
+    # 열지 못하는 파일 하나로 매일 작업이 죽으면 그날 정리도 돌지 않는다
+    try:
+        copy = sqlite3.connect(path)
+        try:
+            return is_intact(copy) and has_studios(copy)
+        finally:
+            copy.close()
+    except sqlite3.Error:
+        return False
 
 
 def backup(folder, keep):

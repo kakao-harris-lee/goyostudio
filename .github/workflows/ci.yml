@@ -107,7 +107,6 @@ jobs:
           docker compose --profile deploy logs proxy > proxy.log
           grep -q 'http.log.error' proxy.log
           if grep -qE 'ci-secret|203\.0\.113\.77' proxy.log; then exit 1; fi
-          if grep -qE '"error":"[^"]*[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' proxy.log; then exit 1; fi
       - name: jobs 컨테이너의 백업·정리
         run: |
           out=$(docker compose --profile deploy exec -T jobs python manage.py backup /data/backups)

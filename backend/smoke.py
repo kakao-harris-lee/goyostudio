@@ -2792,7 +2792,8 @@ def daily_check():
             count = backups()
             tick(due + timedelta(days=day))
             renewed.append(backups() - count)
-        check("daily: 그날 백업 파일이 비었거나 깨졌으면 새로 뜬다", renewed == [1, 1], renewed)
+        check("daily: 그날 백업 파일이 비었거나 깨졌으면 새로 뜨고, 열 수 없는 파일은 온전하지 않다고 본다",
+              renewed == [1, 1] and not manage.is_good_copy(stored), renewed)
         manage.write_time("daily-success", due + timedelta(days=1))
         del pings[1:]
         manage.purge = lambda: 1
