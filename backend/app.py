@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
 from html import escape
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, redirect, request, send_from_directory, session
 from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -150,6 +150,16 @@ def redirect_to_base_url():
         raw = request.environ.get("RAW_URI") or request.environ.get("REQUEST_URI") or ""
         path = raw.partition("?")[0].encode("latin-1") if raw.startswith("/") else request.path
         return redirect(with_query(BASE_URL + quote(path, safe="/%:@!$&'()*+,;=")), 301)
+
+
+@app.before_request
+def drop_expired_social():
+    # 쿠키는 서명만 되어 읽을 수 있으므로 만료된 신원·허가를 남겨 두지 않는다. 해시 자산에는 Vary: Cookie가 붙지 않게 한다
+    if request.endpoint == "static":
+        return
+    for key in ("social_pending", "social_flow", "social_link"):
+        if key in session and session[key]["exp"] <= time.time():
+            del session[key]
 
 
 @app.after_request
@@ -1182,11 +1192,12 @@ def create_studio():
     # 운영자 터미널(manage.py list)에 그대로 출력되므로 제어·방향 전환 문자를 받지 않는다
     if any(len(v) > 300 or not INTRO_LINK_RE.match(v) or not v.isprintable() for v in verify_channels):
         return error_response("SNS·페이지 링크는 https:// 로 시작하는 300자 이하로 입력해 주세요.", 400)
-    social = None
-    if data.get("social") is True:
-        social = pending_social()
-        if not social:
-            return error_response("소셜 로그인 정보가 만료됐어요. 소셜 로그인을 다시 해 주세요.", 400)
+    use_social = data.get("social", False)
+    if not isinstance(use_social, bool):
+        return error_response("요청 형식이 올바르지 않아요.", 400)
+    social = session.get("social_pending") if use_social else None
+    if use_social and not social:
+        return error_response("소셜 로그인 정보가 만료됐어요. 소셜 로그인을 다시 해 주세요.", 400, code="SOCIAL_EXPIRED")
 
     password_hash = generate_password_hash(password)
     conn = get_conn()
@@ -1207,7 +1218,7 @@ def create_studio():
         return error_response("이미 가입된 이메일이에요. 그 이메일로 로그인해 주세요.", 409)
     if social and social_link_owner(conn, social["provider"], social["uid"]):
         conn.close()
-        return error_response(SOCIAL_TAKEN_MESSAGE, 409)
+        return error_response(SOCIAL_TAKEN_MESSAGE, 409, code="SOCIAL_TAKEN")
     cur = conn.execute(
         "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
@@ -1220,7 +1231,11 @@ def create_studio():
     seed_templates(conn, cur.lastrowid)
     seed_default_products(conn, cur.lastrowid)
     if social:
-        save_social_link(conn, cur.lastrowid, social["provider"], social["uid"])
+        try:
+            save_social_link(conn, cur.lastrowid, social["provider"], social["uid"])
+        except sqlite3.IntegrityError:
+            conn.close()
+            return error_response(SOCIAL_TAKEN_MESSAGE, 409, code="SOCIAL_TAKEN")
     recent.append(now)
     conn.commit()
     studio = conn.execute("SELECT * FROM studios WHERE id=?", (cur.lastrowid,)).fetchone()
@@ -1319,6 +1334,7 @@ def auth_password():
     conn.commit()
     conn.close()
     session.pop("social_link", None)
+    session.pop("social_flow", None)
     session["pw"] = password_token({"password_hash": new_hash})
     return issue_device_cookie(jsonify({"ok": True}), {"id": studio["id"], "password_hash": new_hash})
 
@@ -1335,18 +1351,10 @@ def social_link_owner(conn, provider, uid):
 
 def save_social_link(conn, studio_id, provider, uid):
     conn.execute(
-        "INSERT OR REPLACE INTO studio_social_links (studio_id, provider, provider_uid, linked_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO studio_social_links (studio_id, provider, provider_uid, linked_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(studio_id, provider) DO UPDATE SET provider_uid=excluded.provider_uid, linked_at=excluded.linked_at",
         (studio_id, provider, uid, now_kst().isoformat(timespec="seconds")),
     )
-
-
-def grant_allows(grant, provider, studio):
-    return bool(grant and studio) and grant["provider"] == provider and grant["studio_id"] == studio["id"] and grant["exp"] > time.time()
-
-
-def pending_social():
-    pending = session.get("social_pending")
-    return pending if pending and pending["exp"] > time.time() else None
 
 
 @app.route("/api/auth/social")
@@ -1366,18 +1374,34 @@ def social_start(provider):
     if provider not in SOCIAL_KEYS:
         abort(404)
     intent = request.args.get("intent")
-    if intent not in ("login", "signup", "link"):
+    if intent not in ("login", "link"):
         return error_response("요청 형식이 올바르지 않아요.", 400)
+    grant = session.pop("social_link", None)
+    flow = {"provider": provider, "intent": intent, "exp": time.time() + SOCIAL_TTL_SEC}
+    failed_to = "/?social=failed"
     if intent == "link":
         conn = get_conn()
         studio = session_studio(conn)
         conn.close()
-        if not grant_allows(session.get("social_link"), provider, studio):
-            # fetch가 아니라 화면 이동이라 JSON 오류는 원문이 그대로 보인다
-            return redirect(f"/{studio['code']}/admin?tab=settings&social=failed" if studio else "/?social=failed")
-    session["social_intent"] = intent
+        # fetch가 아니라 화면 이동이라 JSON 오류는 원문이 그대로 보인다
+        if studio:
+            failed_to = f"/{studio['code']}/admin?tab=settings&social=failed"
+        if not (grant and studio and grant["provider"] == provider and grant["studio_id"] == studio["id"]):
+            return redirect(failed_to)
+        flow["studio_id"] = studio["id"]
+    # 끝내지 않은 시작마다 Authlib이 세션에 state를 더해, 지우지 않으면 쿠키가 한도를 넘는다
+    for key in [k for k in session if k.startswith("_state_")]:
+        del session[key]
+    session.pop("social_flow", None)
     path = f"/api/auth/social/{provider}/callback"
-    return social_redirect(provider, (BASE_URL or request.url_root.rstrip("/")) + path)
+    try:
+        response = social_redirect(provider, (BASE_URL or request.url_root.rstrip("/")) + path)
+    except Exception as e:
+        app.logger.warning("소셜 로그인 시작 실패: %s %s", provider, type(e).__name__)
+        return redirect(failed_to)
+    flow["state"] = parse_qs(urlsplit(response.headers["Location"]).query)["state"][0]
+    session["social_flow"] = flow
+    return response
 
 
 @app.route("/api/auth/social/<provider>/link", methods=["POST"])
@@ -1414,11 +1438,25 @@ def social_callback(provider):
     if len(recent_times(SOCIAL_LOG, client_ip(), SOCIAL_CALLBACK_WINDOW_SEC)) >= SOCIAL_CALLBACK_MAX:
         return redirect("/?social=failed")
     SOCIAL_LOG.setdefault(client_ip(), []).append(time.time())
-    intent = session.pop("social_intent", None)
-    grant = session.pop("social_link", None) if intent == "link" else None
+    flow = session.get("social_flow")
+    # 맞지 않는 콜백이 나중에 시작한 흐름까지 지우지 않게, 맞을 때만 꺼낸다
+    if not flow or flow["provider"] != provider or flow["state"] != request.args.get("state"):
+        conn = get_conn()
+        studio = session_studio(conn)
+        conn.close()
+        return redirect(f"/{studio['code']}/admin?tab=settings&social=failed" if studio else "/?social=failed")
+    del session["social_flow"]
+    intent = flow["intent"]
 
-    failure = "cancelled" if "error" in request.args else None
-    if not failure:
+    failure = None
+    error = request.args.get("error")
+    if error == "access_denied":
+        failure = "cancelled"
+    elif error is not None:
+        # 누구나 바꿀 수 있는 값이라 오류 코드 모양일 때만 로그에 남긴다
+        app.logger.warning("소셜 로그인 실패: %s %s", provider, error if re.fullmatch(r"[a-z_]{1,40}", error) else "unknown")
+        failure = "failed"
+    else:
         try:
             uid, email = social_identity(provider)
         except Exception as e:
@@ -1432,14 +1470,17 @@ def social_callback(provider):
         lock_for_write(conn)
         studio = session_studio(conn)
         result = failure
-        if not result and not grant_allows(grant, provider, studio):
+        if not result and not (studio and studio["id"] == flow["studio_id"]):
             result = "failed"
         if not result:
             if social_link_owner(conn, provider, uid) not in (None, studio["id"]):
                 result = "taken"
             else:
-                save_social_link(conn, studio["id"], provider, uid)
-                result = "linked"
+                try:
+                    save_social_link(conn, studio["id"], provider, uid)
+                    result = "linked"
+                except sqlite3.IntegrityError:
+                    result = "taken"
         conn.commit()
         conn.close()
         return redirect(f"/{studio['code']}/admin?tab=settings&social={result}" if studio else f"/?social={result}")
@@ -1463,7 +1504,7 @@ def social_pending():
     if request.method == "DELETE":
         session.pop("social_pending", None)
         return jsonify({"ok": True})
-    pending = pending_social()
+    pending = session.get("social_pending")
     if not pending:
         return jsonify({"provider": None})
     return jsonify({"provider": pending["provider"], "email": pending["email"]})

@@ -20,7 +20,7 @@ goyo-studio-mvp-v4/
 │   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (15개 테이블)
 │   └── migrations/            # 기존 DB를 올리는 번호 붙은 SQL(`NNNN_이름.sql`, 0001은 동결)
 ├── backend/
-│   ├── requirements.txt       # Flask, gunicorn
+│   ├── requirements.txt       # Flask, gunicorn, Authlib, requests
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
 │   ├── database.py            # SQLite 연결, 초기화, 마이그레이션
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
@@ -130,7 +130,7 @@ docker compose down                 # DB 볼륨은 남음
 - `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `python manage.py backup <폴더>`로 백업해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
 
 ### 요청 제한 (로그인 없는 경로)
-접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다.
+접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)과 소셜 로그인 `callback`을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다(`callback`은 화면 이동이라 넘깁니다).
 
 | 경로 | 세는 것 | 한도 | 창 |
 |---|---|---|---|
@@ -210,7 +210,7 @@ cd backend && python smoke.py
 | 영역 | Method & Path | 설명 |
 | :--- | :--- | :--- |
 | 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
-| 소셜 로그인 | `GET /api/auth/social`, `GET /api/auth/social/<provider>/start?intent=login\|signup\|link`, `GET /api/auth/social/<provider>/callback`, `POST /api/auth/social/<provider>/link`, `DELETE /api/auth/social/<provider>`, `GET/DELETE /api/auth/social/pending` | `provider`는 `kakao`·`naver`·`google`. 연결(`link`, 본문 `password`)·끊기는 강사 전용(데모 403)이고 연결 허가와 개설 대기 신원은 10분입니다. 제공자의 고유 ID로만 로그인시키며 이메일로 연결하지 않습니다. `POST /api/studios`에 `"social": true`를 보내면 대기 신원을 새 스튜디오에 연결합니다(비밀번호는 필수). 비밀번호를 바꾸거나 재설정하면 연결이 모두 끊깁니다. `callback`은 `?social=linked\|taken\|signup\|cancelled\|failed`가 붙은 화면이나 강사 화면으로 넘깁니다 |
+| 소셜 로그인 | `GET /api/auth/social`, `GET /api/auth/social/<provider>/start?intent=login\|link`, `GET /api/auth/social/<provider>/callback`, `POST /api/auth/social/<provider>/link`, `DELETE /api/auth/social/<provider>`, `GET/DELETE /api/auth/social/pending` | `provider`는 `kakao`·`naver`·`google`. 연결(`link`, 본문 `password`)·끊기는 강사 전용(데모 403)이고 연결 허가와 개설 대기 신원은 10분입니다. 제공자의 고유 ID로만 로그인시키며 이메일로 연결하지 않습니다. `POST /api/studios`에 `"social": true`를 보내면 대기 신원을 새 스튜디오에 연결합니다(비밀번호는 필수). `social`은 불리언만 받고(아니면 400), 대기 신원이 만료됐으면 400 `SOCIAL_EXPIRED`, 그 계정이 다른 스튜디오에 연결돼 있으면 409 `SOCIAL_TAKEN`입니다. 진행 중인 흐름은 브라우저마다 하나라 나중에 시작한 것만 이어집니다. 비밀번호를 바꾸거나 재설정하면 연결이 모두 끊깁니다. `callback`은 `?social=linked\|taken\|signup\|cancelled\|failed`가 붙은 화면이나 강사 화면으로 넘깁니다 |
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정(`phone_public` 연락처 공개, `hold_guide` 홀딩 규칙 300자 포함, 입력 규칙은 아래)·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history?month=&kind=`(`kind`는 `attendance`(기본)·`payments`·`trials`·`contacts`·`cancellations`이고 나머지는 `{month, kind, items}`로 주며 모르는 값은 400, 체험 줄에는 연락처·메모·입금자명·거절 사유를 싣지 않음) | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 이미 인정한 출석의 보강 인정은 409. 출석은 `member_id`+`phone_last4`가 맞을 때만 받고(`member_id` 없으면 400, 불일치 404), 같은 뒤 4자리 회원은 `/api/pass/lookup` 후보에서 고릅니다(출석 화면은 `include_trials: true`로 불러 오늘 확정된 체험자도 `kind: "trial"` 후보로 받고, 그 후보는 `POST /api/checkin/trial`(`trial_id`+`phone_last4`)로 출석합니다. 오늘 날짜의 `CONFIRMED` 신청만 `ATTENDED`로 바뀌고 이미 출석했으면 200, 확정 전이면 409, 그 밖은 404이며 회원 수강권·출석 기록은 건드리지 않습니다). 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. `PUT`의 `closed_dates`는 실제 `YYYY-MM-DD` 날짜를 쉼표로 이은 문자열이 아니면 400이고 아무것도 저장하지 않습니다. 만들기(`POST /api/classes`)는 잘못된 날짜를 버리고 나머지만 저장합니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |

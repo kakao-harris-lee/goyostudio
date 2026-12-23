@@ -1,4 +1,4 @@
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtPhone, isMobile } from '../lib/format';
 import { PROVIDER_NAMES, type PendingSocial } from '../lib/social';
 import type { Studio } from '../lib/types';
@@ -16,7 +16,17 @@ const VERIFY_CHANNELS = [
 export const linkCheck = (v: string) =>
   /^https:\/\/[^\s\x00-\x1f\x7f]+$/.test(v) && v.length <= 300 ? '' : 'https://로 시작하는 주소를 300자 이내로 입력해 주세요.';
 
-export const createStudioFlow = (onCreated: (studio: Studio) => void, social?: PendingSocial): Flow => ({
+const SOCIAL_REFUSALS: Record<string, (name: string) => string> = {
+  SOCIAL_EXPIRED: (name) => `${name} 로그인 시간이 지났어요. 연결 없이 만들 수 있어요. 만든 뒤 설정에서 연결해 주세요.`,
+  SOCIAL_TAKEN: (name) => `이 ${name} 계정은 다른 스튜디오에 연결돼 있어요. 연결 없이 만들 수 있어요.`,
+};
+
+export const createStudioFlow = (
+  onCreated: (studio: Studio) => void,
+  social?: PendingSocial,
+  linkRefused?: boolean,
+  onLinkRefused?: () => void,
+): Flow => ({
   key: 'create',
   title: '스튜디오 만들기',
   draft: { name: '', code: '', owner_email: social?.email ?? '', password: '', password2: '', owner_phone: '', verify_kinds: '' },
@@ -46,9 +56,11 @@ export const createStudioFlow = (onCreated: (studio: Studio) => void, social?: P
     {
       key: 'password',
       title: '비밀번호를 정해 주세요',
-      hint: social
-        ? `${PROVIDER_NAMES[social.provider]} 계정으로 로그인할 수 있게 연결돼요. 계정을 잃어도 들어올 수 있게 비밀번호도 정해 주세요. 8자 이상이에요.`
-        : '8자 이상이에요.',
+      hint: !social
+        ? '8자 이상이에요.'
+        : linkRefused
+          ? `${PROVIDER_NAMES[social.provider]} 계정 연결 없이 만들어요. 비밀번호는 8자 이상이에요.`
+          : `${PROVIDER_NAMES[social.provider]} 계정으로 로그인할 수 있게 연결돼요. 계정을 잃어도 들어올 수 있게 비밀번호도 정해 주세요. 8자 이상이에요.`,
       kind: 'password',
       maxlength: 128,
       check: (v) => (v.length >= 8 ? '' : '비밀번호는 8자 이상이어야 해요.'),
@@ -92,18 +104,24 @@ export const createStudioFlow = (onCreated: (studio: Studio) => void, social?: P
     const verify_channels = VERIFY_CHANNELS.filter(([kind]) => kinds.includes(kind)).map(
       ([kind]) => d[`verify_channel_${kind}`],
     );
-    const res = await api<{ studio: Studio }>('/api/studios', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: d.name,
-        code: d.code.toLowerCase(),
-        password: d.password,
-        owner_email: d.owner_email,
-        owner_phone: d.owner_phone,
-        verify_channels,
-        social: social ? true : undefined,
-      }),
-    });
-    onCreated(res.studio);
+    const link = !!social && !linkRefused;
+    const body = {
+      name: d.name,
+      code: d.code.toLowerCase(),
+      password: d.password,
+      owner_email: d.owner_email,
+      owner_phone: d.owner_phone,
+      verify_channels,
+      social: link || undefined,
+    };
+    try {
+      const res = await api<{ studio: Studio }>('/api/studios', { method: 'POST', body: JSON.stringify(body) });
+      onCreated(res.studio);
+    } catch (e) {
+      const reason = e instanceof ApiError && SOCIAL_REFUSALS[e.code ?? ''];
+      if (!link || !reason) throw e;
+      onLinkRefused?.();
+      throw new Error(reason(PROVIDER_NAMES[social.provider]));
+    }
   },
 });

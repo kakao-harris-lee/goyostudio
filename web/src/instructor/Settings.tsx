@@ -120,7 +120,7 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
           <Button label="메시지 탭 열기" variant="primary" onClick={() => onTab('message')} />
         </HStack>
       </Card>
-      {!studio.is_demo && !!social?.providers.length && (
+      {!studio.is_demo && social && (social.providers.length > 0 || !!social.linked?.length) && (
         <SocialCard code={studio.code} status={social} reload={reloadSocial} />
       )}
       {!studio.is_demo && (

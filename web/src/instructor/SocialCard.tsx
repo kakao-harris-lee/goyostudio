@@ -55,6 +55,8 @@ export function SocialCard({ code, status, reload }: Props) {
   const [busy, run] = useBusy(`social-unlink:${code}`);
   const [linking, setLinking] = useState<{ provider: Provider; progress: Progress }>();
   const [unlinking, setUnlinking] = useState<Provider>();
+  // 키를 뺀 제공자의 연결도 끊을 수 있어야 한다
+  const shown = [...new Set([...status.providers, ...(status.linked ?? []).map((l) => l.provider)])];
 
   useEffect(() => {
     const result = peekSocialResult();
@@ -86,7 +88,7 @@ export function SocialCard({ code, status, reload }: Props) {
           연결하면 비밀번호 없이 로그인할 수 있어요.
         </Text>
         <List hasDividers>
-          {status.providers.map((provider) => {
+          {shown.map((provider) => {
             const linked = status.linked?.find((l) => l.provider === provider);
             return (
               <ListItem
@@ -126,7 +128,7 @@ export function SocialCard({ code, status, reload }: Props) {
         isOpen={!!unlinking}
         onOpenChange={() => setUnlinking(undefined)}
         title={unlinking ? `${PROVIDER_NAMES[unlinking]} 계정 연결을 끊을까요?` : ''}
-        description="끊은 뒤에도 이메일과 비밀번호로 로그인할 수 있어요."
+        description="끊은 뒤에도 이메일과 비밀번호로 로그인할 수 있어요. 이 계정으로 이미 로그인한 다른 기기는 그대로예요. 내보내려면 비밀번호를 바꿔 주세요."
         cancelLabel="닫기"
         actionLabel="연결 끊기"
         onAction={() => {

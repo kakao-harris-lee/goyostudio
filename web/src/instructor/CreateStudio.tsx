@@ -9,11 +9,17 @@ import { Wizard } from './Wizard';
 type Props = { social?: PendingSocial; onClose: () => void; onCreated: (studio: Studio) => void };
 
 export function CreateStudio({ social, onClose, onCreated }: Props) {
-  const flow = createStudioFlow((studio) => {
-    requestSetup(studio.code);
-    onClose();
-    onCreated(studio);
-  }, social);
+  const [linkRefused, setLinkRefused] = useState(false);
+  const flow = createStudioFlow(
+    (studio) => {
+      requestSetup(studio.code);
+      onClose();
+      onCreated(studio);
+    },
+    social,
+    linkRefused,
+    () => setLinkRefused(true),
+  );
   const [progress, setProgress] = useState(() => startProgress(flow));
   return (
     <Wizard
