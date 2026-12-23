@@ -59,10 +59,14 @@ export function openStudioAbout(studio: string) {
 }
 
 // 로그인 화면은 주소를 바꾸지 않고 덮어 열되 뒤로 가기로 닫혀야 한다
-export function openLogin() {
-  history.pushState({ login: true }, '', location.pathname + location.search);
+function pushLogin(linkHint?: string) {
+  history.pushState({ login: true, linkHint }, '', location.pathname + location.search);
   dispatchEvent(new PopStateEvent('popstate'));
 }
+
+// 버튼의 onClick에 그대로 넘기므로 인자를 받지 않는다
+export const openLogin = () => pushLogin();
+export const openLoginToLink = (provider: string) => pushLogin(provider);
 
 export const useLoginOpened = () => useSyncExternalStore(subscribe, () => !!history.state?.login);
 

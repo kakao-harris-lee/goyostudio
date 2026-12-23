@@ -17,10 +17,10 @@ goyo-studio-mvp-v4/
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
 ├── db/
-│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (14개 테이블)
+│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (15개 테이블)
 │   └── migrations/            # 기존 DB를 올리는 번호 붙은 SQL(`NNNN_이름.sql`, 0001은 동결)
 ├── backend/
-│   ├── requirements.txt       # Flask, gunicorn
+│   ├── requirements.txt       # Flask, gunicorn, Authlib, requests
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
 │   ├── database.py            # SQLite 연결, 초기화, 마이그레이션
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
@@ -71,6 +71,11 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
+| `GOYO_KAKAO_CLIENT_ID`·`GOYO_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. ID와 SECRET이 둘 다 있는 제공자만 켜지고, 하나만 있거나 키가 있는데 Authlib이 없으면 기동을 거부합니다(네이버·구글도 같음). 카카오 콘솔의 클라이언트 시크릿을 켜야 합니다. |
+| `GOYO_NAVER_CLIENT_ID`·`GOYO_NAVER_CLIENT_SECRET` | 네이버 로그인 키. |
+| `GOYO_GOOGLE_CLIENT_ID`·`GOYO_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. |
+
+제공자 콘솔에는 돌아올 주소(Redirect URI)로 `https://<도메인>/api/auth/social/kakao/callback`, `.../naver/callback`, `.../google/callback`을 등록합니다. `GOYO_BASE_URL`이 있으면 그 주소로, 없으면 접속한 주소로 만듭니다. 돌아온 주소에는 일회용 `code`·`state`가 실리므로 앞단 프록시에 접근 로그를 켜면 `/api/auth/social/*/callback`의 쿼리를 남기지 않게 설정합니다.
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
@@ -101,7 +106,7 @@ docker compose down                 # DB 볼륨은 남음
 - 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 자동으로 지우지 않으므로 새 버전이 정상인 것을 확인하면 지웁니다.
 - DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
 
-이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라집니다.
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다.
 
 1. `docker compose stop app`
 2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
@@ -115,6 +120,7 @@ docker compose down                 # DB 볼륨은 남음
 - 비상 연락처를 관계와 번호로 나누기 위해 `members.emergency_relation`이 추가됐고, `emergency_contact`에는 `0`으로 시작하는 9~11자리 번호만 숫자로 저장합니다(등록 카드의 `emergency_relation`은 줄바꿈 없는 20자 이하, 둘 다 비워 둘 수 있음). `emergency_contact`도 `NOT NULL DEFAULT ''`로 맞췄습니다.
 - 재등록 반려 안내를 위해 `renewal_requests.decision_note`(반려 사유)와 `refund_status`(`NONE`·`NEEDED`·`DONE`)가 추가됐습니다. 반려는 `REQUESTED`일 때만 되고 이미 처리된 요청은 409이며, 환불 완료는 `NEEDED`만 바꿉니다. 수강생 응답의 반려 안내는 14일 동안, 환불이 필요한 동안은 계속 보입니다.
 - 수강권 취소·복원을 위해 `passes.status`에 `CANCELLED`, `passes.cancelled_at`·`status_before_cancel`·`cancel_refund_payment_id`, `payments.kind`에 `REFUND`·`REFUND_REVERSAL`이 추가됐습니다. 취소된 수강권은 출석을 차감 없이 확인 필요로 남기고, 재등록 승인·연장은 취소 전 횟수·기간을 잇지 않고 오늘부터 새로 시작합니다(그 뒤 복원 불가). 복원은 만료일을 늘리지 않고 환불 줄을 더하기로 상쇄합니다.
+- 소셜 로그인을 위해 `studio_social_links`(제공자 이름과 고유 ID만 저장, `0002_social_links.sql`) 테이블이 추가됐습니다. 토큰·프로필·이메일은 저장하지 않고, 스튜디오를 지우면 함께 지워집니다.
 - 스튜디오 소유권 확인을 위해 `studios.status`(`PENDING`·`VERIFIED`·`SUSPENDED`, 기본 `PENDING`), `owner_phone`, `verify_channel`이 추가됐습니다. 새 스튜디오는 운영자가 승인하기 전까지 이름 검색에 나오지 않고, 수강생 화면에 계좌·송금 버튼이 닫히며, 로그인 없는 등록 카드 제출(`POST /api/register`)과 체험 신청(`POST /api/trials`)이 403으로 거절됩니다(이미 있는 회원·신청의 출석·조회·입금 보고는 그대로)(강사는 설정·수업·회원 입력을 미리 할 수 있음). 데모 스튜디오는 `VERIFIED`입니다. `POST /api/studios`는 `owner_phone`(휴대폰)을 필수로, `verify_channels`(`https://` 링크 배열, 링크마다 300자 이하, 최대 6개)를 선택으로 받아 `studios.verify_channel`에 줄바꿈으로 구분해 저장합니다.
 - 강사 로그인이 이메일+비밀번호로 바뀌면서 `studios.owner_email`(로그인 아이디, 소문자로 저장, 이메일 하나에 스튜디오 하나)이 추가됐습니다. `POST /api/studios`는 `owner_email`을 필수로 받고(형식이 틀리면 400, 이미 쓰인 이메일이면 409), `POST /api/auth/login`은 `code` 대신 `email`을 받습니다. 스튜디오 코드는 주소·QR에만 쓰입니다. 이메일로 메일을 보내지는 않으며, 개설 때 잘못 넣은 이메일은 운영자가 `manage.py set-email`로 고칩니다.
 - 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
@@ -123,7 +129,7 @@ docker compose down                 # DB 볼륨은 남음
 - `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `python manage.py backup <폴더>`로 백업해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
 
 ### 요청 제한 (로그인 없는 경로)
-접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다.
+접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)과 소셜 로그인 `callback`을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다(`callback`은 화면 이동이라 넘깁니다).
 
 | 경로 | 세는 것 | 한도 | 창 |
 |---|---|---|---|
@@ -133,6 +139,7 @@ docker compose down                 # DB 볼륨은 남음
 | `POST /api/renewals` | 같은 IP + 스튜디오의 저장된 재등록 요청 | 20건 | 1시간 |
 | `GET /api/studios/search` | 같은 IP의 요청 | 30번 | 1분 |
 | `POST /api/public/report` | 같은 IP + 스튜디오의 저장된 신고 | 3건 | 1시간 |
+| `GET /api/auth/social/<provider>/callback` | 같은 IP의 요청(강사 로그인 여부와 무관). 넘으면 429 대신 `/?social=failed`로 넘김 | 20번 | 10분 |
 | `POST /api/auth/login` | 같은 IP의 로그인 시도(성공도 셈). 로그인하려는 스튜디오의 유효한 기기 쿠키가 있는 요청은 IP 대신 그 기기 쿠키별로 따로 셈 | 30번 | 10분 |
 
 프로세스 메모리 방식이라 서버를 재시작하면 초기화되고, 프로세스를 여러 개 띄우면 프로세스마다 따로 셉니다.
@@ -144,7 +151,7 @@ cd backend
 python manage.py list [--status PENDING|VERIFIED|SUSPENDED]   # 코드·이름·상태·로그인 이메일·강사 휴대폰·공개 채널(없으면 -)·개설일
 python manage.py approve <코드>          # VERIFIED로 승인(정지된 스튜디오 복구도 같은 명령)
 python manage.py suspend <코드>          # SUSPENDED로 공개 중지
-python manage.py reset-password <코드>   # 임시 비밀번호를 한 번 출력하고, 기존 로그인은 모두 풀림
+python manage.py reset-password <코드>   # 임시 비밀번호를 한 번 출력하고, 기존 로그인은 모두 풀리며 소셜 계정 연결도 모두 끊김
 python manage.py set-email <코드> <이메일>  # 로그인 이메일을 바꿈(개설 때 잘못 넣은 경우). 다른 스튜디오가 쓰는 이메일은 거절
 python manage.py reports [<코드>]        # 기한 지난 신고를 먼저 지우고, 접수 시각·스튜디오 코드·처리 여부(처리 날짜 또는 미처리)·사유(최근 순)
 python manage.py resolve-reports <코드>  # 실행 시점의 그 스튜디오 미처리 신고 전부에 처리 시각을 찍고 건수를 출력(`reports`로 읽은 직후에 실행)
@@ -164,7 +171,7 @@ python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀.
 - WAL 모드는 네트워크 파일시스템에서 쓸 수 없으므로 DB는 로컬 디스크(볼륨)에 둡니다.
 - `purge`·`delete-studio`가 「지웠지만 WAL 파일을 비우지 못했어요」를 내고 종료 코드 1로 끝나면 삭제는 반영됐지만 지운 값이 `-wal` 파일에 남아 있습니다. 서버가 한가할 때 `python manage.py purge`를 다시 실행합니다(삭제한 스튜디오는 `delete-studio`를 다시 실행해도 WAL을 비우지 않습니다).
 - 지금 DB가 손상돼 `restore`가 실패하면 서버를 멈추고 `goyo.db`·`goyo.db-wal`·`goyo.db-shm`을 다른 곳으로 옮긴 뒤 다시 실행합니다.
-- 백업 파일과 `.before-restore`·`.pre-migration-v<N>.<시각>` 사본에는 회원 정보뿐 아니라 비밀번호 해시와 신고 사유가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
+- 백업 파일과 `.before-restore`·`.pre-migration-v<N>.<시각>` 사본에는 회원 정보뿐 아니라 비밀번호 해시, 신고 사유, 연결된 소셜 계정의 고유 ID가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다.
 - `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본, 그리고 백업이나 마이그레이션 도중 강제 종료되면 DB나 백업 폴더 옆에 남을 수 있는 `*.tmp*`(옆의 `-journal`·`-wal`·`-shm` 포함)는 운영자가 확인 뒤 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
 
 Docker Compose에서는 다음과 같이 합니다.
@@ -202,6 +209,7 @@ cd backend && python smoke.py
 | 영역 | Method & Path | 설명 |
 | :--- | :--- | :--- |
 | 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
+| 소셜 로그인 | `GET /api/auth/social`, `GET /api/auth/social/<provider>/start?intent=login\|link`, `GET /api/auth/social/<provider>/callback`, `POST /api/auth/social/<provider>/link`, `DELETE /api/auth/social/<provider>`, `GET/DELETE /api/auth/social/pending` | `provider`는 `kakao`·`naver`·`google`. 연결(`link`, 본문 `password`)·끊기는 강사 전용(데모 403)이고 연결 허가와 개설 대기 신원은 10분입니다. 제공자의 고유 ID로만 로그인시키며 이메일로 연결하지 않습니다. `POST /api/studios`에 `"social": true`를 보내면 대기 신원을 새 스튜디오에 연결합니다(비밀번호는 필수). `social`은 불리언만 받고(아니면 400), 대기 신원이 만료됐으면 400 `SOCIAL_EXPIRED`, 그 계정이 다른 스튜디오에 연결돼 있으면 409 `SOCIAL_TAKEN`입니다. 진행 중인 흐름은 브라우저마다 하나라 나중에 시작한 것만 이어집니다. 비밀번호를 바꾸거나 재설정하면 연결이 모두 끊깁니다. `callback`은 `?social=linked\|taken\|signup\|cancelled\|failed`가 붙은 화면이나 강사 화면으로 넘깁니다 |
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정(`phone_public` 연락처 공개, `hold_guide` 홀딩 규칙 300자 포함, 입력 규칙은 아래)·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history?month=&kind=`(`kind`는 `attendance`(기본)·`payments`·`trials`·`contacts`·`cancellations`이고 나머지는 `{month, kind, items}`로 주며 모르는 값은 400, 체험 줄에는 연락처·메모·입금자명·거절 사유를 싣지 않음) | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 이미 인정한 출석의 보강 인정은 409. 출석은 `member_id`+`phone_last4`가 맞을 때만 받고(`member_id` 없으면 400, 불일치 404), 같은 뒤 4자리 회원은 `/api/pass/lookup` 후보에서 고릅니다(출석 화면은 `include_trials: true`로 불러 오늘 확정된 체험자도 `kind: "trial"` 후보로 받고, 그 후보는 `POST /api/checkin/trial`(`trial_id`+`phone_last4`)로 출석합니다. 오늘 날짜의 `CONFIRMED` 신청만 `ATTENDED`로 바뀌고 이미 출석했으면 200, 확정 전이면 409, 그 밖은 404이며 회원 수강권·출석 기록은 건드리지 않습니다). 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |
 | 수업 시간표 | `GET/POST /api/classes`, `PUT/DELETE /api/classes/<id>`, `GET /api/schedule?month=YYYY-MM` | 매일/주 2·3회 반복 수업·휴강 예외일·월간 전개. 수정(`PUT`)은 보낸 필드만 바꾸고, 수업 시간(10~600분)·정원(1~1000)·체험비(0~1000만 원)가 숫자가 아니거나 범위 밖이면 만들기와 같이 400입니다. `PUT`의 `closed_dates`는 실제 `YYYY-MM-DD` 날짜를 쉼표로 이은 문자열이 아니면 400이고 아무것도 저장하지 않습니다. 만들기(`POST /api/classes`)는 잘못된 날짜를 버리고 나머지만 저장합니다. 앞으로의 날짜에 `REQUESTED`/`CONFIRMED` 체험 신청이 있으면 `start_time`·`weekdays`를 바꾸는 요청은 409(이름·휴강일 등 다른 필드는 저장) |
@@ -215,7 +223,7 @@ cd backend && python smoke.py
 | 재등록 | `POST /api/renewals`(`product_id`만 받음), `POST /api/renewals/<id>/approve`, `POST /api/renewals/<id>/reject`(`note` 필수, `refund_needed` 불리언), `POST /api/renewals/<id>/refunded` | 입금 확인 요청·승인(10만 원 이상 현금영수증 배지)·반려와 환불 완료 |
 | 문구 템플릿 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>`, `POST /api/templates/<id>/reset`, `POST /api/contact` | 기본 11종(등록 승인 `REGISTER_DONE`·재등록 반려 `RENEWAL_REJECT` 포함) + 커스텀 템플릿·원복·발송 기록 |
 
-- 모든 `/api/*` 요청은 `X-Studio-Code: <코드>` 헤더로 스튜디오를 지정합니다(개설·검색·로그인·로그아웃 제외). 강사 전용 엔드포인트는 해당 스튜디오 로그인 세션이 없으면 401 `{"error", "code": "AUTH_REQUIRED"}`이며 데모 스튜디오는 로그인 없이 허용됩니다. 다른 스튜디오의 id로 접근하면 404입니다.
+- 모든 `/api/*` 요청은 `X-Studio-Code: <코드>` 헤더로 스튜디오를 지정합니다(개설·검색·로그인·로그아웃과 소셜 로그인의 목록·`start`·`callback`·`pending` 제외). 강사 전용 엔드포인트는 해당 스튜디오 로그인 세션이 없으면 401 `{"error", "code": "AUTH_REQUIRED"}`이며 데모 스튜디오는 로그인 없이 허용됩니다. 다른 스튜디오의 id로 접근하면 404입니다.
 - 로그인 없이 부르는 `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/renewals`는 본문의 `member_id`를 같은 본문의 `phone_last4`가 그 회원과 일치할 때만 받고(불일치 404), 응답의 회원 객체에 전화번호·메모·비상 연락처를 넣지 않습니다. 
 - 입력 규칙: 회원·등록 카드·체험 신청의 연락처는 휴대폰 번호(`+82 10-…`도 받음)만 받아 숫자만 저장하고(`01012345678`), 중복·본인 확인 비교도 같은 형식으로 합니다. 보이지 않는 서식 문자(제로 너비 공백·방향 제어 등, 결합 이모지용 U+200D만 제외)는 거절하지 않고 저장 전에 지웁니다. 이름·입금자명은 줄바꿈 없이 1~30자, 메모는 300자, 등록 카드의 비상 연락처의 관계는 20자 이하, 번호는 전화번호(숫자 9~11자리, 유선 포함, 빈 값 허용)이며 넘거나 틀리면 자르지 않고 400과 어느 항목이 틀렸는지 알려 줍니다. `class_id`는 정수 또는 `null`, `class_id_explicit`는 불리언만 받습니다. 등록 카드 연락처에 글자가 섞이면(숫자·공백·`()+.-` 외) 400입니다. 스튜디오 개설에서 강사 호칭을 빈 값으로 보내면 400이고(안 보내면 `원장님`), 안내 문구(`msg_soft`·`msg_plain`)는 빈 값으로 저장할 수 없습니다. 본문이 JSON 객체가 아니거나 없는 경로·허용하지 않는 메서드·서버 오류는 `/api/` 아래에서 모두 `{"error": "한국어 메시지"}` JSON입니다. 형식 오류 400은 본인 확인 실패로 세지 않습니다.
 - 강사 입력 규칙(`POST /api/studio`·`/api/studios`, 보내지 않은 항목은 그대로 두고 틀리면 저장 없이 400): 스튜디오 이름 1~60자, 강사 호칭 1~30자(빈 값 불가), 종목 60자, 위치·주차·복장 안내 500자, 연장 기준 안내 300자, 은행 20자, 예금주 30자, 안내 문구(`msg_soft`·`msg_plain`) 1~1000자. 대표 연락처는 `0`으로 시작하는 9~11자리(`+82`는 국내 형식으로)로 숫자만, 계좌번호는 7~16자리로 숫자만 저장하며 비워 둘 수 있습니다. 카카오페이 링크는 비우거나 `https://qr.kakaopay.com/`·`https://link.kakaopay.com/`으로 시작해야 합니다. 임박 기준 일수 0~60, 임박 기준 횟수 0~50, 유예 일수 0~365는 정수만 받고, 토스 버튼·연락처 공개는 불리언만, 휴무일은 `YYYY-MM-DD`를 쉼표로 이어 보냅니다(틀린 항목이 있으면 400). 수업명 1~40자, 템플릿 제목 1~40자·본문 1~1000자·말투 `soft`/`plain`, 연락 기록 `channel`은 `SMS`/`SHARE`/`COPY`, `month`는 실제 `YYYY-MM`입니다.

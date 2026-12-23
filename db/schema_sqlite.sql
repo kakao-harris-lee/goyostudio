@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (14 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (15 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -269,4 +269,14 @@ CREATE TABLE IF NOT EXISTS studio_reports (
     reported_at TEXT NOT NULL,
     handled_at  TEXT,
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS studio_social_links (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id    INTEGER NOT NULL REFERENCES studios(id) ON DELETE CASCADE,
+    provider     TEXT NOT NULL CHECK (provider IN ('kakao', 'naver', 'google')),
+    provider_uid TEXT NOT NULL,
+    linked_at    TEXT NOT NULL,
+    UNIQUE (provider, provider_uid),
+    UNIQUE (studio_id, provider)
 );
