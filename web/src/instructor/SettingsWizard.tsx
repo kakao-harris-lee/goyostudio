@@ -113,7 +113,7 @@ function ProductActions({ code, product, onSaved, onDone }: ActionsProps) {
         onOpenChange={() => setConfirming(false)}
         title={`'${product.title}' 수강권을 삭제할까요?`}
         description="이미 접수된 재등록 요청은 그대로 유지돼요."
-        cancelLabel="취소"
+        cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {
           setConfirming(false);

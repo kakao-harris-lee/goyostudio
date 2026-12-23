@@ -215,7 +215,7 @@ export function App() {
         ) : (
           <VStack gap={4}>
             {studio?.is_demo && (
-              <Banner status="info" title="누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요." />
+              <Banner status="info" title="누구나 볼 수 있는 데모예요. 실제 개인정보는 입력하지 마세요." />
             )}
             <StudentScreens
               key={current.studio.code}

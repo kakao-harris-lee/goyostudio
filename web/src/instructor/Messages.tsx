@@ -15,7 +15,7 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { fmtPhone } from '../lib/format';
+import { dateText, fmtPhone } from '../lib/format';
 import { fillTpl } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -50,7 +50,7 @@ const messageRows = (dashboard: Dashboard): Row[] => [
     kind: m.status.state,
     name: m.name,
     phone: m.phone,
-    sub: `${m.status.label} · 잔여 ${m.status.remain_text} · 만료 ${m.status.end_date || '-'}`,
+    sub: `${m.status.label} · 잔여 ${m.status.remain_text} · 만료 ${dateText(m.status.end_date || '-')}`,
     memberId: m.id,
     vars: { name: m.name, remain: m.status.remain_text, end_date: m.status.end_date, status_label: m.status.label },
   })),
@@ -59,7 +59,7 @@ const messageRows = (dashboard: Dashboard): Row[] => [
     kind: 'TRIAL',
     name: t.name,
     phone: t.phone,
-    sub: `체험 ${t.target_date} ${t.start_time}`,
+    sub: `체험 ${dateText(t.target_date)} ${t.start_time}`,
     vars: trialVars(t),
   })),
 ];
@@ -107,7 +107,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
         <Card>
           <VStack gap={2}>
             <Heading level={4} accessibilityLevel={2} weight="bold">
-              ① 템플릿 고르기
+              ① 문구 고르기
             </Heading>
             <ToneToggle tone={tone} onTone={setTone} />
             <HStack gap={2} wrap="wrap">
@@ -221,7 +221,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
           </Heading>
           {!body.trim() || !chosen.length ? (
             <Text type="supporting" color="secondary">
-              템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
+              문구를 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
             </Text>
           ) : (
             <Grid columns={columns} gap={6} align="start">

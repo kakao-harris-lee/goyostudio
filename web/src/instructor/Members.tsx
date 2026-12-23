@@ -15,7 +15,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
 import { api } from '../lib/api';
-import { fmtPhone } from '../lib/format';
+import { dateText, fmtPhone } from '../lib/format';
 import { navigate } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, InstructorMember } from '../lib/types';
@@ -84,10 +84,10 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
             신규 등록 카드 링크 보내기
           </Text>
           <HStack gap={2} wrap="wrap">
-            <Button label="카톡/공유" variant="primary" onClick={() => send('SHARE', registerMessage)} />
+            <Button label="카톡 공유" variant="primary" onClick={() => send('SHARE', registerMessage)} />
             <Button label="문자" onClick={() => send('SMS', registerMessage)} />
             <Button label="복사" onClick={() => copy(registerMessage, '등록 링크를 복사했어요.')} />
-            <Button label="QR" onClick={() => setShowQr(true)} />
+            <Button label="QR 보기" onClick={() => setShowQr(true)} />
             <Button label="미리보기" variant="ghost" onClick={() => navigate({ mode: 'register' })} />
           </HStack>
         </VStack>
@@ -173,8 +173,8 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
   const info = isPending
     ? `희망: ${m.preferred_pass || '-'} · 카드 제출됨`
     : isCancelled
-      ? `${m.pass!.title} · ${m.pass!.cancelled_at!.slice(0, 10)} 취소`
-      : `${m.pass?.title || '-'} · 만료 ${m.status.end_date} · ${m.status.remain_text}${m.status.paused_at ? ` · 홀딩 시작 ${m.status.paused_at}` : ''}`;
+      ? `${m.pass!.title} · ${dateText(m.pass!.cancelled_at!)} 취소`
+      : `${m.pass?.title || '-'} · 만료 ${dateText(m.status.end_date)} · ${m.status.remain_text}${m.status.paused_at ? ` · 홀딩 시작 ${dateText(m.status.paused_at)}` : ''}`;
 
   const toggleHold = () =>
     runHold(async () => {
@@ -185,9 +185,9 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
         });
         notify(
           !paused
-            ? '홀딩 처리했어요.'
+            ? '홀딩했어요.'
             : res.held_days
-              ? `쉰 ${res.held_days}일만큼 만료일이 ${res.pass.end_date}로 늘었어요`
+              ? `쉰 ${res.held_days}일만큼 만료일이 ${dateText(res.pass.end_date)}로 늘었어요.`
               : '수강을 재개했어요.',
         );
       });
@@ -205,6 +205,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
     runDelete(async () => {
       await attempt(async () => {
         await api(`/api/members/${m.id}`, { method: 'DELETE' });
+        notify(`${m.name}님 정보를 삭제했어요.`);
         await reload();
       });
     });
@@ -231,7 +232,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
               </Text>
               {m.last_renewal && (
                 <Text type="supporting" color="secondary">
-                  {`최근 재등록: ${m.last_renewal.confirmed_at?.slice(0, 10)} (${m.last_renewal.pass_title})`}
+                  {`최근 재등록: ${dateText(m.last_renewal.confirmed_at ?? '')} (${m.last_renewal.pass_title})`}
                 </Text>
               )}
               {m.memo && (
@@ -258,7 +259,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                 ))}
             </VStack>
             <HStack gap={1} wrap="wrap">
-              {/* 복원 뒤 「+연장」이 「복원」의 DOM 버튼을 이어받아야 포커스가 남는다 */}
+              {/* 복원 뒤 「연장」이 「복원」의 DOM 버튼을 이어받아야 포커스가 남는다 */}
               {isPending ? (
                 <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
                   승인
@@ -272,14 +273,14 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                     onClick={() => setConfirming('restore')}>
                     복원
                   </Button>
-                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
-                    +연장
+                  <Button label={`${m.name} 연장`} onClick={() => onPass('EXTEND')}>
+                    연장
                   </Button>
                 </>
               ) : (
                 <>
-                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
-                    +연장
+                  <Button label={`${m.name} 연장`} onClick={() => onPass('EXTEND')}>
+                    연장
                   </Button>
                   <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
                     {paused ? '홀딩 해제' : '홀딩'}
@@ -311,8 +312,8 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
         onOpenChange={() => setConfirming(undefined)}
         title={`${m.name}님 수강권을 복원할까요?`}
         description={who}
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="복원"
         actionVariant="primary"
         onAction={() => {
           setConfirming(undefined);
@@ -324,7 +325,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
         onOpenChange={() => setConfirming(undefined)}
         title={`${m.name}님 정보를 삭제할까요?`}
         description={refundPending ? '환불이 필요한 재등록 반려가 남아 있어요.' : who}
-        cancelLabel="취소"
+        cancelLabel="닫기"
         actionLabel="삭제"
         onAction={() => {
           setConfirming(undefined);

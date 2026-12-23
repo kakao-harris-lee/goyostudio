@@ -27,7 +27,7 @@ export function InstructorApp({ studio, onCreate, ...screens }: Props) {
         {studio.is_demo && (
           <Banner
             status="info"
-            title="누구나 볼 수 있는 데모입니다. 실제 개인정보를 입력하지 마세요."
+            title="누구나 볼 수 있는 데모예요. 실제 개인정보는 입력하지 마세요."
             // endContent는 글 옆 자리를 먼저 차지해 좁은 폭에서 글이 여러 줄로 접힌다
             description={isNarrow ? <HStack>{create}</HStack> : undefined}
             endContent={isNarrow ? undefined : create}

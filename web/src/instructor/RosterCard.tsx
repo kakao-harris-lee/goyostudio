@@ -195,7 +195,7 @@ function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
         endContent={
           <HStack gap={2} align="center">
             {x.check_status !== 'NORMAL' && <Token label={label} color={color} />}
-            <Button label={`${x.name} 취소`} variant="ghost" isLoading={busy} onClick={() => setConfirming(true)}>
+            <Button label={`${x.name} 출석 취소`} variant="ghost" isLoading={busy} onClick={() => setConfirming(true)}>
               취소
             </Button>
           </HStack>
@@ -206,8 +206,8 @@ function AttendeeRow({ dashboard, attendee: x, date, reload }: AttendeeProps) {
         onOpenChange={setConfirming}
         title={`${x.name}님의 출석을 취소할까요?`}
         description="차감된 횟수는 돌려줘요."
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="출석 취소"
         onAction={() => {
           setConfirming(false);
           run(async () => {
@@ -317,8 +317,8 @@ function Candidate({ dashboard, member, date, row, onDone }: CandidateProps) {
         onOpenChange={setConfirming}
         title={`${member.name}님을 ${monthDay(date)} ${row.start_time} ${row.title}에 출석 처리할까요?`}
         description={`${member.name} (${member.phone_last4}) · ${member.status.label}`}
-        cancelLabel="취소"
-        actionLabel="확인"
+        cancelLabel="닫기"
+        actionLabel="출석 처리"
         actionVariant="primary"
         onAction={() => {
           setConfirming(false);

@@ -44,15 +44,15 @@ const DEMO_MEMBERS = [
   ['1234', '횟수'],
   ['5678', '임박'],
   ['9012', '만료'],
-  ['2468', '주2회'],
+  ['2468', '주 2회'],
   ['7777', '자유'],
   ['3456', '홀딩'],
 ];
 const DEMO_TIMES = [
   ['', '현재'],
   ['06:50', '06:50 새벽'],
-  ['07:55', '07:55 재스캔'],
-  ['09:50', '09:50 연강'],
+  ['07:55', '07:55 다시 출석'],
+  ['09:50', '09:50 이어지는 수업'],
   ['19:10', '19:10 저녁'],
 ];
 
@@ -66,8 +66,10 @@ function resultBadge(result: CheckinResult) {
 
 const classLabel = (c: ClassSlot) => `${c.start_time} ${c.title}`;
 
+const SEAL_SIZE = 'calc(var(--size-element-lg) + var(--spacing-5))';
+
 const seal = (
-  <Card variant="seal" padding={0} width="var(--size-element-lg)" height="var(--size-element-lg)">
+  <Card variant="seal" padding={0} width={SEAL_SIZE} height={SEAL_SIZE}>
     <Center height="100%">
       <Icon icon="check" color="success" size="lg" />
     </Center>
@@ -179,7 +181,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           result: prev.result && { ...prev.result, matched_class: res.matched_class },
           isChangingClass: false,
         }));
-        toast({ body: '수업 시간이 변경되었어요.' });
+        toast({ body: '수업을 바꿨어요.' });
       } catch (e) {
         showError((e as Error).message);
       }
@@ -196,6 +198,10 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
 
   const retype = () => setCandidates(null);
   const badge = result && resultBadge(result);
+  const canRenew =
+    !!result &&
+    (result.check_status === 'EXPIRING' || result.check_status === 'OVERDUE_VISIT') &&
+    !result.member.pending_renewal;
 
   return (
     <VStack gap={4}>
@@ -204,7 +210,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           <VStack gap={4}>
             <VStack gap={2}>
               <HStack>
-                <Token label={selection.reason === 'OVERLAP' ? '연강 전환 시간' : '수업 선택'} color="blue" />
+                <Token label={selection.reason === 'OVERLAP' ? '이어지는 수업 시간' : '수업 선택'} color="blue" />
               </HStack>
               <Heading level={3} accessibilityLevel={1}>
                 {selection.member.name}님, {selection.message}
@@ -232,7 +238,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
                 />
               ))}
               <Button
-                label="시간표 외 / 자율 수업으로 체크"
+                label="시간표에 없는 수업으로 출석"
                 variant="ghost"
                 isDisabled={busy}
                 onClick={() =>
@@ -306,19 +312,22 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
             studio={studio}
             member={result.member}
             products={products}
-            canRenew={result.check_status === 'EXPIRING' || result.check_status === 'OVERDUE_VISIT'}
+            canRenew={canRenew}
+            triggerClassName="pinned-action"
             onChange={(member) =>
               setState((prev) =>
                 prev.result?.member.id === member.id ? { ...prev, result: { ...prev.result, member } } : prev,
               )
             }
           />
-          <Button
-            label="닫기"
-            variant="ghost"
-            size="lg"
-            onClick={() => update({ result: null, isChangingClass: false })}
-          />
+          <VStack className={canRenew ? undefined : 'pinned-action'}>
+            <Button
+              label="닫기"
+              variant={canRenew ? 'ghost' : 'primary'}
+              size="lg"
+              onClick={() => update({ result: null, isChangingClass: false })}
+            />
+          </VStack>
         </VStack>
       )}
 
@@ -334,15 +343,17 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               {trial.trial.start_time} {trial.trial.class_title}
             </Text>
           </VStack>
-          <Button
-            label="이어서 등록 카드 작성"
-            variant="primary"
-            size="lg"
-            onClick={() => {
-              update({ trial: null });
-              navigate({ mode: 'register' });
-            }}
-          />
+          <VStack className="pinned-action">
+            <Button
+              label="이어서 등록 카드 작성"
+              variant="primary"
+              size="lg"
+              onClick={() => {
+                update({ trial: null });
+                navigate({ mode: 'register' });
+              }}
+            />
+          </VStack>
           <Button label="닫기" variant="ghost" size="lg" onClick={() => update({ trial: null })} />
         </VStack>
       )}
@@ -357,7 +368,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               <Text weight="bold">{saved.name}님으로 바로 출석</Text>
             </VStack>
             <Button
-              label="1탭 출석"
+              label="바로 출석"
               variant={result || selection || trial || candidates ? 'secondary' : 'primary'}
               size="lg"
               isDisabled={busy}
@@ -427,7 +438,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
               </Text>
               <Heading level={result || selection || trial ? 2 : 1}>전화번호 뒤 4자리</Heading>
               <Text type="supporting" color="secondary">
-                앱 설치 없이 출석 · 수업 전/후 자유 체크
+                앱 설치 없이, 수업 전후에 출석해요
               </Text>
               <Text size="3xl" weight="bold" hasTabularNumbers>
                 {pin.padEnd(4, '•').split('').join(' ')}
@@ -441,13 +452,13 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
             {studio.is_demo && (
               <Card variant="muted">
                 <VStack gap={2} hAlign="center">
-                  <Text type="supporting">데모 회원 (1탭 테스트)</Text>
+                  <Text type="supporting">데모 회원 (누르면 바로 찾아요)</Text>
                   <HStack gap={2} wrap="wrap" justify="center">
                     {DEMO_MEMBERS.map(([last4, label]) => (
                       <Button key={last4} label={`${last4} ${label}`} isDisabled={busy} onClick={() => lookup(last4)} />
                     ))}
                   </HStack>
-                  <Text type="supporting">데모 시각 (슬롯 매칭 테스트)</Text>
+                  <Text type="supporting">데모 시각 (시간에 맞는 수업이 골라져요)</Text>
                   <HStack gap={2} wrap="wrap" justify="center">
                     {DEMO_TIMES.map(([value, label]) => (
                       <ToggleButton

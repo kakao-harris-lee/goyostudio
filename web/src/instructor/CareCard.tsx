@@ -6,6 +6,7 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState } from 'react';
+import { dateText } from '../lib/format';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, InstructorMember } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -40,7 +41,7 @@ export function CareCard({ dashboard, member: m, reload, onExtend }: Props) {
           <Token label={m.status.label} color={m.status.state === 'OVERDUE' ? 'red' : 'yellow'} />
         </HStack>
         <Text type="supporting" color="secondary">
-          {`만료 ${m.status.end_date} · 잔여 ${m.status.remain_text}`}
+          {`만료 ${dateText(m.status.end_date)} · 잔여 ${m.status.remain_text}`}
           {m.contacted_today && (
             <>
               {' · '}
@@ -75,8 +76,8 @@ export function CareCard({ dashboard, member: m, reload, onExtend }: Props) {
           <Button label={`${m.name} 복사`} variant="ghost" onClick={() => contact('COPY')}>
             복사
           </Button>
-          <Button label={`${m.name} +연장`} variant="ghost" onClick={onExtend}>
-            +연장
+          <Button label={`${m.name} 연장`} variant="ghost" onClick={onExtend}>
+            연장
           </Button>
         </HStack>
       </VStack>

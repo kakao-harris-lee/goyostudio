@@ -29,7 +29,7 @@ const PASS_TEXT = {
   TRIAL: {
     title: (name: string) => `${name}님 본 등록 전환`,
     note: '체험 정보(이름·연락처·주의 부위)가 정식 회원으로 복사돼요.',
-    submit: '회원 전환 완료',
+    submit: '정식 회원으로 전환',
     receiptNote: '전환하면 할 일 탭에 현금영수증 발급 카드가 남아요.',
   },
   REGISTER: {
@@ -118,7 +118,7 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
           target.kind === 'TRIAL'
             ? `${member.name}님이 정식 회원으로 전환됐어요!`
             : target.kind === 'REGISTER'
-              ? '수강권이 부여되어 바로 출석할 수 있어요!'
+              ? '수강권을 정했어요. 바로 출석할 수 있어요.'
               : '수강권이 연장됐어요.',
         );
         await reload();
@@ -139,7 +139,7 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
                 {expired ? '만료된 수강권이라 오늘부터 기간을 계산해요.' : text.note}
               </Text>
               <RadioList
-                label="부여할 수강권"
+                label="수강권"
                 value={String(productId)}
                 onChange={(value) => onPick({ productId: Number(value) })}
               >

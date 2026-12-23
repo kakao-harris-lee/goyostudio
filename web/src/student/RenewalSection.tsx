@@ -22,7 +22,7 @@ const PAY_CHOICES: [PaymentMethod, string][] = [
   ['CASH', '현금'],
 ];
 const REFUND_LINES: Record<string, string> = {
-  NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요.',
+  NEEDED: '내신 금액은 강사님이 확인 후 환불해 드려요.',
   DONE: '환불이 완료됐어요.',
 };
 
@@ -32,9 +32,10 @@ type Props = {
   products: Product[];
   canRenew: boolean;
   onChange: (member: Member) => void;
+  triggerClassName?: string;
 };
 
-export function RenewalSection({ studio, member, products, canRenew, onChange }: Props) {
+export function RenewalSection({ studio, member, products, canRenew, onChange, triggerClassName }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
   const [busy, run] = useBusy(`renewal:${member.id}`);
@@ -105,7 +106,7 @@ export function RenewalSection({ studio, member, products, canRenew, onChange }:
               <Text weight="bold">재등록 확인 대기 중</Text> · {pending.pass_title} ({won(pending.amount)} /{' '}
               {PAY_LABELS[pending.payment_method] ?? pending.payment_method})
             </Text>
-            <Text>{studio.instructor_name} 확인 후 잔여 횟수·만료일이 자동 갱신됩니다.</Text>
+            <Text>{studio.instructor_name} 확인하면 남은 횟수와 만료일이 자동으로 바뀌어요.</Text>
             <ContactButtons
               phone={studio.phone}
               smsBody={`[${member.name}] 재등록 요청 보냈어요. 확인 부탁드려요.`}
@@ -114,7 +115,9 @@ export function RenewalSection({ studio, member, products, canRenew, onChange }:
           </VStack>
         </Card>
       ) : !canRenew ? null : !isGuideOpen ? (
-        <Button label="재등록 안내 보기" variant="primary" size="lg" onClick={() => setGuideOpen(true)} />
+        <VStack className={triggerClassName}>
+          <Button label="재등록 안내 보기" variant="primary" size="lg" onClick={() => setGuideOpen(true)} />
+        </VStack>
       ) : !product ? (
         <Card variant="muted">
           <VStack gap={2}>
@@ -127,7 +130,7 @@ export function RenewalSection({ studio, member, products, canRenew, onChange }:
           <VStack gap={4}>
             <VStack gap={1}>
               <Text weight="bold" color="accent">
-                재등록 안내 & 확인 요청
+                재등록 안내와 확인 요청
               </Text>
               {studio.renewal_guide && <Text type="supporting">{studio.renewal_guide}</Text>}
             </VStack>
@@ -157,8 +160,8 @@ export function RenewalSection({ studio, member, products, canRenew, onChange }:
             />
             {error && <FieldStatus type="error" message={error} variant="detached" />}
             <VStack gap={2}>
-              <Button label="입금/재등록 확인 요청" variant="primary" size="lg" isLoading={busy} onClick={submit} />
-              <Button label="취소" variant="ghost" isDisabled={busy} onClick={closeGuide} />
+              <Button label="재등록 확인 요청하기" variant="primary" size="lg" isLoading={busy} onClick={submit} />
+              <Button label="안내 접기" variant="ghost" isDisabled={busy} onClick={closeGuide} />
             </VStack>
           </VStack>
         </Card>
