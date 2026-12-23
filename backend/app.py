@@ -12,6 +12,7 @@ from functools import wraps
 from html import escape
 from urllib.parse import quote, urlsplit
 from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, redirect, request, send_from_directory, session
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -54,6 +55,11 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
+PROXY_HOPS = os.environ.get("GOYO_PROXY_HOPS") or "0"
+if PROXY_HOPS not in ("0", "1", "2"):
+    raise RuntimeError("GOYO_PROXY_HOPS는 0, 1, 2 중 하나여야 해요.")
+# 대표 주소 판정이 Host에 기대므로 접속 주소만 믿는다. x_proto는 기본값이 1이라 0을 적어야 꺼진다
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=int(PROXY_HOPS), x_proto=0)
 
 
 class StudioCodeConverter(BaseConverter):
@@ -82,7 +88,9 @@ def redirect_to_base_url():
 
 
 @app.after_request
-def cache_hashed_assets(response):
+def set_cache_headers(response):
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
     # /assets/../index.html은 해시 없는 파일을 내주므로 오래 캐시하면 안 된다
     hashed = request.path.startswith("/assets/") and ".." not in request.path
     if request.endpoint == "static" and hashed and response.status_code in (200, 206, 304):

@@ -9,7 +9,8 @@ goyo-studio-mvp-v4/
 ├── AGENTS.md                  # 목표, 로드맵, Python 컨벤션, Slop 회피·테스트 원칙
 ├── README.md                  # 실행 가이드, 샘플 테스트 시나리오, API 요약
 ├── Dockerfile                 # 앱 이미지(프런트 빌드 단계 + gunicorn, worker 1개 + 스레드)
-├── compose.yaml               # `docker compose up` 구성(앱 1개, DB 볼륨)
+├── compose.yaml               # `docker compose up` 구성(앱 1개, DB 볼륨), `deploy` 프로필은 프록시·매일 작업 추가
+├── Caddyfile                  # 배포용 HTTPS 프록시 설정
 ├── .dockerignore              # 이미지 빌드에서 뺄 파일
 ├── .env.example               # compose 환경 변수 예시
 ├── docs/
@@ -58,10 +59,10 @@ docker compose down                 # DB 볼륨은 남음
 ```
 - 이미지 빌드가 프런트(`web/`)도 함께 빌드합니다. Node를 따로 설치하지 않아도 되고, 최종 이미지에는 빌드 결과(`web/dist`)만 들어갑니다.
 - 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
-- 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. HTTPS 프록시와 접속 IP 설정을 넣기 전에는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오갑니다.
+- 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. 이 포트는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오가고, 프록시를 거치지 않은 요청은 접속 IP를 꾸밀 수 있습니다. 밖에 여는 방법은 아래 「배포」입니다.
 - DB는 named volume `data`(실제 이름은 `<프로젝트 이름>_data`)의 `/data/goyo.db`에 있습니다.
 - 스키마가 바뀐 이미지를 띄우면 시작할 때 자동으로 마이그레이션합니다(「스키마를 바꿀 때」). `docker compose down -v`는 볼륨을 지워 **DB와 볼륨 안의 백업이 모두 사라집니다.**
-- 리버스 프록시는 포함하지 않습니다. 앞에 두면 접속 IP로 세는 요청 제한이 프록시 IP 하나로 묶입니다.
+- HTTPS 프록시와 매일 백업·정리는 `deploy` 프로필에만 있습니다.
 
 ### 환경 변수
 | 변수 | 설명 |
@@ -70,7 +71,33 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_ENV=production` | 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
+| `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). |
+| `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). compose에서는 비우면 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. |
+| `GOYO_JOBS_AT` | 매일 작업 시각, 한국 시각 `HH:MM`(기본 `04:30`). |
+| `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). |
 | `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
+
+### 배포
+서버 한 대에서 HTTPS 프록시(Caddy), 앱, 매일 작업을 함께 띄웁니다.
+
+1. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. 서버의 80·443(TCP, UDP 443은 HTTP/3용)을 엽니다. Docker의 IPv6를 설정하지 않았다면 AAAA 레코드는 만들지 않습니다(IPv6 접속자가 모두 같은 IP로 보일 수 있습니다).
+2. `.env.example`을 `.env`로 복사해 `GOYO_ENV=production`, `GOYO_SECRET_KEY`, `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_DOMAIN=goyostudio.kr`을 채웁니다. `GOYO_PUBLISH`는 비워 둡니다.
+3. `docker compose --profile deploy up -d --build`. 인증서는 Caddy가 받아 `caddy_data` 볼륨에 둡니다.
+4. 확인합니다.
+   - `docker compose --profile deploy ps`에서 `app`·`jobs`가 healthy, `proxy`가 running
+   - `curl -sI https://goyostudio.kr/api/health`에 `strict-transport-security`와 `cache-control: no-store`
+   - `curl -sI http://goyostudio.kr/`이 `https://`로 넘김
+   - 접속 IP: PC에서 `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429일 때, 다른 회선의 휴대폰(와이파이 끔)에서는 스튜디오 검색이 돼야 합니다. 휴대폰도 막히면 앱이 접속자 IP를 못 보는 것입니다.
+
+- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 뺍니다.
+- 접속 IP는 `app`의 포트가 서버 자신에만 열려 있다는 전제에서 믿을 수 있습니다. 프록시를 거치지 않는 요청은 `X-Forwarded-For`를 꾸밀 수 있습니다.
+- Cloudflare를 쓰면 DNS 전용(프록시 끔)으로 둡니다. Cloudflare 프록시를 켜면 이 구성 그대로는 접속자 IP가 아니라 Cloudflare 주소로 요청 제한이 묶입니다.
+- 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
+- 내릴 때는 `docker compose --profile deploy down`입니다.
+
+**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개)하고 `purge`를 실행합니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
+
+`jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나 첫 실행이 실패한 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결), 고친 뒤 `docker compose --profile deploy restart jobs`로 다시 실행합니다. unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
 - 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/`
@@ -153,10 +180,12 @@ python manage.py purge                   # 매일 정리: 1년 지난 결제·�
 python manage.py delete-studio <코드> [--yes]  # 스튜디오와 그 데이터 전부 삭제. --yes 없이는 지울 건수만 표시. 되돌릴 수 없음, 데모는 거절
 python manage.py backup <폴더> [--keep N]  # <폴더>/goyo-YYYYmmdd-HHMMSS.db(한국 시각)를 만들고 최근 N개(기본 14)만 남김
 python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀. 서버를 멈춘 뒤 실행. --yes 없이는 덮어쓸 대상만 표시
+python manage.py daily [--check]         # 켜 둔 채 매일 backup·purge(compose의 jobs 서비스), --check는 최근 성공 확인
 ```
 없는 코드는 오류 메시지와 종료 코드 1이고, 데모 스튜디오는 `suspend`·`reset-password`를 거절합니다. 임시 비밀번호는 안전한 경로로 강사에게 전하고 설정 탭에서 바꾸게 안내하세요.
 
 ### 백업·복원
+- `deploy` 프로필의 `jobs`가 매일 `/data/backups`에 백업합니다(「배포」). 그 밖의 실행 방식에서는 직접 걸어야 합니다.
 - DB는 WAL 모드라 DB 파일 옆에 `-wal`·`-shm` 파일이 생깁니다. DB 파일 하나만 복사하면 최근 내용이 빠질 수 있으니 `backup` 명령을 씁니다. 서버를 켠 채 실행할 수 있습니다.
 - `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다. DB 파일이 없거나 고요 스튜디오 DB가 아니면 아무것도 만들지 않고 종료 코드 1입니다.
 - `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌리고 이번 시도에서 생긴 `.pre-migration` 사본을 지웁니다.

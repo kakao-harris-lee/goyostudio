@@ -1,10 +1,13 @@
 services:
   app:
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
     environment:
       GOYO_ENV: ${GOYO_ENV:-}
       GOYO_SECRET_KEY: ${GOYO_SECRET_KEY:-}
       GOYO_BASE_URL: ${GOYO_BASE_URL:-}
+      # compose에는 프로필별 환경 변수가 없어, 도메인을 넣은 배포에서만 1이 되게 한다
+      GOYO_PROXY_HOPS: ${GOYO_PROXY_HOPS:-${GOYO_DOMAIN:+1}}
     ports:
       - "${GOYO_PUBLISH:-127.0.0.1:8000}:8000"
     volumes:
@@ -17,5 +20,46 @@ services:
       retries: 3
       start_period: 10s
 
+  proxy:
+    image: caddy:2
+    profiles: [deploy]
+    environment:
+      GOYO_DOMAIN: ${GOYO_DOMAIN:-}
+      GOYO_CADDY_TLS: ${GOYO_CADDY_TLS:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  jobs:
+    image: ${COMPOSE_PROJECT_NAME}-app
+    pull_policy: never
+    profiles: [deploy]
+    command: ["python", "manage.py", "daily"]
+    # python이 PID 1이면 SIGTERM을 무시해 멈출 때마다 강제 종료를 기다린다
+    init: true
+    environment:
+      GOYO_JOBS_AT: ${GOYO_JOBS_AT:-}
+      GOYO_JOBS_PING_URL: ${GOYO_JOBS_PING_URL:-}
+    volumes:
+      - data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "daily", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
 volumes:
   data:
+  caddy_data:

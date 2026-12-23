@@ -1,6 +1,7 @@
 import contextlib
 import glob
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -21,6 +22,7 @@ TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
 database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
 
 SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
+os.environ.pop("GOYO_PROXY_HOPS", None)
 import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
 if SHELL_BASE_URL is not None:
     os.environ["GOYO_BASE_URL"] = SHELL_BASE_URL
@@ -2080,6 +2082,92 @@ def share_address_check():
         goyo.BASE_URL = ""
 
 
+def proxy_cache_check():
+    def load(hops):
+        os.environ["GOYO_PROXY_HOPS"] = hops
+        spec = importlib.util.spec_from_file_location(f"goyo_hops_{hops}", goyo.__file__)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                spec.loader.exec_module(module)
+        except RuntimeError:
+            return None
+        finally:
+            del os.environ["GOYO_PROXY_HOPS"]
+        return module
+
+    def search(module, forwarded):
+        return module.app.test_client().get("/api/studios/search?q=x", headers={"X-Forwarded-For": forwarded}).status_code
+
+    one, zero = load("1"), load("0")
+    spoofed = [search(one, f"203.0.113.{n}, 198.51.100.1") for n in range(31)]
+    neighbor = search(one, "198.51.100.1, 198.51.100.2")
+    ignored = [search(zero, f"203.0.113.{n}") for n in range(31)]
+    check("GOYO_PROXY_HOPS=1은 X-Forwarded-For의 마지막 값을 접속 IP로 쓰고(앞에 꾸며 붙여도 제한에 걸림), 0은 헤더를 무시, 0~2 밖의 값은 기동 거부",
+          spoofed == [200] * 30 + [429] and neighbor == 200 and ignored == [200] * 30 + [429]
+          and [load(v) for v in ("3", "-1", "one")] == [None] * 3, (spoofed[-2:], neighbor, ignored[-2:]))
+
+    real_static = goyo.app.static_folder
+    goyo.app.static_folder = tempfile.mkdtemp(dir=TMP_DIR)
+    os.makedirs(os.path.join(goyo.app.static_folder, "assets"))
+    with open(os.path.join(goyo.app.static_folder, "assets", "a.js"), "w") as f:
+        f.write("1")
+    try:
+        client = new_client()
+        api = [client.get(path, headers={"X-Studio-Code": DEMO}).headers.get("Cache-Control") for path in ("/api/health", "/api/dashboard", "/api/no-such")]
+        conn = database.get_conn()
+        photo = conn.execute("SELECT p.id, s.code FROM studio_photos p JOIN studios s ON s.id=p.studio_id").fetchone()
+        conn.close()
+        kept = [client.get(path).headers.get("Cache-Control") for path in (f"/api/public/photos/{photo['id']}?studio={photo['code']}", "/assets/a.js")]
+    finally:
+        goyo.app.static_folder = real_static
+    check("/api 응답은 no-store, 사진과 해시 붙은 정적 파일은 기존 캐시 헤더 유지",
+          api == ["no-store"] * 3 and kept == ["public, max-age=86400", "public, max-age=31536000, immutable"], (api, kept))
+
+
+def daily_check():
+    real_db, real_purge, real_urlopen = database.DB_PATH, manage.purge, manage.urlopen
+    folder = tempfile.mkdtemp(dir=TMP_DIR)
+    database.DB_PATH = os.path.join(folder, "goyo.db")
+    database.init_db()
+    pings, sleeps, attempts = [], [], []
+    manage.urlopen = lambda url, timeout: pings.append((url, timeout)) or io.BytesIO()
+    os.environ["GOYO_JOBS_PING_URL"] = "https://ping.example/secret"
+    at = datetime.strptime("04:30", "%H:%M").time()
+    due = datetime(2030, 1, 2, 4, 30)
+    backups = lambda: len(os.listdir(os.path.join(folder, "backups")))
+    out = io.StringIO()
+
+    def tick(now):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return manage.daily_tick(at, now, sleeps.append)
+
+    try:
+        early = tick(due - timedelta(minutes=1))
+        manage.write_time("daily-first-run", due)
+        waiting = (manage.daily_check(due - timedelta(minutes=1)), manage.daily_check(due))
+        manage.purge = lambda: attempts.append(1) or 1
+        tick(due)
+        check("daily: 정리가 계속 실패하면 10분 간격으로 3번 더 시도하고 성공 파일도 핑도 없음, 첫 실행 시각이 지나면 unhealthy",
+              not early and waiting == (0, 1) and len(attempts) == 4 and sleeps == [600] * 3
+              and manage.read_time("daily-success") is None and not pings, (early, waiting, len(attempts), sleeps, pings))
+        manage.purge = real_purge
+        ran = tick(due + timedelta(days=1))
+        made = backups()
+        again = tick(due + timedelta(days=1, hours=5))
+        check("daily: 성공하면 성공 파일과 핑 한 번, 같은 날에는 다시 돌지 않고 핑 주소는 출력에 없음",
+              ran and not again and manage.read_time("daily-success") == due + timedelta(days=1) and backups() == made
+              and pings == [("https://ping.example/secret", 5)] and "secret" not in out.getvalue(), (ran, again, pings, out.getvalue()))
+        manage.purge = lambda: 1
+        tick(due + timedelta(days=2))
+        health = [manage.daily_check(due + timedelta(days=1, hours=h)) for h in (25, 27)]
+        check("daily: 실패한 날은 성공 시각이 그대로이고 26시간이 지나면 unhealthy",
+              manage.read_time("daily-success") == due + timedelta(days=1) and len(pings) == 1 and health == [0, 1], (health, pings))
+    finally:
+        database.DB_PATH, manage.purge, manage.urlopen = real_db, real_purge, real_urlopen
+        del os.environ["GOYO_JOBS_PING_URL"]
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
@@ -2315,6 +2403,8 @@ def main():
     backup_restore_check()
     backup_guard_check()
     wal_purge_check()
+    proxy_cache_check()
+    daily_check()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")
