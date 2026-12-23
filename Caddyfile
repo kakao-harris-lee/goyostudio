@@ -1,0 +1,24 @@
+{
+	# 앱에 닿지 못할 때의 오류 로그에도 요청(접속 주소, 콜백의 code·state)이 실린다
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+# 접근 로그(log)를 켜면 접속 주소와 소셜 로그인 콜백의 code·state가 디스크에 남는다
+{$GOYO_DOMAIN} {
+	{$GOYO_CADDY_TLS}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8000
+}
+
+www.{$GOYO_DOMAIN} {
+	{$GOYO_CADDY_TLS}
+	header Strict-Transport-Security "max-age=31536000"
+	redir https://{$GOYO_DOMAIN}{uri} permanent
+}

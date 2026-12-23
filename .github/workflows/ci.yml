@@ -72,6 +72,48 @@ jobs:
           asset=$(curl -fsS http://127.0.0.1:8000/ | grep -o '/assets/[^"]*\.js' | head -1)
           curl -fsSI "http://127.0.0.1:8000$asset" | grep -qi 'cache-control: .*immutable'
           curl -fsS http://127.0.0.1:8000/goyo-jeju/trial | grep -q 'og:title'
+      - name: 배포 프로필 구성과 Caddyfile 문법
+        env:
+          GOYO_DOMAIN: goyo.test
+        run: |
+          docker compose --profile deploy config --quiet
+          docker compose --profile deploy run --rm --no-deps proxy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+      - name: HTTPS 프록시 뒤에서 뜨는지
+        env:
+          GOYO_DOMAIN: goyo.test
+          GOYO_BASE_URL: https://goyo.test
+          GOYO_CADDY_TLS: tls internal
+          GOYO_ENV: production
+          GOYO_SECRET_KEY: ci-only-not-a-secret
+          GOYO_HTTP_PORT: "8080"
+          GOYO_HTTPS_PORT: "8443"
+        run: |
+          docker compose --profile deploy up -d --wait
+          req() {
+            curl -ksS --connect-to goyo.test:80:127.0.0.1:8080 --connect-to goyo.test:443:127.0.0.1:8443 --connect-to www.goyo.test:443:127.0.0.1:8443 "$@"
+          }
+          req -f --retry 15 --retry-delay 2 --retry-all-errors -D headers.txt -o /dev/null https://goyo.test/api/health
+          grep -qi '^strict-transport-security: max-age=31536000' headers.txt
+          grep -qi '^cache-control: no-store' headers.txt
+          req -f https://goyo.test/goyo-jeju/trial | grep -q 'og:title'
+          test "$(req -o /dev/null -w '%{http_code} %{redirect_url}' http://goyo.test/goyo-jeju/)" = "308 https://goyo.test/goyo-jeju/"
+          test "$(req -o /dev/null -w '%{http_code} %{redirect_url}' https://www.goyo.test/goyo-jeju/)" = "301 https://goyo.test/goyo-jeju/"
+          req -f -D signup.txt -o /dev/null -H 'Content-Type: application/json' https://goyo.test/api/studios \
+            -d '{"name":"CI","code":"ci-yoga","password":"ci-only-pass-1234","owner_email":"ci@example.com","owner_phone":"010-0000-0000","verify_channels":["https://example.com/ci"]}'
+          grep -i '^set-cookie: session=' signup.txt | grep -qi '; secure'
+          docker compose stop app
+          test "$(req -D down.txt -o /dev/null -w '%{http_code}' 'https://goyo.test/goyo-jeju/?code=ci-secret')" = 502
+          grep -qi '^strict-transport-security: max-age=31536000' down.txt
+          docker compose --profile deploy logs proxy > proxy.log
+          grep -q 'http.log.error' proxy.log
+          if grep -q ci-secret proxy.log; then exit 1; fi
+      - name: jobs 컨테이너의 백업·정리
+        run: |
+          out=$(docker compose --profile deploy exec -T jobs python manage.py backup /data/backups)
+          docker compose --profile deploy exec -T jobs test -s "${out#*: }"
+          docker compose --profile deploy exec -T jobs python manage.py purge
       - name: 컨테이너 로그
         if: failure()
-        run: docker compose logs
+        run: |
+          sudo ss -ltnp
+          docker compose --profile deploy logs

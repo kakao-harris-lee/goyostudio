@@ -5,7 +5,9 @@ import re
 import secrets
 import sqlite3
 import sys
-from datetime import timedelta
+import time
+from datetime import datetime, timedelta
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from werkzeug.security import generate_password_hash
 
@@ -13,6 +15,9 @@ import database
 from database import copy_db, get_conn, has_studios, init_db, load_migrations, normalize_email, now_kst, purge_expired_reports, user_version
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
+BACKUP_KEEP = 14
+PURGE_RETRIES = 3
+PURGE_RETRY_SEC = 600
 STUDIO_ROW_COUNTS = {
     **{
         table: f"SELECT COUNT(*) FROM {table} WHERE studio_id=?"
@@ -308,6 +313,105 @@ def restore(path, confirmed):
     return 0
 
 
+def data_path(name):
+    return os.path.join(os.path.dirname(os.path.abspath(database.DB_PATH)), name)
+
+
+def read_time(name):
+    try:
+        with open(data_path(name), encoding="utf-8") as f:
+            return datetime.fromisoformat(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def write_time(name, value):
+    with open(data_path(name), "w", encoding="utf-8") as f:
+        f.write(value.isoformat(timespec="seconds"))
+
+
+def succeeded(job):
+    # 예외로 데몬이 죽으면 재시작할 때마다 백업을 새로 떠 옛 백업이 밀려난다
+    try:
+        return job() == 0
+    except Exception as e:
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return False
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+# 따라가면 https 검사를 지나 http 주소로도 요청이 나간다
+ping_opener = build_opener(NoRedirect)
+
+
+def send_ping():
+    url = os.environ.get("GOYO_JOBS_PING_URL")
+    if not url:
+        return
+    if not url.startswith("https://"):
+        print("GOYO_JOBS_PING_URL은 https:// 주소만 써요. 핑을 보내지 않았어요.", file=sys.stderr)
+        return
+    try:
+        ping_opener.open(url, timeout=5).close()
+    except Exception as e:
+        # 예외 문구에는 핑 주소가 실릴 수 있다
+        print(f"핑을 보내지 못했어요. ({type(e).__name__})", file=sys.stderr)
+
+
+def daily_tick(at, now, sleep=time.sleep):
+    done = read_time("daily-success")
+    # 미래의 성공 시각을 믿으면 시계가 돌아온 뒤 그 날짜까지 작업이 멈춘다
+    if now.time() < at or (done and done <= now and done.date() == now.date()):
+        return False
+    # 실패한 날의 재시작마다 백업을 새로 뜨면 옛 백업이 밀려난다
+    backed_up = bool(glob.glob(os.path.join(glob.escape(data_path("backups")), f"goyo-{now:%Y%m%d}-*.db")))
+    backed_up = backed_up or succeeded(lambda: backup(data_path("backups"), BACKUP_KEEP))
+    purged = succeeded(purge)
+    for _ in range(PURGE_RETRIES):
+        if purged:
+            break
+        sleep(PURGE_RETRY_SEC)
+        purged = succeeded(purge)
+    if backed_up and purged:
+        try:
+            write_time("daily-success", now)
+            send_ping()
+        except OSError as e:
+            print(f"성공 시각을 쓰지 못했어요. {type(e).__name__}: {e}", file=sys.stderr)
+    print(f"매일 작업 {now:%Y-%m-%d %H:%M}: 백업 {'성공' if backed_up else '실패'}, 정리 {'성공' if purged else '실패'}")
+    return True
+
+
+def daily_check(now):
+    done = read_time("daily-success")
+    if done and done <= now:
+        return 0 if now - done < timedelta(hours=26) else 1
+    first = read_time("daily-first-run")
+    return 0 if first and now < first else 1
+
+
+def daily():
+    value = os.environ.get("GOYO_JOBS_AT") or "04:30"
+    try:
+        at = datetime.strptime(value, "%H:%M").time()
+    except ValueError:
+        print(f"GOYO_JOBS_AT은 00:00~23:59의 HH:MM 형식이어야 해요: {value}", file=sys.stderr)
+        return 1
+    if not read_time("daily-first-run"):
+        now = now_kst()
+        write_time("daily-first-run", max(now, datetime.combine(now.date(), at)))
+    tried = None
+    while True:
+        now = now_kst()
+        if now.date() != tried and daily_tick(at, now):
+            tried = now.date()
+        time.sleep(60)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="고요 스튜디오 운영자 명령")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -327,11 +431,15 @@ def main(argv=None):
     p_delete.add_argument("--yes", action="store_true")
     p_backup = sub.add_parser("backup", help="DB를 폴더에 백업(서버를 켠 채 실행 가능)")
     p_backup.add_argument("folder")
-    p_backup.add_argument("--keep", type=int, default=14, help="남길 백업 수(기본 14)")
+    p_backup.add_argument("--keep", type=int, default=BACKUP_KEEP, help=f"남길 백업 수(기본 {BACKUP_KEEP})")
+    p_daily = sub.add_parser("daily", help="켜 둔 채 매일 한 번 backup과 purge 실행(compose jobs 서비스)")
+    p_daily.add_argument("--check", action="store_true", help="최근 실행이 성공했는지만 확인(healthcheck)")
     p_restore = sub.add_parser("restore", help="백업 파일로 DB 덮어쓰기(서버를 멈춘 뒤 실행)")
     p_restore.add_argument("file")
     p_restore.add_argument("--yes", action="store_true")
     args = parser.parse_args(argv)
+    if args.cmd == "daily":
+        return daily_check(now_kst()) if args.check else daily()
     if args.cmd == "backup":
         return backup(args.folder, args.keep)
     if args.cmd == "restore":

@@ -1,6 +1,7 @@
 import contextlib
 import glob
 import hashlib
+import importlib.util
 import io
 import json
 import logging
@@ -23,6 +24,7 @@ TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
 database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
 
 SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
+os.environ.pop("GOYO_PROXY_HOPS", None)
 for name in [n for n in os.environ if n.startswith("GOYO_") and n.endswith(("_CLIENT_ID", "_CLIENT_SECRET"))]:
     del os.environ[name]
 import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
@@ -2549,6 +2551,123 @@ def share_address_check():
         goyo.BASE_URL = ""
 
 
+def proxy_cache_check():
+    def load(hops, env="production"):
+        saved = {name: os.environ.get(name) for name in ("GOYO_ENV", "GOYO_SECRET_KEY", "GOYO_BASE_URL")}
+        os.environ.update(GOYO_PROXY_HOPS=hops, GOYO_ENV=env, GOYO_SECRET_KEY="smoke", GOYO_BASE_URL="https://goyo.test")
+        spec = importlib.util.spec_from_file_location(f"goyo_hops_{hops}", goyo.__file__)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                spec.loader.exec_module(module)
+        except RuntimeError:
+            return None
+        finally:
+            del os.environ["GOYO_PROXY_HOPS"]
+            for name, value in saved.items():
+                os.environ.pop(name, None)
+                if value is not None:
+                    os.environ[name] = value
+        return module
+
+    def search(module, forwarded):
+        return module.app.test_client().get("/api/studios/search?q=x", headers={"X-Forwarded-For": forwarded}).status_code
+
+    one, zero = load("1"), load("0", "")
+    spoofed = [search(one, f"203.0.113.{n}, 198.51.100.1") for n in range(31)]
+    neighbor = search(one, "198.51.100.1, 198.51.100.2")
+    ignored = [search(zero, f"203.0.113.{n}") for n in range(31)]
+    check("GOYO_PROXY_HOPS=1은 X-Forwarded-For의 마지막 값을 접속 IP로 쓰고(앞에 꾸며 붙여도 제한에 걸림), 0은 헤더를 무시, 0~2 밖의 값과 운영이 아닌 프록시 설정은 기동 거부, X-Forwarded-Proto는 안 믿음",
+          spoofed == [200] * 30 + [429] and neighbor == 200 and ignored == [200] * 30 + [429]
+          and [load(v) for v in ("3", "-1", "one")] == [None] * 3 and load("1", "") is None and one.app.wsgi_app.x_proto == 0, (spoofed[-2:], neighbor, ignored[-2:]))
+
+    real_static = goyo.app.static_folder
+    goyo.app.static_folder = tempfile.mkdtemp(dir=TMP_DIR)
+    os.makedirs(os.path.join(goyo.app.static_folder, "assets"))
+    with open(os.path.join(goyo.app.static_folder, "assets", "a.js"), "w") as f:
+        f.write("1")
+    try:
+        client = new_client()
+        api = [client.get(path, headers={"X-Studio-Code": DEMO}).headers.get("Cache-Control") for path in ("/api/health", "/api/dashboard", "/api/no-such")]
+        conn = database.get_conn()
+        photo = conn.execute("SELECT p.id, s.code FROM studio_photos p JOIN studios s ON s.id=p.studio_id").fetchone()
+        conn.close()
+        kept = [client.get(path).headers.get("Cache-Control") for path in (f"/api/public/photos/{photo['id']}?studio={photo['code']}", "/assets/a.js")]
+    finally:
+        goyo.app.static_folder = real_static
+    check("/api 응답은 no-store, 사진과 해시 붙은 정적 파일은 기존 캐시 헤더 유지",
+          api == ["no-store"] * 3 and kept == ["public, max-age=86400", "public, max-age=31536000, immutable"], (api, kept))
+
+
+def daily_check():
+    real = database.DB_PATH, manage.purge, manage.backup, manage.write_time, manage.now_kst, manage.ping_opener.open
+    real_purge, real_backup, real_write = real[1:4]
+    folder = tempfile.mkdtemp(dir=TMP_DIR)
+    database.DB_PATH = os.path.join(folder, "goyo.db")
+    database.init_db()
+    pings, sleeps, attempts = [], [], []
+    manage.ping_opener.open = lambda url, timeout: pings.append((url, timeout)) or io.BytesIO()
+    os.environ["GOYO_JOBS_PING_URL"] = "https://ping.example/secret"
+    at = datetime.strptime("04:30", "%H:%M").time()
+    due = datetime(2030, 1, 2, 4, 30)
+    backups = lambda: len(os.listdir(os.path.join(folder, "backups")))
+    out = io.StringIO()
+
+    def tick(now):
+        manage.now_kst = lambda: now
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return manage.daily_tick(at, now, sleeps.append)
+
+    try:
+        early = tick(due - timedelta(minutes=1))
+        manage.write_time("daily-first-run", due)
+        waiting = (manage.daily_check(due - timedelta(minutes=1)), manage.daily_check(due))
+        manage.purge = lambda: attempts.append(1) or 1
+        tick(due)
+        check("daily: 정리가 계속 실패하면 10분 간격으로 3번 더 시도하고 성공 파일도 핑도 없음, 첫 실행 시각이 지나면 unhealthy",
+              not early and waiting == (0, 1) and len(attempts) == 4 and sleeps == [600] * 3
+              and manage.read_time("daily-success") is None and not pings, (early, waiting, len(attempts), sleeps, pings))
+        manage.purge = real_purge
+        ran = tick(due + timedelta(days=1))
+        made = backups()
+        again = tick(due + timedelta(days=1, hours=5))
+        check("daily: 성공하면 성공 파일과 핑 한 번, 같은 날에는 다시 돌지 않고 핑 주소는 출력에 없음",
+              ran and not again and manage.read_time("daily-success") == due + timedelta(days=1) and backups() == made
+              and pings == [("https://ping.example/secret", 5)] and "secret" not in out.getvalue(), (ran, again, pings, out.getvalue()))
+        manage.purge = lambda: 1
+        tick(due + timedelta(days=2))
+        health = [manage.daily_check(due + timedelta(days=1, hours=h)) for h in (25, 26)]
+        made = backups()
+        tick(due + timedelta(days=2, hours=1))
+        restarted = backups() - made
+
+        def broken(*args):
+            raise OSError("disk")
+
+        manage.purge, manage.backup = real_purge, broken
+        ran = tick(due + timedelta(days=3))
+        manage.backup, manage.write_time = real_backup, broken
+        unwritten = tick(due + timedelta(days=4))
+        manage.write_time = real_write
+        os.environ["GOYO_JOBS_PING_URL"] = "http://ping.example/secret"
+        check("daily: 실패한 날(백업만 실패, 성공 시각 쓰기 실패 포함)은 성공 시각과 핑이 그대로이고 그날 다시 돌아도 백업은 안 늘며, 26시간이 지나면 unhealthy",
+              ran and unwritten and restarted == 0 and manage.read_time("daily-success") == due + timedelta(days=1)
+              and len(pings) == 1 and health == [0, 1], (ran, unwritten, restarted, health, pings))
+
+        manage.write_time("daily-success", due + timedelta(days=30))
+        future = manage.daily_check(due + timedelta(days=5)), tick(due + timedelta(days=5))
+        os.environ["GOYO_JOBS_AT"] = "4시"
+        with contextlib.redirect_stderr(out):
+            bad_at = manage.daily()
+        del os.environ["GOYO_JOBS_AT"]
+        redirects = [type(h) for h in manage.ping_opener.handlers if isinstance(h, manage.HTTPRedirectHandler)]
+        check("daily: 미래의 성공 시각은 무효, http 핑 주소와 넘김은 안 따라감, GOYO_JOBS_AT 형식 오류는 종료 코드 1",
+              future == (1, True) and len(pings) == 1 and redirects == [manage.NoRedirect] and bad_at == 1, (future, pings, redirects, bad_at))
+    finally:
+        database.DB_PATH, manage.purge, manage.backup, manage.write_time, manage.now_kst, manage.ping_opener.open = real
+        del os.environ["GOYO_JOBS_PING_URL"]
+
+
 def main():
     demo_client = new_client()
     ca, st_a, data_a = create_studio("studio-a", "스튜디오 에이")
@@ -2785,6 +2904,8 @@ def main():
     backup_restore_check()
     backup_guard_check()
     wal_purge_check()
+    proxy_cache_check()
+    daily_check()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")
