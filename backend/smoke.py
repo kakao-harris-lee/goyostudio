@@ -25,6 +25,7 @@ database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
 
 SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
 os.environ.pop("GOYO_PROXY_HOPS", None)
+os.environ.pop("GOYO_DOMAIN", None)
 for name in [n for n in os.environ if n.startswith("GOYO_") and n.endswith(("_CLIENT_ID", "_CLIENT_SECRET"))]:
     del os.environ[name]
 import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
@@ -1369,6 +1370,17 @@ def migration_checks():
         check("다른 프로세스가 DB를 쓰고 있으면 되돌렸다고 하지 않고 시작하지 못했다고 알린다",
               "시작하지 못했습니다" in message and "되돌렸습니다" not in message and query("PRAGMA user_version") == [(1,)], message)
 
+        write_second("SELECT * FROM no_such_table;")
+        baseline_db("unsaved.db")
+        conn = sqlite3.connect(database.DB_PATH, isolation_level=None)
+        try:
+            database.apply_migration(conn, 2, second, None)
+            message = ""
+        except RuntimeError as e:
+            message = str(e)
+        conn.close()
+        check("적용 전 백업이 없으면 실패 메시지에 백업 문장이 없다", "되돌렸습니다" in message and "백업" not in message, message)
+
         write_second("UPDATE studios SET name = name || '!';")
         baseline_db("twice.db")
         database.init_db()
@@ -1523,6 +1535,12 @@ def backup_guard_check():
             failed.append((code, "no_such_table" in out and f"{database.DB_PATH}.pre-migration" not in out, state(database.DB_PATH), state(before)))
         check("복원 뒤 마이그레이션이 실패하면 이번에 생긴 사전 백업만 지우고 전부터 있던 사본은 둔다",
               pre_migration_copies() == [earlier] and read_bytes(earlier) == b"earlier copy", pre_migration_copies())
+        plain = database.DB_PATH
+        database.DB_PATH = f"{TMP_DIR}//current.db"
+        code, out = run_manage("restore", old, "--yes")
+        database.DB_PATH = plain
+        check("DB 경로에 //가 있어도 지운 사전 백업의 경로를 안내하지 않는다",
+              code == 1 and "사전 백업은 지웠어요" in out and ".pre-migration-v" not in out and pre_migration_copies() == [earlier], out)
         write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
         upgraded = run_manage("restore", old, "--yes")[0], state(database.DB_PATH), state(before)
         current = (["지금 것"], 2)
@@ -2464,7 +2482,7 @@ def share_address_check():
     run_manage("suspend", "share-off")
     create_studio("share-ok", "승인된곳")
     run_manage("approve", "share-ok")
-    call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x00 줄\u202e\n둘째"})
+    call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x00 줄\u202e\n둘째 👩\u200d👧"})
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     dist = os.path.join(TMP_DIR, "dist")
@@ -2499,12 +2517,12 @@ def share_address_check():
               'og:title" content="공유&quot;&gt;&lt;script&gt;x()&lt;/script&gt; · 체험 신청"' in trial and "<script>x()" not in trial
               and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
               and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
-        check("미리보기 설명에서 제어·방향 전환 문자를 뺀다", 'og:description" content="첫 줄 둘째"' in trial, trial)
+        check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial, trial)
 
         screens = ("", "trial", "register", "about", "pass", "admin")
         hidden = {path: 'name="robots" content="noindex"' in get(path).text
                   for path in [f"/{c}/{p}" for c in ("share-ok", "share-yoga", "share-off", "no-such-studio") for p in screens]
-                  + ["/", "/?mode=qr&studio=share-ok"]}
+                  + [f"/{DEMO}/about", "/", "/?mode=qr&studio=share-ok"]}
         check("검색에 걸리는 것은 승인된 스튜디오의 소개와 홈뿐, 나머지는 noindex (승인 대기도 미리보기는 유지)",
               [path for path, noindex in hidden.items() if not noindex] == ["/share-ok/about", "/"] and "share-yoga" in trial, hidden)
 
@@ -2521,7 +2539,7 @@ def share_address_check():
                 return True
             return False
 
-        bad = ("goyostudio.kr", "ftp://a.kr", "https://a.kr/app", "https://a.kr?x=1", "https://u@a.kr", "https://a.kr:99999", "https://", "/")
+        bad = ("goyostudio.kr", "ftp://a.kr", "https://a.kr/app", "https://a.kr?x=1", "https://u@a.kr", "https://a.kr:99999", "https://", "/", "https://goyo\u017ftudio.kr", "http://[::1]")
         parsed = [goyo.parse_base_url(v, False) for v in ("", "https://GoyoStudio.kr:443/", "http://a.kr:80", "http://127.0.0.1:8000")]
         check("GOYO_BASE_URL은 호스트[:포트]만 받고 기본 포트를 떼며, 운영에서는 https 값이 필수",
               all(map(rejected, bad)) and rejected("", True) and rejected("http://a.kr", True) and not rejected("https://a.kr", True)
@@ -2539,6 +2557,12 @@ def share_address_check():
         health = get("/api/health", base_url="http://127.0.0.1:8000").status_code
         main_host = get("/share-yoga/", base_url="https://goyostudio.kr")
         encoded = get("/share-yoga/a%2Fb%3Fc%23d%0d%0ae?x=%2F", base_url="https://www.goyostudio.kr")
+        absolute = get("/share-yoga/", base_url="https://www.goyostudio.kr", environ_overrides={"RAW_URI": "http://evil.example/x"})
+        check("절대 형식 원본은 넘길 주소에 쓰지 않는다",
+              absolute.headers.get("Location") == "https://goyostudio.kr/share-yoga/", absolute.headers.get("Location"))
+        index = get("/index.html?studio=share-yoga", base_url="https://goyostudio.kr")
+        check("/index.html은 쿼리를 둔 채 /로 301", (index.status_code, index.headers.get("Location")) == (301, "/?studio=share-yoga"),
+              (index.status_code, index.headers.get("Location")))
         check("대표 주소로 넘길 때 경로의 인코딩이 풀리지 않는다",
               (encoded.status_code, encoded.headers["Location"]) == (301, "https://goyostudio.kr/share-yoga/a%2Fb%3Fc%23d%0d%0ae?x=%2F"),
               (encoded.status_code, encoded.headers.get("Location")))
@@ -2552,9 +2576,9 @@ def share_address_check():
 
 
 def proxy_cache_check():
-    def load(hops, env="production"):
-        saved = {name: os.environ.get(name) for name in ("GOYO_ENV", "GOYO_SECRET_KEY", "GOYO_BASE_URL")}
-        os.environ.update(GOYO_PROXY_HOPS=hops, GOYO_ENV=env, GOYO_SECRET_KEY="smoke", GOYO_BASE_URL="https://goyo.test")
+    def load(hops, env="production", domain=""):
+        saved = {name: os.environ.get(name) for name in ("GOYO_ENV", "GOYO_SECRET_KEY", "GOYO_BASE_URL", "GOYO_DOMAIN")}
+        os.environ.update(GOYO_PROXY_HOPS=hops, GOYO_ENV=env, GOYO_SECRET_KEY="smoke", GOYO_BASE_URL="https://goyo.test", GOYO_DOMAIN=domain)
         spec = importlib.util.spec_from_file_location(f"goyo_hops_{hops}", goyo.__file__)
         module = importlib.util.module_from_spec(spec)
         try:
@@ -2580,6 +2604,9 @@ def proxy_cache_check():
     check("GOYO_PROXY_HOPS=1은 X-Forwarded-For의 마지막 값을 접속 IP로 쓰고(앞에 꾸며 붙여도 제한에 걸림), 0은 헤더를 무시, 0~2 밖의 값과 운영이 아닌 프록시 설정은 기동 거부, X-Forwarded-Proto는 안 믿음",
           spoofed == [200] * 30 + [429] and neighbor == 200 and ignored == [200] * 30 + [429]
           and [load(v) for v in ("3", "-1", "one")] == [None] * 3 and load("1", "") is None and one.app.wsgi_app.x_proto == 0, (spoofed[-2:], neighbor, ignored[-2:]))
+
+    check("GOYO_DOMAIN이 있으면 운영 모드가 아닐 때 기동 거부",
+          load("0", "", "goyo.test") is None and load("0", "production", "goyo.test") is not None)
 
     real_static = goyo.app.static_folder
     goyo.app.static_folder = tempfile.mkdtemp(dir=TMP_DIR)
@@ -2634,6 +2661,17 @@ def daily_check():
         check("daily: 성공하면 성공 파일과 핑 한 번, 같은 날에는 다시 돌지 않고 핑 주소는 출력에 없음",
               ran and not again and manage.read_time("daily-success") == due + timedelta(days=1) and backups() == made
               and pings == [("https://ping.example/secret", 5)] and "secret" not in out.getvalue(), (ran, again, pings, out.getvalue()))
+        stored = os.path.join(folder, "backups")
+        renewed = []
+        for day, content in ((10, b""), (11, b"not a database" * 100)):
+            with open(os.path.join(stored, f"goyo-203001{2 + day}-000000.db"), "wb") as f:
+                f.write(content)
+            count = backups()
+            tick(due + timedelta(days=day))
+            renewed.append(backups() - count)
+        check("daily: 그날 백업 파일이 비었거나 깨졌으면 새로 뜬다", renewed == [1, 1], renewed)
+        manage.write_time("daily-success", due + timedelta(days=1))
+        del pings[1:]
         manage.purge = lambda: 1
         tick(due + timedelta(days=2))
         health = [manage.daily_check(due + timedelta(days=1, hours=h)) for h in (25, 26)]
@@ -2660,9 +2698,10 @@ def daily_check():
         with contextlib.redirect_stderr(out):
             bad_at = manage.daily()
         del os.environ["GOYO_JOBS_AT"]
-        redirects = [type(h) for h in manage.ping_opener.handlers if isinstance(h, manage.HTTPRedirectHandler)]
+        redirects = [(type(h), h.redirect_request(None, None, 302, "", {}, "http://ping.example/next"))
+                     for h in manage.ping_opener.handlers if isinstance(h, manage.HTTPRedirectHandler)]
         check("daily: 미래의 성공 시각은 무효, http 핑 주소와 넘김은 안 따라감, GOYO_JOBS_AT 형식 오류는 종료 코드 1",
-              future == (1, True) and len(pings) == 1 and redirects == [manage.NoRedirect] and bad_at == 1, (future, pings, redirects, bad_at))
+              future == (1, True) and len(pings) == 1 and redirects == [(manage.NoRedirect, None)] and bad_at == 1, (future, pings, redirects, bad_at))
     finally:
         database.DB_PATH, manage.purge, manage.backup, manage.write_time, manage.now_kst, manage.ping_opener.open = real
         del os.environ["GOYO_JOBS_PING_URL"]

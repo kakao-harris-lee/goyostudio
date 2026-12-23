@@ -23,7 +23,7 @@ from seed import seed_demo_data, seed_templates, get_default_template_body
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIST_DIR = os.path.join(BASE_DIR, "web", "dist")
 IS_PRODUCTION = os.environ.get("GOYO_ENV") == "production"
-BASE_URL_RE = re.compile(r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::([0-9]{1,5}))?/?", re.IGNORECASE)
+BASE_URL_RE = re.compile(r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::([0-9]{1,5}))?/?", re.IGNORECASE | re.ASCII)
 
 
 def parse_base_url(value, production):
@@ -39,6 +39,8 @@ def parse_base_url(value, production):
     return f"{scheme}://{host}" + (f":{port}" if port not in (0, 443 if scheme == "https" else 80) else "")
 
 
+if os.environ.get("GOYO_DOMAIN") and not IS_PRODUCTION:
+    raise RuntimeError("GOYO_DOMAIN이 있으면(공개 배포) GOYO_ENV=production이어야 해요.")
 BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION)
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
 if not SECRET_KEY:
@@ -975,7 +977,7 @@ def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
         return {"state": "PAUSED", "label": "홀딩 중", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype}
     if (today > end_d) or (remain is not None and remain <= 0):
         expired = today > end_d
-        result = {"state": "OVERDUE", "label": f"기간 만료 (잔여 {remain}회)" if expired and remain else "횟수 소진", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype, **dormant}
+        result = {"state": "OVERDUE", "label": f"기간 만료 (잔여 {remain}회)" if expired and remain else "남은 횟수 없음", "remain": remain, "remain_text": remain_text, "end_date": pass_row["end_date"], "days_left": days_left, "pass_type": ptype, **dormant}
         carry_end = end_d + timedelta(days=studio_row["grace_days"])
         if expired and remain and today <= carry_end:
             result["carry_until"] = carry_end.isoformat()
@@ -1082,7 +1084,7 @@ def render_index(code=None, page=None):
         label, fallback = PAGE_META[page]
         title = f"{studio['name']} · {label}"
         intro = studio["intro_tagline"] or studio["intro_studio"]
-        intro = " ".join("".join(c for c in intro if c.isprintable() or c.isspace()).split())
+        intro = " ".join("".join(c for c in intro if c.isprintable() or c.isspace() or c == "\u200d").split())
         description = intro[:OG_DESCRIPTION_MAX] or fallback
         conn = get_conn()
         photo = photo_ids(conn, studio["id"])["profile"]
@@ -1094,7 +1096,7 @@ def render_index(code=None, page=None):
     tags = [f"<title>{escape(title)}</title>"]
     tags += [f'<meta property="{key}" content="{escape(value, quote=True)}" />' for key, value in properties.items()]
     tags.append('<meta name="twitter:card" content="summary_large_image" />')
-    indexable = page == "about" and studio and studio["status"] == "VERIFIED" if code else "studio" not in request.args
+    indexable = page == "about" and studio and studio["status"] == "VERIFIED" and not studio["is_demo"] if code else "studio" not in request.args
     if not indexable:
         tags.append('<meta name="robots" content="noindex" />')
     if BASE_URL:
@@ -1108,6 +1110,11 @@ def render_index(code=None, page=None):
 @app.route("/")
 def serve_index():
     return render_index()
+
+
+@app.route("/index.html")
+def redirect_index():
+    return redirect(with_query("/"), 301)
 
 
 @app.route("/<studio:code>")
@@ -2049,7 +2056,7 @@ def class_detail(class_id):
 def monthly_schedule():
     month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
-        return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
+        return jsonify({"error": "월 형식은 YYYY-MM이어야 해요."}), 400
     y, m = map(int, month.split("-"))
     last_day = calendar.monthrange(y, m)[1]
 
@@ -2096,7 +2103,7 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
     elif ev_before["state"] == "OVERDUE":
         note = class_prefix + f"만료 후 방문 ({ev_before['end_date']} 기준)"
         result_state = "OVERDUE_VISIT"
-        message = f"기존 기간이 {ev_before['end_date']} 종료되었어요. 보강/연장은 {with_josa(studio['instructor_name'], '과', '와')} 확인해 주세요."
+        message = f"기존 기간이 {ev_before['end_date']}에 끝났어요. 보강/연장은 {with_josa(studio['instructor_name'], '과', '와')} 확인해 주세요."
     elif ptype == "WEEKLY":
         wlim = p["weekly_limit"] or 2
         week_used = count_week_visits(conn, m["id"], session_date)
@@ -2109,13 +2116,13 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
             note = class_prefix + f"주 {wlim}회 정기권 ({week_used + 1}/{wlim}회)"
             message = f"이번 주 {week_used + 1}/{wlim}회 출석 완료 · 만료일 {ev_before['end_date']}"
             if result_state == "EXPIRING":
-                message = "곧 종료돼요! " + message
+                message = "곧 만료돼요! " + message
     elif ptype == "PERIOD":
         result_state = "EXPIRING" if ev_before["state"] == "EXPIRING" else "NORMAL"
         note = class_prefix + "자유 기간권 출석"
         message = f"자유 이용 출석 완료 · 만료일 {ev_before['end_date']}"
         if result_state == "EXPIRING":
-            message = "곧 종료돼요! " + message
+            message = "곧 만료돼요! " + message
     else:
         new_used = p["used_count"] + 1
         conn.execute("UPDATE passes SET used_count=? WHERE id=?", (new_used, p["id"]))
@@ -2125,7 +2132,7 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
         deducted = 1
         note = class_prefix + ("만료 임박 출석" if result_state == "EXPIRING" else "정상 출석")
         message = (
-            f"곧 종료돼요! 잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
+            f"곧 만료돼요! 잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
             if result_state == "EXPIRING"
             else f"잔여 {ev_after['remain']}회 / 만료일 {ev_after['end_date']}"
         )
@@ -2175,7 +2182,7 @@ def checkin():
     ev_before = evaluate_member(conn, m, p, studio)
     if ev_before["state"] == "PENDING":
         conn.close()
-        return jsonify({"error": f"등록 카드 확인 대기 중입니다. {studio['instructor_name']}께 수강권 등록을 요청해 주세요."}), 409
+        return jsonify({"error": f"등록 카드 확인을 기다리는 중이에요. {studio['instructor_name']}께 수강권 등록을 요청해 주세요."}), 409
 
     today = today_kst()
     today_iso = today.isoformat()
@@ -2705,7 +2712,7 @@ def decide_trial(trial_id):
     data = json_body()
     decision = str(data.get("decision", "")).upper()
     if decision not in ("CONFIRMED", "REJECTED", "ATTENDED", "NO_SHOW", "CANCELLED"):
-        return jsonify({"error": "지원하지 않는 상태입니다."}), 400
+        return jsonify({"error": "지원하지 않는 상태예요."}), 400
     note = data.get("note", "")
     if not isinstance(note, str) or len(note.strip()) > TRIAL_NOTE_MAX:
         return error_response(f"사유는 {TRIAL_NOTE_MAX}자 이하의 글로 입력해 주세요.", 400)
@@ -2774,7 +2781,7 @@ def convert_trial_to_member(trial_id):
         return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     if t["converted_member_id"]:
         conn.close()
-        return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청입니다."}), 409
+        return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청이에요."}), 409
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
         conn.close()
@@ -2889,7 +2896,7 @@ def self_register():
     conn.close()
     return jsonify({
         "ok": True,
-        "message": f"{name}님 등록 카드가 제출되었어요! {studio['instructor_name']} 확인 후 QR 출석을 바로 이용하실 수 있습니다.",
+        "message": f"{name}님 등록 카드가 제출되었어요! {studio['instructor_name']} 확인 후 QR 출석을 바로 이용하실 수 있어요.",
         "member": res,
         "product": {"title": product["title"], "price": product["price"]} if product else None,
         "payment_guide": build_payment_guide(studio, product["price"]) if product else None,
@@ -3397,7 +3404,7 @@ def create_renewal_request():
     conn.close()
     return jsonify({
         "ok": True,
-        "message": f"재등록 확인 요청이 접수되었어요! {studio['instructor_name']} 확인 후 자동 갱신됩니다.",
+        "message": f"재등록 확인 요청이 접수되었어요! {studio['instructor_name']} 확인 후 자동으로 갱신돼요.",
         "renewal": public_renewal(created),
         "toss_deeplink": build_toss_deeplink(studio, amount),
     }), 201
@@ -3477,7 +3484,7 @@ def approve_renewal(renewal_id):
 def payments_summary():
     month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
-        return error_response("월 형식은 YYYY-MM 이어야 합니다.", 400)
+        return error_response("월 형식은 YYYY-MM이어야 해요.", 400)
     conn = get_conn()
     studio_id = g.studio["id"]
     paid = {"total": 0, "by_method": dict.fromkeys(PAYMENT_METHODS, 0), "by_kind": dict.fromkeys(("REGISTER", "RENEWAL", "EXTEND", "TRIAL", "REFUND"), 0)}
@@ -3621,7 +3628,7 @@ HISTORY_ITEMS_SQL = {
 def history():
     month = request.args.get("month", today_kst().strftime("%Y-%m"))
     if not MONTH_RE.match(month):
-        return jsonify({"error": "월 형식은 YYYY-MM 이어야 합니다."}), 400
+        return jsonify({"error": "월 형식은 YYYY-MM이어야 해요."}), 400
     kind = request.args.get("kind", "attendance")
     if kind != "attendance":
         if kind not in HISTORY_ITEMS_SQL:

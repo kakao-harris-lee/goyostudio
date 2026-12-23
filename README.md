@@ -71,11 +71,11 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
-| `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). |
+| `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
 | `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). 비우면 직접 실행할 때는 0, compose에서는 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. 1 이상은 `GOYO_ENV=production`이어야 뜹니다. `deploy` 구성은 프록시가 하나라 2를 쓰지 않습니다. |
 | `GOYO_JOBS_AT` | 매일 작업 시각, 한국 시각 `HH:MM`(기본 `04:30`). 형식이 틀리면 `jobs`가 오류를 남기고 종료를 되풀이합니다. |
-| `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). |
-| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`. `deploy` 구성에서는 `www` 없이 적습니다. `www`를 넣으면 프록시와 앱이 서로 넘깁니다). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
+| `GOYO_JOBS_PING_URL` | 선택. 그날 작업이 모두 성공하면 GET 한 번(`https://`만). 넘김(3xx)은 따라가지 않습니다. |
+| `GOYO_BASE_URL` | 대표 주소(예: `https://goyostudio.kr`. `deploy` 구성에서는 `www` 없이 적습니다. `www`를 넣으면 프록시와 앱이 서로 넘깁니다). 설정하면 호스트가 다른 GET/HEAD 요청(`/api/` 제외)을 301로 넘기고 QR·공유 링크와 미리보기 태그에 이 주소를 씁니다. `http(s)://호스트[:포트]`만 받고(호스트는 영문·숫자·하이픈·점이며 IPv6 주소는 받지 않음. 경로·쿼리·사용자 정보가 있으면 기동 거부) 기본 포트는 뗍니다. 운영이 아닐 때 비우면 접속한 주소를 씁니다. |
 | `GOYO_KAKAO_CLIENT_ID`·`GOYO_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. ID와 SECRET이 둘 다 있는 제공자만 켜지고, 하나만 있거나 키가 있는데 Authlib이 없으면 기동을 거부합니다(네이버·구글도 같음). 카카오 콘솔의 클라이언트 시크릿을 켜야 합니다. |
 | `GOYO_NAVER_CLIENT_ID`·`GOYO_NAVER_CLIENT_SECRET` | 네이버 로그인 키. |
 | `GOYO_GOOGLE_CLIENT_ID`·`GOYO_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. |
@@ -97,7 +97,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음
    - 접속 IP: PC에서 `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429일 때, 다른 회선의 휴대폰(와이파이 끔)에서는 스튜디오 검색이 돼야 합니다. 휴대폰도 막히면 앱이 접속자 IP를 못 보는 것입니다.
 
-- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 뺍니다.
+- 프록시는 접근 로그를 남기지 않고, 오류 로그에서 요청 정보를 빼고 `error` 항목의 IPv4 주소를 가립니다.
 - 접속 IP는 `app`의 포트가 서버 자신에만 열려 있다는 전제에서 믿을 수 있습니다. 프록시를 거치지 않는 요청은 `X-Forwarded-For`를 꾸밀 수 있습니다.
 - Cloudflare를 쓰면 DNS 전용(프록시 끔)으로 둡니다. Cloudflare 프록시를 켜면 이 구성 그대로는 접속자 IP가 아니라 Cloudflare 주소로 요청 제한이 묶입니다.
 - 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
@@ -136,7 +136,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 자동으로 지우지 않으므로 새 버전이 정상인 것을 확인하면 지웁니다.
 - DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
 
-이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다.
+이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 이미지의 버전은 그 커밋의 `db/migrations`에서 가장 큰 번호입니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다.
 
 1. `docker compose stop app`
 2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).

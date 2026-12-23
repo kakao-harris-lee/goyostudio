@@ -6,6 +6,7 @@ services:
       GOYO_ENV: ${GOYO_ENV:-${GOYO_DOMAIN:+production}}
       GOYO_SECRET_KEY: ${GOYO_SECRET_KEY:-}
       GOYO_BASE_URL: ${GOYO_BASE_URL:-}
+      GOYO_DOMAIN: ${GOYO_DOMAIN:-}
       # compose에는 프로필별 환경 변수가 없어, 도메인을 넣은 배포에서만 1이 되게 한다
       GOYO_PROXY_HOPS: ${GOYO_PROXY_HOPS:-${GOYO_DOMAIN:+1}}
       GOYO_KAKAO_CLIENT_ID: ${GOYO_KAKAO_CLIENT_ID:-}
