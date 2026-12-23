@@ -12,3 +12,5 @@
 docs
 backend/goyo.db*
 **/.DS_Store
+web/node_modules
+web/dist

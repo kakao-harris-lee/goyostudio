@@ -8,7 +8,7 @@
 goyo-studio-mvp-v4/
 ├── AGENTS.md                  # 목표, 로드맵, Python 컨벤션, Slop 회피·테스트 원칙
 ├── README.md                  # 실행 가이드, 샘플 테스트 시나리오, API 요약
-├── Dockerfile                 # 앱 이미지(gunicorn, worker 1개 + 스레드)
+├── Dockerfile                 # 앱 이미지(프런트 빌드 단계 + gunicorn, worker 1개 + 스레드)
 ├── compose.yaml               # `docker compose up` 구성(앱 1개, DB 볼륨)
 ├── .dockerignore              # 이미지 빌드에서 뺄 파일
 ├── .env.example               # compose 환경 변수 예시
@@ -23,21 +23,30 @@ goyo-studio-mvp-v4/
 │   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
 │   ├── database.py            # SQLite 연결 및 초기화
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
-│   └── app.py                 # Flask REST API + 정적 프론트엔드 서빙
-└── frontend/
-    ├── index.html             # 통합 4모드(출석·체험·등록·강사) UI 쉘
-    ├── styles.css             # 웰니스 톤 모바일 퍼스트(420px) CSS
-    ├── qr.js                  # 의존성 없는 QR 인코더(`qrSvg(text)`, 바이트 모드·오류 정정 M·버전 1~10)
-    └── app.js                 # 전체 API 연동, 메시지 탭, 단계별 입력 위자드, 송금 연결, 템플릿 에디터
+│   └── app.py                 # Flask REST API + 빌드된 프런트(`web/dist`) 서빙
+└── web/                       # 프런트: Vite + React 19 + TypeScript + Astryx (`goyo` 테마)
+    ├── package.json           # `npm run dev`, `npm run build`
+    ├── public/                # 파비콘, 앱 아이콘
+    └── src/
+        ├── App.tsx            # 주소(`?mode=…&studio=…&tab=…`)에 따라 화면을 고름
+        ├── student/           # 출석·체험·등록·소개·내 수강권 화면
+        ├── instructor/        # 강사 화면(할 일·시간표·회원·메시지·기록·설정)과 단계별 입력 위자드
+        ├── lib/               # API 호출, 주소·저장 키, QR 인코더, 문구 템플릿
+        └── themes/goyo/       # 색·글꼴·모서리(테마). 화면에서 덮어쓰지 않고 여기서 바꿈
 ```
 
 ## 빠른 실행 방법 (로컬 개발)
 
+서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다.
+
 ```bash
-cd backend
+cd web && npm ci && npm run build
+cd ../backend
 pip install -r requirements.txt
-python app.py
+python app.py                       # http://localhost:8000/
 ```
+
+프런트를 고치는 동안에는 `python app.py`를 띄워 둔 채 `cd web && npm run dev`를 씁니다. dev 서버가 `/api`를 8000 포트로 넘깁니다.
 
 ### Docker Compose로 실행
 
@@ -46,6 +55,7 @@ docker compose up -d --build        # http://localhost:8000/
 docker compose exec app python manage.py list
 docker compose down                 # DB 볼륨은 남음
 ```
+- 이미지 빌드가 프런트(`web/`)도 함께 빌드합니다. Node를 따로 설치하지 않아도 되고, 최종 이미지에는 빌드 결과(`web/dist`)만 들어갑니다.
 - 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
 - 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. HTTPS 프록시와 접속 IP 설정을 넣기 전에는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오갑니다.
 - DB는 named volume `data`(실제 이름은 `<프로젝트 이름>_data`)의 `/data/goyo.db`에 있습니다.
@@ -121,7 +131,7 @@ cd backend && python smoke.py
 ```
 임시 DB를 쓰므로 `goyo.db`는 건드리지 않습니다. 항목별 PASS/FAIL을 출력하고 실패가 있으면 종료 코드 1을 반환합니다.
 
-`main`에 올라가는 커밋과 모든 PR에서 GitHub Actions(`.github/workflows/ci.yml`)가 Python 문법 검증, `frontend/app.js` 문법 검증, 이 스모크를 돌립니다.
+`main`에 올라가는 커밋과 모든 PR에서 GitHub Actions(`.github/workflows/ci.yml`)가 Python 문법 검증과 이 스모크, 그리고 `web/`의 빌드(테마 빌드, 타입 검사, 번들)와 `astryx doctor` 점검을 돌립니다. 또 Docker 이미지를 빌드해 컨테이너가 새 프런트를 내주는지 확인합니다.
 
 ## 샘플 테스트 시나리오 (뒤 4자리, 데모 스튜디오 `goyo-jeju` 기준)
 

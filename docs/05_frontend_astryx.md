@@ -4,6 +4,8 @@
 
 출시 시기는 급하지 않다(한 달 안이면 된다). 그래서 화면을 나눠 출시하지 않고 전부 옮긴 뒤 한 번에 바꾼다. 옮기는 동안 `main`의 서비스는 지금 프런트를 그대로 쓴다.
 
+**지금 상태(2026-12-23):** 모든 화면을 옮겼고 전환(M4)의 코드가 들어갔다. Flask는 `web/dist`를 내주고 `frontend/`는 지웠다. 아래에서 "지금"이라고 적은 `frontend/`의 설명은 옮기기 전의 기록이다. 아직 하지 못한 것은 `docker compose up --build`로 이미지를 실제로 빌드해 보는 것과 6장의 실기기 확인이다.
+
 ## 0. 결정한 것
 
 | 항목 | 결정 |
@@ -16,7 +18,7 @@
 | 라우터 | 라이브러리를 넣지 않는다. 쿼리를 읽고 쓰는 훅 하나로 처리하고, 화면 전환은 `pushState`로 남겨 뒤로 가기가 되게 한다. |
 | QR | `frontend/qr.js`의 인코더를 모듈로 옮겨 그대로 쓴다. 새 의존성을 넣지 않는다. |
 | 백엔드 | API는 바꾸지 않는다. 바뀌는 것은 Flask가 내주는 정적 폴더뿐이다. |
-| 전환 | 모든 화면을 옮긴 뒤 한 번에 한다(M4). 그 전까지 Flask는 `frontend/`를 내준다. |
+| 전환 | 모든 화면을 옮긴 뒤 한 번에 한다(M4). 그 전까지 Flask는 `frontend/`를 내준다. 전환 뒤에는 `web/dist`를 내주고 `frontend/`는 없다. |
 
 ## 1. 브랜드
 
@@ -75,7 +77,7 @@ web/
 
 - **개발:** `web/`에서 `npm run dev`. Vite가 `/api`를 Flask 개발 서버로 넘긴다.
 - **빌드:** `npm run build` → `web/dist`. 테마 빌드(`astryx theme build`)가 먼저 돈다.
-- **서빙(M4부터):** Flask의 정적 폴더를 `web/dist`로 바꾼다. `/`는 `index.html`을 내준다.
+- **서빙(M4부터):** Flask의 정적 폴더를 `web/dist`로 바꾼다. `/`는 `index.html`을 내준다. 해시가 붙은 `/assets/*`는 1년 캐시(`immutable`), `index.html`과 그 밖의 파일은 매번 확인(`no-cache`)한다. `web/dist`가 없으면 `/`는 빌드하라는 안내와 함께 503을 낸다.
 - **컨테이너(M4):** `Dockerfile`에 node 빌드 단계를 더하고 `web/dist`만 최종 이미지로 복사한다. 최종 이미지에 node는 없다. worker 한 개 규칙은 그대로다.
 - **CI:** `web/`에서 `npm ci`, `npm run build`(테마 빌드와 `tsc --noEmit` 포함), 생성 파일이 커밋된 것과 같은지 확인, `astryx doctor`, `astryx doctor --built .`. 지금의 문법 검증과 스모크는 그대로 돈다.
 
@@ -93,11 +95,11 @@ web/
 8. **사진:** 올리기 전에 브라우저에서 줄인다(긴 변 1280px JPEG). 서버 본문 제한은 2MB다.
 9. **이스케이프:** 지금은 `esc()`가 한다. React에서는 JSX가 하므로 `dangerouslySetInnerHTML`을 쓰지 않는다. QR SVG만 예외이고, 그 입력은 우리가 만든 링크뿐이다.
 
-고치고 가는 것: `init()`이 스튜디오 코드 없는 키(`goyo_last_member`, `goyo_trial`)에 `null`을 쓰는 줄은 실제 키와 달라 아무 일도 하지 않는다. 옮기지 않는다.
+옮기지 않는 것: `init()`이 스튜디오 코드 없는 키(`goyo_last_member`, `goyo_trial`)를 지우는 줄. 멀티 스튜디오(v4.1) 이전 형식의 키를 정리하는 코드였다. 이 두 키는 지금 `…:<코드>` 형식으로만 쓰고(`goyo_last_studio`, `goyo_recent_studios`는 원래 코드가 붙지 않는다) 새 화면은 옛 키를 읽지 않으며, 그 키가 남은 브라우저는 개발 기기 정도라 옮기지 않는다.
 
 ## 4. 화면 대응
 
-| 지금 (`frontend/app.js`) | 새 화면 | 주로 쓰는 Astryx 부품 |
+| 옮기기 전 (`frontend/app.js`) | 새 화면 | 주로 쓰는 Astryx 부품 |
 |---|---|---|
 | `renderHomeView` | 홈: 스튜디오 찾기 | `TextInput`, `List`/`Item`, `Button`, `EmptyState` |
 | `renderLoginView` | 강사 로그인 | `FormLayout`, `TextInput`, `Button` |

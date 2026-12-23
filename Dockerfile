@@ -1,3 +1,10 @@
+FROM node:22-slim AS web
+WORKDIR /srv/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -11,7 +18,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
 COPY db/ ../db/
-COPY frontend/ ../frontend/
+COPY --from=web /srv/web/dist/ ../web/dist/
 
 ENV GOYO_DB_PATH=/data/goyo.db
 USER goyo

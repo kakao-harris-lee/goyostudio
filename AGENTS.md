@@ -23,14 +23,13 @@
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
 - **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 서비스는 docker compose로 띄움(`compose.yaml`), 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
-- **v5.1 (프런트엔드 이전, v5와 함께 진행):** 로고·색·글꼴을 정하고 `frontend/`를 React + Astryx 앱(`web/`)으로 옮김, 모든 화면을 옮긴 뒤 한 번에 전환, 작업 범위와 순서는 `docs/05_frontend_astryx.md`
+- **v5.1 (프런트엔드 이전, v5와 함께 진행):** 로고·색·글꼴을 정하고 옛 `frontend/`를 React + Astryx 앱(`web/`)으로 옮김, 모든 화면을 옮긴 뒤 한 번에 전환하고 `frontend/`는 삭제, 작업 범위와 순서는 `docs/05_frontend_astryx.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
-- **Frontend (지금 서비스 중):** Vanilla HTML/CSS/JS (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`). Flask가 그대로 내준다. 전환 전까지 버그 수정만 하고 새 기능은 넣지 않는다.
-- **Frontend (옮기는 중):** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.30(`goyo` 테마). "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었고 `web/`에는 적용하지 않는다. 주소(`?mode=…&studio=…&tab=…`), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
+- **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.30(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`?mode=…&studio=…&tab=…`), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
 - **DB:** `db/schema_sqlite.sql` (13개 테이블)
-- **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `frontend/`의 동적 문자열은 `esc()`로 이스케이프. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
+- **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
 - **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 로컬 개발은 `python app.py` 그대로.
 - **환경 분리:** 스키마 변경 시 `README.md`에 기존 `goyo.db` 재생성/마이그레이션 방법을 명시한다.
 
@@ -38,7 +37,6 @@
 - 요청되지 않은 추상화 레이어, 팩토리 패턴, 빈 인터페이스, 과도한 주석, 미사용 유틸 함수를 만들지 않는다.
 - 기존 파일의 동작하는 코드를 임의로 리팩터링하거나 포맷을 갈아엎지 않는다.
 - 새 의존성 추가 전 Python 표준 라이브러리(`sqlite3`, `datetime`, `calendar`, `os`)로 해결 가능한지 먼저 확인한다.
-- `frontend/`의 UI는 `styles.css`의 기존 CSS 변수(`--bg`, `--card`, `--sage`, `--warn-*`, `--over-*`, `--ok-*`)만 재사용한다.
 - `web/`의 UI는 Astryx 부품과 `goyo` 테마 토큰만 쓴다. 색·간격·모서리를 화면에서 덮어쓰지 않고 테마(`web/src/themes/goyo/`)에서 바꾼다. 라우터·상태 관리·폼·아이콘 패키지는 필요가 확인된 뒤에만 넣는다.
 
 ## 5. 테스트 정책 (중복·불필요 테스트 금지)
@@ -51,17 +49,19 @@
 
 ## 6. 주요 명령어
 ```bash
-cd backend
+# 프런트 빌드 (web/dist가 있어야 python app.py가 화면을 내준다. Node 22)
+cd web && npm ci
+npm run build && npx astryx doctor --built .
+# 서버
+cd ../backend
 pip install -r requirements.txt
 python app.py
 # 문법 검증
 python -m py_compile app.py database.py seed.py
-# 컨테이너로 띄우기 (저장소 루트에서)
+# 프런트를 고치는 동안: dev 서버가 /api를 python app.py로 넘긴다
+cd ../web && npm run dev
+# 컨테이너로 띄우기 (저장소 루트에서, 이미지 빌드가 web/도 빌드한다)
 docker compose up -d --build
-# 새 프런트 (web/, 옮기는 중). dev 서버는 /api를 python app.py로 넘긴다
-cd web && npm ci
-npm run dev
-npm run build && npx astryx doctor --built .
 ```
 
 ## 7. Kimi 개발 위임 및 품질 통제 프로토콜

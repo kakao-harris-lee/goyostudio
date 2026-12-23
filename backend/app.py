@@ -15,7 +15,7 @@ from database import get_conn as open_conn, init_db, normalize_email, now_kst, s
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
+WEB_DIST_DIR = os.path.join(BASE_DIR, "web", "dist")
 
 IS_PRODUCTION = os.environ.get("GOYO_ENV") == "production"
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
@@ -25,7 +25,7 @@ if not SECRET_KEY:
     SECRET_KEY = secrets.token_hex(32)
     print("[경고] GOYO_SECRET_KEY가 없어 임시 키를 사용합니다. 서버를 재시작하면 모든 로그인이 풀립니다.")
 
-app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
+app = Flask(__name__, static_folder=WEB_DIST_DIR, static_url_path="")
 app.config.update(
     SECRET_KEY=SECRET_KEY,
     SESSION_COOKIE_HTTPONLY=True,
@@ -34,6 +34,15 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
+
+
+@app.after_request
+def cache_hashed_assets(response):
+    # /assets/../index.html은 해시 없는 파일을 내주므로 오래 캐시하면 안 된다
+    hashed = request.path.startswith("/assets/") and ".." not in request.path
+    if request.endpoint == "static" and hashed and response.status_code in (200, 206, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 @app.errorhandler(413)
@@ -841,7 +850,9 @@ def public_products():
 
 @app.route("/")
 def serve_index():
-    return send_from_directory(FRONTEND_DIR, "index.html")
+    if not os.path.isfile(os.path.join(WEB_DIST_DIR, "index.html")):
+        return Response("화면이 아직 빌드되지 않았어요. 먼저 `cd web && npm run build`를 실행해 주세요.\n", 503, mimetype="text/plain")
+    return send_from_directory(WEB_DIST_DIR, "index.html")
 
 
 @app.route("/api/health")
