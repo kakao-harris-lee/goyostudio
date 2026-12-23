@@ -1,4 +1,5 @@
 import contextlib
+import glob
 import hashlib
 import io
 import json
@@ -1235,6 +1236,17 @@ def read_bytes(path):
         return f.read()
 
 
+def pre_migration_copies():
+    return sorted(glob.glob(database.DB_PATH + ".pre-migration-v*"))
+
+
+def saved_members(path):
+    conn = sqlite3.connect(path)
+    found = conn.execute("PRAGMA user_version").fetchone()[0], [r[0] for r in conn.execute("SELECT name FROM members ORDER BY id")]
+    conn.close()
+    return found
+
+
 def frozen_migration_check():
     found = {n: hashlib.sha256(read_bytes(os.path.join(database.MIGRATIONS_DIR, n))).hexdigest()
              for n in os.listdir(database.MIGRATIONS_DIR) if n.endswith(".sql")}
@@ -1270,14 +1282,17 @@ def migration_checks():
         baseline_db("v1.db")
         database.init_db()
         database.init_db()
-        backup_path = database.DB_PATH + ".pre-migration-v1"
+        copies = pre_migration_copies()
         kept = query("SELECT s.name, s.added, m.name FROM studios s JOIN members m ON m.studio_id = s.id")
-        saved = sqlite3.connect(backup_path)
-        saved_version = saved.execute("PRAGMA user_version").fetchone()[0]
-        saved.close()
-        check("기존 DB에 새 마이그레이션 적용: 데이터 보존, 버전 2, 적용 전 백업(0600) 생성",
-              kept == [("옛 스튜디오", "x", "옛 회원")] and query("PRAGMA user_version") == [(2,)] and saved_version == 1
-              and os.stat(backup_path).st_mode & 0o777 == 0o600, (kept, saved_version))
+        check("기존 DB에 새 마이그레이션 적용: 데이터 보존, 버전 2, 적용 전 백업(0600, 이름에 버전·시각) 생성",
+              kept == [("옛 스튜디오", "x", "옛 회원")] and query("PRAGMA user_version") == [(2,)]
+              and len(copies) == 1 and re.fullmatch(re.escape(database.DB_PATH) + r"\.pre-migration-v1\.\d{8}-\d{6}", copies[0])
+              and saved_members(copies[0]) == (1, ["옛 회원"]) and os.stat(copies[0]).st_mode & 0o777 == 0o600, (kept, copies))
+        conn = database.get_conn()
+        late = database.backup_before_migration(conn, 1)
+        conn.close()
+        check("사본의 버전이 기대와 다르면(다른 프로세스가 먼저 올림) 새 사본을 남기지 않는다",
+              late == copies[0] and pre_migration_copies() == copies and not glob.glob(database.DB_PATH + "*.tmp"), (late, pre_migration_copies()))
 
         outcomes = []
         for name, broken_sql in (("syntax.db", "SELECT * FROM no_such_table;"),
@@ -1285,13 +1300,27 @@ def migration_checks():
             write_second(f"ALTER TABLE studios ADD COLUMN doomed TEXT;\n{broken_sql}")
             baseline_db(name)
             error = refuses_to_start()
+            copies = pre_migration_copies()
             outcomes.append((
-                isinstance(error and error.__cause__, sqlite3.Error) and database.DB_PATH + ".pre-migration-v1" in str(error),
+                isinstance(error and error.__cause__, sqlite3.Error) and len(copies) == 1 and copies[0] in str(error),
                 query("PRAGMA user_version"), query("SELECT COUNT(*) FROM members"),
                 "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")],
             ))
         check("중간에 실패하거나 FK를 깨는 마이그레이션은 RuntimeError이고 DB는 버전 1 그대로(부분 반영 없음)",
               outcomes == [(True, [(1,)], [(1,)], False)] * 2, outcomes)
+
+        write_second("SELECT * FROM no_such_table;")
+        baseline_db("restarts.db")
+        errors = [str(refuses_to_start()) for _ in range(3)]
+        first = pre_migration_copies()
+        check("실패하는 마이그레이션으로 재시작을 되풀이해도 사본은 하나이고 오류는 그 사본을 가리킨다",
+              len(first) == 1 and all(first[0] in e for e in errors), (first, errors))
+        query("INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (1, '더한 회원', '01000000001', '0001')")
+        errors = [str(refuses_to_start()) for _ in range(2)]
+        copies = pre_migration_copies()
+        check("데이터를 더한 뒤 다시 올리면 그 데이터가 든 새 사본이 생기고 오류는 새 사본을 가리킨다(옛 사본은 그대로)",
+              len(copies) == 2 and copies[0] == first[0] and all(copies[1] in e for e in errors)
+              and [saved_members(c) for c in copies] == [(1, ["옛 회원"]), (1, ["옛 회원", "더한 회원"])], (copies, errors))
 
         write_second("""
             CREATE TRIGGER fake_trigger AFTER INSERT ON studios BEGIN SELECT 1; END;
@@ -1302,19 +1331,36 @@ def migration_checks():
         outcomes = []
         add = "ALTER TABLE studios ADD COLUMN doomed TEXT;\n"
         for n, sql in enumerate((add + "COMMIT;\nSELECT * FROM no_such_table;", add + "COMMIT;", add + "END;", add + "ROLLBACK;",
-                                 add + "PRAGMA user_version = 2;", add + "/* 안 닫힘", add + "SELECT 1", "")):
+                                 add + "SAVEPOINT s;\nROLLBACK TO s;\nRELEASE s;", add + "PRAGMA user_version = 2;", add + "/* 안 닫힘", add + "SELECT 1", "")):
             write_second(sql)
             baseline_db(f"refused-{n}.db")
-            backup_path = database.DB_PATH + ".pre-migration-v1"
-            with open(backup_path, "wb") as f:
+            older = database.DB_PATH + ".pre-migration-v1.20000101-000000"
+            with open(older, "wb") as f:
                 f.write(b"first backup")
             error = refuses_to_start()
+            copies = pre_migration_copies()
             outcomes.append((
                 "버전 1 그대로" in str(error), query("PRAGMA user_version"),
-                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")], read_bytes(backup_path),
+                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")], read_bytes(older),
+                len(copies) == 2 and (copies[-1] in str(error) or "닫히지 않았습니다" in str(error)),
             ))
-        check("마이그레이션 파일의 COMMIT·END·ROLLBACK·버전 변경·덜 닫힌 끝은 거부(DB·버전 그대로, 기존 적용 전 백업을 덮어쓰지 않음), 트리거와 끝 주석은 통과",
-              accepted == (None, [(2,)]) and outcomes == [(True, [(1,)], False, b"first backup")] * 8, (accepted, outcomes))
+        check("마이그레이션 파일의 COMMIT·END·ROLLBACK·SAVEPOINT·버전 변경·덜 닫힌 끝은 거부(DB·버전 그대로, 옛 사본은 두고 새 사본을 안내), 트리거와 끝 주석은 통과",
+              accepted == (None, [(2,)]) and outcomes == [(True, [(1,)], False, b"first backup", True)] * 9, (accepted, outcomes))
+
+        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
+        baseline_db("locked.db")
+        holder = database.get_conn()
+        holder.execute("BEGIN IMMEDIATE")
+        conn = sqlite3.connect(database.DB_PATH, timeout=0.1, isolation_level=None)
+        try:
+            database.apply_migration(conn, 2, second, "unused")
+            message = ""
+        except RuntimeError as e:
+            message = str(e)
+        conn.close()
+        holder.close()
+        check("다른 프로세스가 DB를 쓰고 있으면 되돌렸다고 하지 않고 시작하지 못했다고 알린다",
+              "시작하지 못했습니다" in message and "되돌렸습니다" not in message and query("PRAGMA user_version") == [(1,)], message)
 
         write_second("UPDATE studios SET name = name || '!';")
         baseline_db("twice.db")
@@ -1452,11 +1498,24 @@ def backup_guard_check():
             return found
 
         foreign = run_manage("restore", other, "--yes")[0], state(database.DB_PATH), os.path.exists(before)
+        newer = os.path.join(TMP_DIR, "newer.db")
+        shutil.copy(old, newer)
+        conn = sqlite3.connect(newer)
+        conn.execute("PRAGMA user_version = 99")
+        conn.close()
+        code, out = run_manage("restore", newer, "--yes")
+        check("코드보다 높은 버전의 파일은 복원 거부, DB는 그대로",
+              code == 1 and "파일 버전(99)" in out and state(database.DB_PATH) == (["지금 것"], 2) and not os.path.exists(before), (code, out))
+        earlier = database.DB_PATH + ".pre-migration-v1.20000101-000000"
+        with open(earlier, "wb") as f:
+            f.write(b"earlier copy")
         write_second("SELECT * FROM no_such_table;")
         failed = []
         for _ in range(2):
             code, out = run_manage("restore", old, "--yes")
             failed.append((code, "no_such_table" in out, state(database.DB_PATH), state(before)))
+        check("복원 뒤 마이그레이션이 실패하면 이번에 생긴 사전 백업만 지우고 전부터 있던 사본은 둔다",
+              pre_migration_copies() == [earlier] and read_bytes(earlier) == b"earlier copy", pre_migration_copies())
         write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
         upgraded = run_manage("restore", old, "--yes")[0], state(database.DB_PATH), state(before)
         current = (["지금 것"], 2)
@@ -1467,7 +1526,8 @@ def backup_guard_check():
         database.DB_PATH = os.path.join(TMP_DIR, "nothing.db")
         write_second("SELECT * FROM no_such_table;")
         code = run_manage("restore", old, "--yes")[0]
-        check("DB가 없던 자리에 복원하다 실패하면 만들어진 DB를 남기지 않는다", code == 1 and not os.path.exists(database.DB_PATH), code)
+        check("DB가 없던 자리에 복원하다 실패하면 만들어진 DB와 사전 백업을 남기지 않는다",
+              code == 1 and not os.path.exists(database.DB_PATH) and not pre_migration_copies(), (code, pre_migration_copies()))
     finally:
         database.DB_PATH, database.MIGRATIONS_DIR = scenario_db, real_dir
 

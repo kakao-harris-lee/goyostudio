@@ -1,3 +1,5 @@
+import filecmp
+import glob
 import os
 import re
 import sqlite3
@@ -97,6 +99,30 @@ def copy_db(source, path):
                 os.remove(leftover)
 
 
+def backup_before_migration(conn, version):
+    base = f"{DB_PATH}.pre-migration-v{version}"
+    made = sorted(glob.glob(f"{glob.escape(base)}.????????-??????"))
+    latest = made[-1] if made else None
+    handle, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(base)), prefix=f"{os.path.basename(base)}.", suffix=".tmp")
+    os.close(handle)
+    try:
+        copy_db(conn, temp)
+        copy = sqlite3.connect(temp)
+        copied = user_version(copy)
+        copy.close()
+        # 버전이 다르면 다른 프로세스가 먼저 올린 것이고, 같은 내용을 또 남기면 재시작이 반복될 때 사본이 쌓인다
+        if copied != version or (latest and filecmp.cmp(latest, temp, shallow=False)):
+            return latest
+        stamp = now_kst()
+        while os.path.exists(path := f"{base}.{stamp:%Y%m%d-%H%M%S}"):
+            stamp += timedelta(seconds=1)
+        os.replace(temp, path)
+        return path
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
 def apply_migration(conn, number, path, backup_path):
     with open(path, "r", encoding="utf-8") as f:
         sql = f.read()
@@ -111,6 +137,8 @@ def apply_migration(conn, number, path, backup_path):
     begins = iter([sqlite3.SQLITE_OK])
 
     def authorize(action, arg1, arg2, *_):
+        if action == sqlite3.SQLITE_SAVEPOINT:
+            return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_TRANSACTION:
             return next(begins, sqlite3.SQLITE_DENY)
         if action == sqlite3.SQLITE_PRAGMA and arg1.lower() == "user_version" and arg2 is not None:
@@ -136,12 +164,18 @@ def apply_migration(conn, number, path, backup_path):
         conn.execute("COMMIT")
     except Exception as e:
         conn.set_authorizer(None)
+        # COMMIT에서 난 잠금 실패는 트랜잭션이 남아 있다
+        locked = not conn.in_transaction and getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         version = user_version(conn)
         # 다른 프로세스가 올린 뒤 같은 DDL을 다시 실행해 난 오류
         if version >= number:
             return
+        if locked:
+            raise RuntimeError(
+                f"다른 프로세스가 DB를 쓰고 있어 마이그레이션 {number}번을 시작하지 못했습니다. 잠시 뒤 다시 시작해 주세요. DB는 버전 {version} 그대로입니다."
+            ) from e
         raise RuntimeError(
             f"마이그레이션 {number}번이 실패해 그 변경을 되돌렸습니다. DB는 버전 {version} 그대로입니다. 마이그레이션 전 백업: {backup_path}"
         ) from e
@@ -175,10 +209,7 @@ def init_db():
                     "필요한 내용을 따로 보관한 뒤 DB 파일을 지우고 다시 시작하면 새로 만들어집니다."
                 )
             if version < latest:
-                backup_path = f"{DB_PATH}.pre-migration-v{version}"
-                # 다시 뜨면 일부만 올라간 DB나 이미 올라간 DB가 적용 전 사본을 덮어쓴다
-                if not os.path.exists(backup_path):
-                    copy_db(conn, backup_path)
+                backup_path = backup_before_migration(conn, version)
                 for number in range(version + 1, latest + 1):
                     apply_migration(conn, number, migrations[number - 1], backup_path)
         conn.execute("PRAGMA journal_mode = WAL")

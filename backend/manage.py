@@ -1,4 +1,5 @@
 import argparse
+import glob
 import os
 import re
 import secrets
@@ -32,6 +33,7 @@ def find_studio(conn, code):
 
 
 def truncate_wal(conn):
+    # 지운 개인정보가 WAL 파일에 남지 않게 한다
     if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
         print("지웠지만 WAL 파일을 비우지 못했어요. 서버가 한가할 때 다시 실행해 주세요.", file=sys.stderr)
         return 1
@@ -111,7 +113,6 @@ def purge():
         "기한 지난 신고 삭제": purge_expired_reports(conn),
     }
     conn.commit()
-    # 지운 개인정보가 WAL 파일에 남지 않게 한다
     for label, count in counts.items():
         print(f"{label} {count}건")
     result = truncate_wal(conn)
@@ -279,6 +280,8 @@ def restore(path, confirmed):
             conn.close()
     finally:
         source.close()
+    migration_copies = lambda: set(glob.glob(f"{glob.escape(database.DB_PATH)}.pre-migration-v*"))
+    earlier_copies = migration_copies()
     try:
         init_db()
     except Exception as e:
@@ -292,6 +295,9 @@ def restore(path, confirmed):
             for suffix in ("", "-wal", "-shm", "-journal"):
                 if os.path.exists(database.DB_PATH + suffix):
                     os.remove(database.DB_PATH + suffix)
+        # 이번에 생긴 사본은 복원하려던 파일의 내용이라, 파기한 기록이 든 채 적용 전 백업으로 남는다
+        for copy in migration_copies() - earlier_copies:
+            os.remove(copy)
         print(f"복원한 파일을 지금 버전으로 올리지 못해 DB를 복원 전으로 되돌렸어요. 원인: {e} ({e.__cause__ or type(e).__name__})", file=sys.stderr)
         return 1
     kept = f" 복원 전 DB: {before}" if exists else ""
