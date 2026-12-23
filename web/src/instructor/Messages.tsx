@@ -210,28 +210,30 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
           </VStack>
         </Card>
       </Grid>
-      <Heading level={2}>③ 보내기</Heading>
-      {!body.trim() || !chosen.length ? (
-        <Card>
-          <Text type="supporting" color="secondary">
-            템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
-          </Text>
-        </Card>
-      ) : (
-        <Grid columns={columns} gap={3} align="start">
-          {chosen.map((r) => (
-            <Preview
-              key={r.key}
-              code={dashboard.studio.code}
-              row={r}
-              message={fillTpl(dashboard, body, r.vars)}
-              isSent={sent.includes(`${r.key}:${body}`)}
-              onSent={() => setSent((now) => [...now, `${r.key}:${body}`])}
-              reload={reload}
-            />
-          ))}
-        </Grid>
-      )}
+      <Card>
+        <VStack gap={3}>
+          <Text weight="bold">③ 보내기</Text>
+          {!body.trim() || !chosen.length ? (
+            <Text type="supporting" color="secondary">
+              템플릿을 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
+            </Text>
+          ) : (
+            <Grid columns={columns} gap={6} align="start">
+              {chosen.map((r) => (
+                <Preview
+                  key={r.key}
+                  code={dashboard.studio.code}
+                  row={r}
+                  message={fillTpl(dashboard, body, r.vars)}
+                  isSent={sent.includes(`${r.key}:${body}`)}
+                  onSent={() => setSent((now) => [...now, `${r.key}:${body}`])}
+                  reload={reload}
+                />
+              ))}
+            </Grid>
+          )}
+        </VStack>
+      </Card>
       <TemplateManager dashboard={dashboard} tone={tone} onTone={setTone} reload={reload} />
     </VStack>
   );
@@ -258,33 +260,31 @@ function Preview({ code, row, message, isSent, onSent, reload }: PreviewProps) {
     });
 
   return (
-    <Card>
-      <VStack gap={2}>
-        <HStack gap={2} justify="between" align="center">
-          <StackItem size="fill">
-            <HStack gap={2} align="center" wrap="wrap">
-              <Text weight="bold">{row.name}</Text>
-              <Text type="supporting" color="secondary" hasTabularNumbers>
-                {fmtPhone(row.phone)}
-              </Text>
-            </HStack>
-          </StackItem>
-          {isSent && <Token label="보냄" color="green" />}
-        </HStack>
-        <MessageBox message={message} />
-        {missing.length > 0 && <Banner status="warning" title={`채워지지 않은 항목: ${missing.join(' ')}`} />}
-        <HStack gap={2} wrap="wrap">
-          <Button label={`${row.name} 문자`} variant="primary" isDisabled={busy} onClick={() => deliver('SMS')}>
-            문자
-          </Button>
-          <Button label={`${row.name} 카톡 공유`} isDisabled={busy} onClick={() => deliver('SHARE')}>
-            카톡 공유
-          </Button>
-          <Button label={`${row.name} 복사`} variant="ghost" isDisabled={busy} onClick={() => deliver('COPY')}>
-            복사
-          </Button>
-        </HStack>
-      </VStack>
-    </Card>
+    <VStack gap={2}>
+      <HStack gap={2} justify="between" align="center">
+        <StackItem size="fill">
+          <HStack gap={2} align="center" wrap="wrap">
+            <Text weight="bold">{row.name}</Text>
+            <Text type="supporting" color="secondary" hasTabularNumbers>
+              {fmtPhone(row.phone)}
+            </Text>
+          </HStack>
+        </StackItem>
+        {isSent && <Token label="보냄" color="green" />}
+      </HStack>
+      <MessageBox message={message} />
+      {missing.length > 0 && <Banner status="warning" title={`채워지지 않은 항목: ${missing.join(' ')}`} />}
+      <HStack gap={2} wrap="wrap">
+        <Button label={`${row.name} 문자`} variant="primary" isDisabled={busy} onClick={() => deliver('SMS')}>
+          문자
+        </Button>
+        <Button label={`${row.name} 카톡 공유`} isDisabled={busy} onClick={() => deliver('SHARE')}>
+          카톡 공유
+        </Button>
+        <Button label={`${row.name} 복사`} variant="ghost" isDisabled={busy} onClick={() => deliver('COPY')}>
+          복사
+        </Button>
+      </HStack>
+    </VStack>
   );
 }

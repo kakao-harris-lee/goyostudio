@@ -4,6 +4,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List } from '@astryxdesign/core/List';
+import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -162,19 +163,13 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
       });
     });
 
-  const thumb = (id: number, alt: string) => (
-    <VStack key={id} gap={1} hAlign="center">
-      <Thumbnail src={`/api/public/photos/${id}?studio=${encodeURIComponent(code)}`} alt={alt} />
-      <Button
-        label={`${alt} 삭제`}
-        variant="destructive"
-        size="sm"
-        isDisabled={deleting}
-        onClick={() => setConfirming(id)}
-      >
-        삭제
-      </Button>
-    </VStack>
+  const image = (id: number, alt: string) => (
+    <Thumbnail src={`/api/public/photos/${id}?studio=${encodeURIComponent(code)}`} alt={alt} />
+  );
+  const removeButton = (id: number, alt: string) => (
+    <Button label={`${alt} 삭제`} variant="destructive" size="sm" isDisabled={deleting} onClick={() => setConfirming(id)}>
+      삭제
+    </Button>
   );
   const picker = (kind: Kind, label: string, action: string, busy: boolean) => (
     <FileInput
@@ -195,8 +190,17 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         <Text type="supporting" color="secondary">
           프로필 사진
         </Text>
-        {photos.profile && <HStack>{thumb(photos.profile, '프로필 사진')}</HStack>}
-        {picker('PROFILE', '프로필 사진', photos.profile ? '바꾸기' : '추가', profileBusy)}
+        {photos.profile ? (
+          <Card variant="muted" padding={2}>
+            <HStack gap={2} align="center">
+              {image(photos.profile, '프로필 사진')}
+              <StackItem size="fill">{picker('PROFILE', '프로필 사진', '바꾸기', profileBusy)}</StackItem>
+              {removeButton(photos.profile, '프로필 사진')}
+            </HStack>
+          </Card>
+        ) : (
+          picker('PROFILE', '프로필 사진', '추가', profileBusy)
+        )}
       </VStack>
       <VStack gap={2}>
         <Text type="supporting" color="secondary">
@@ -204,7 +208,14 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         </Text>
         {photos.studio.length > 0 && (
           <HStack gap={2} wrap="wrap">
-            {photos.studio.map((id, i) => thumb(id, `스튜디오 사진 ${i + 1}`))}
+            {photos.studio.map((id, i) => (
+              <Card key={id} variant="muted" padding={2}>
+                <VStack gap={1} hAlign="center">
+                  {image(id, `스튜디오 사진 ${i + 1}`)}
+                  {removeButton(id, `스튜디오 사진 ${i + 1}`)}
+                </VStack>
+              </Card>
+            ))}
           </HStack>
         )}
         {photos.studio.length < STUDIO_PHOTO_MAX && picker('STUDIO', '스튜디오 사진', '추가', studioBusy)}

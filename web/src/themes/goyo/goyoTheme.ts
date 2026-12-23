@@ -39,6 +39,9 @@ const font = {
   fallbacks: '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
 };
 
+// 대화상자를 연 요소가 사라지면 Astryx가 조상에 임시 tabindex="-1"을 주고 포커스를 돌려, 큰 영역 전체에 링이 그려진다
+const noTemporaryRing = { ':where([tabindex="-1"]):focus-visible': { outline: 'none' } };
+
 export const goyoTheme = defineTheme({
   name: 'goyo',
   extends: neutralTheme,
@@ -53,6 +56,12 @@ export const goyoTheme = defineTheme({
     ],
   },
   components: {
+    stack: { base: noTemporaryRing },
+    grid: { base: noTemporaryRing },
+    list: { base: noTemporaryRing },
+    'side-nav-item': {
+      selected: { backgroundColor: sage[100], color: 'var(--color-text-accent)' },
+    },
     button: {
       'variant:secondary': { backgroundColor: sage[100], color: sage[800] },
     },
@@ -75,6 +84,7 @@ export const goyoTheme = defineTheme({
       base: { borderRadius: 'var(--radius-full)', flexShrink: '0' },
     },
     card: {
+      base: noTemporaryRing,
       'variant:seal': {
         backgroundColor: 'var(--color-success-muted)',
         borderColor: 'transparent',

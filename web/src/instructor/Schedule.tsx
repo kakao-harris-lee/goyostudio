@@ -9,6 +9,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
@@ -288,14 +289,16 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
             isLoading={trialBusy}
             onClick={() => toggle(runTrial, { allow_trial: !c.allow_trial })}
           />
-          <Button
-            label={c.is_active ? '휴지' : '재개'}
-            isLoading={activeBusy}
-            onClick={() => toggle(runActive, { is_active: !c.is_active })}
-          />
           <Button label="휴강 문구" variant="ghost" onClick={closedNotice} />
-          <Button label="수정" variant="ghost" onClick={onEdit} />
-          <Button label="삭제" variant="ghost" isLoading={deleteBusy} onClick={() => setConfirming(true)} />
+          <MoreMenu
+            label={`${c.start_time} ${c.title} 더보기`}
+            isDisabled={activeBusy || deleteBusy}
+            items={[
+              { label: '수정', onClick: onEdit },
+              { label: c.is_active ? '휴지' : '재개', onClick: () => toggle(runActive, { is_active: !c.is_active }) },
+              { label: '삭제', onClick: () => setConfirming(true) },
+            ]}
+          />
         </HStack>
         {!c.one_off_date && (
           <VStack gap={2}>

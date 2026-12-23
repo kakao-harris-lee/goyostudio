@@ -35,7 +35,6 @@ type Props = {
 };
 
 export function Settings({ dashboard, visit, reload, onTab }: Props) {
-  const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, products } = dashboard;
   const wizard = useSettingsWizard(dashboard, reload);
   const values = studio as unknown as Record<string, unknown>;
@@ -118,10 +117,8 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
           <Button label="이동" variant="primary" onClick={() => onTab('message')} />
         </HStack>
       </Card>
-      <Grid columns={isWide && !studio.is_demo ? 2 : 1} gap={3} align="start">
-        {!studio.is_demo && <PasswordCard code={studio.code} email={studio.owner_email} />}
-        <DataCard dashboard={dashboard} reload={reload} />
-      </Grid>
+      {!studio.is_demo && <PasswordCard code={studio.code} email={studio.owner_email} />}
+      <DataCard dashboard={dashboard} reload={reload} />
       {wizard.element}
     </VStack>
   );
@@ -169,6 +166,7 @@ function PasswordCard({ code, email }: { code: string; email: string }) {
   const [busy, run] = useBusy(`password:${code}`);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
+  const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
   const change = () =>
     run(async () => {
       await attempt(async () => {
@@ -188,20 +186,22 @@ function PasswordCard({ code, email }: { code: string; email: string }) {
         <Text type="supporting" color="secondary" wordBreak="break-all">
           {`로그인 이메일: ${email}`}
         </Text>
-        <TextInput
-          label="현재 비밀번호"
-          type="password"
-          autoComplete="current-password"
-          value={current}
-          onChange={setCurrent}
-        />
-        <TextInput
-          label="새 비밀번호 (8자 이상)"
-          type="password"
-          autoComplete="new-password"
-          value={next}
-          onChange={setNext}
-        />
+        <Grid columns={columns} gap={2}>
+          <TextInput
+            label="현재 비밀번호"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={setCurrent}
+          />
+          <TextInput
+            label="새 비밀번호 (8자 이상)"
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={setNext}
+          />
+        </Grid>
         <Button label="비밀번호 변경" variant="primary" isLoading={busy} onClick={change} />
       </VStack>
     </Card>

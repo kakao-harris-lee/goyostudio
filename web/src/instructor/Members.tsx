@@ -6,6 +6,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
@@ -260,41 +261,42 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                 <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
                   승인
                 </Button>
-              ) : isCancelled ? (
-                <>
-                  <Button
-                    label={`${m.name} 복원`}
-                    variant="primary"
-                    isLoading={restoreBusy}
-                    onClick={() => setConfirming('restore')}>
-                    복원
-                  </Button>
-                  <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
-                    +연장
-                  </Button>
-                </>
               ) : (
                 <>
+                  {isCancelled && (
+                    <Button
+                      label={`${m.name} 복원`}
+                      variant="primary"
+                      isLoading={restoreBusy}
+                      onClick={() => setConfirming('restore')}>
+                      복원
+                    </Button>
+                  )}
                   <Button label={`${m.name} +연장`} onClick={() => onPass('EXTEND')}>
                     +연장
                   </Button>
-                  <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
-                    {paused ? '홀딩 해제' : '홀딩'}
-                  </Button>
-                  <Button label={`${m.name} 수강권 취소`} onClick={onCancel}>
-                    수강권 취소
-                  </Button>
+                  {!isCancelled && (
+                    <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
+                      {paused ? '홀딩 해제' : '홀딩'}
+                    </Button>
+                  )}
                 </>
               )}
-              <Button label={`${m.name} 수정`} variant="ghost" onClick={onEdit}>
-                수정
-              </Button>
-              <Button label={`${m.name} 메시지`} variant="ghost" onClick={onMessage}>
-                메시지
-              </Button>
-              <Button label={`${m.name} 삭제`} variant="ghost" isLoading={deleteBusy} onClick={() => setConfirming('delete')}>
-                삭제
-              </Button>
+              {/* 좁은 폭에서 더보기만 다음 줄에 남지 않게 메시지와 함께 넘긴다 */}
+              <HStack gap={1}>
+                <Button label={`${m.name} 메시지`} variant="ghost" onClick={onMessage}>
+                  메시지
+                </Button>
+                <MoreMenu
+                  label={`${m.name} 더보기`}
+                  isDisabled={deleteBusy}
+                  items={[
+                    { label: '수정', onClick: onEdit },
+                    ...(isPending || isCancelled ? [] : [{ label: '수강권 취소', onClick: onCancel }]),
+                    { label: '삭제', onClick: () => setConfirming('delete') },
+                  ]}
+                />
+              </HStack>
             </HStack>
           </VStack>
         }

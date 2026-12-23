@@ -505,7 +505,10 @@ export const goyoTheme = {
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)"
+        "padding": "var(--spacing-3)",
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
       },
       "variant:blue": {
         "--color-text-secondary": "light-dark(#474747, #b9b9b9)"
@@ -543,6 +546,33 @@ export const goyoTheme = {
     "section": {
       "base": {
         "padding": "var(--spacing-3)"
+      }
+    },
+    "stack": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "grid": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "list": {
+      "base": {
+        ":where([tabindex=\"-1\"]):focus-visible": {
+          "outline": "none"
+        }
+      }
+    },
+    "side-nav-item": {
+      "selected": {
+        "backgroundColor": "#e2eae6",
+        "color": "var(--color-text-accent)"
       }
     },
     "toggle-button": {

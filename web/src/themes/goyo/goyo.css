@@ -612,6 +612,10 @@
     --astryx-card-padding: var(--spacing-3);
   }
 
+  .astryx-card:where([tabindex="-1"]):focus-visible {
+    outline: none;
+  }
+
   .astryx-card[data-variant="blue"] {
     --color-text-secondary: light-dark(#474747, #b9b9b9);
   }
@@ -665,6 +669,23 @@
 
   .astryx-section {
     --astryx-section-padding: var(--spacing-3);
+  }
+
+  .astryx-stack:where([tabindex="-1"]):focus-visible {
+    outline: none;
+  }
+
+  .astryx-grid:where([tabindex="-1"]):focus-visible {
+    outline: none;
+  }
+
+  .astryx-list:where([tabindex="-1"]):focus-visible {
+    outline: none;
+  }
+
+  .astryx-side-nav-item[data-selected="selected"] {
+    background-color: #e2eae6;
+    color: var(--color-text-accent);
   }
 
   .astryx-toggle-button {
