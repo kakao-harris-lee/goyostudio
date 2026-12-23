@@ -23,7 +23,7 @@ import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
 import { classFlow } from './classFlow';
-import { startProgress, type Progress, type ProgressChange } from './flow';
+import { patched, startProgress, type Progress, type ProgressChange } from './flow';
 import { QrPoster } from './QrPoster';
 import { useShare } from './useShare';
 import { Wizard } from './Wizard';
@@ -41,6 +41,10 @@ type Open = { classId?: number; progress: Progress };
 
 // 새 수업 위자드는 닫거나 다른 화면에 다녀와도 입력하던 단계가 남아야 한다
 let kept: { studio: string; progress: Progress } | null = null;
+
+export const forgetClassDraft = () => {
+  kept = null;
+};
 
 const csv = (value: string) => value.split(',').filter(Boolean);
 const addDate = (list: string, date: string) => [...new Set([...csv(list), date])].sort().join(',');
@@ -77,21 +81,20 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
     await reload();
   };
   const editing = dashboard.classes.find((c) => c.id === wizard?.classId);
-  const flow = wizard && classFlow(editing, saved);
+  // 수정하던 수업이 그사이 삭제되면 "수업 추가"로 바뀌지 않게 닫는다
+  const flow = wizard && (wizard.classId === undefined || editing) ? classFlow(editing, saved) : null;
 
   const open = (classId?: number) => {
     const resumed = classId === undefined && kept?.studio === studio.code ? kept.progress : null;
-    kept = null;
     const target = dashboard.classes.find((c) => c.id === classId);
-    setWizard({ classId, progress: resumed ?? startProgress(classFlow(target, saved)) });
-  };
-  const close = () => {
-    if (wizard && wizard.classId === undefined) kept = { studio: studio.code, progress: wizard.progress };
-    setWizard(null);
+    const progress = resumed ?? startProgress(classFlow(target, saved));
+    // 닫지 않고 화면이 내려가도(401, 뒤로 가기) 남도록 열 때부터 담아 둔다
+    kept = classId === undefined ? { studio: studio.code, progress } : null;
+    setWizard({ classId, progress });
   };
   const change: ProgressChange = (id, patch) => {
-    if (kept?.progress.id === id) kept = { ...kept, progress: { ...kept.progress, ...patch } };
-    setWizard((prev) => (prev?.progress.id === id ? { ...prev, progress: { ...prev.progress, ...patch } } : prev));
+    if (kept?.progress.id === id) kept = { ...kept, progress: patched(kept.progress, patch) };
+    setWizard((prev) => (prev?.progress.id === id ? { ...prev, progress: patched(prev.progress, patch) } : prev));
   };
   const done = (id: number) => {
     if (kept?.progress.id === id) kept = null;
@@ -121,7 +124,12 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
       {/* Collapsible은 공용 motion 코드를 첫 묶음으로 끌어올려 출석 화면이 받는 JS가 늘어난다 */}
       {past.length > 0 && (
         <VStack gap={3}>
-          <Button label={`지난 하루 수업 ${past.length}개`} variant="ghost" onClick={() => setShowPast(!showPast)} />
+          <Button
+            label={`지난 하루 수업 ${past.length}개`}
+            variant="ghost"
+            aria-expanded={showPast}
+            onClick={() => setShowPast(!showPast)}
+          />
           {showPast && past.map(card)}
         </VStack>
       )}
@@ -158,7 +166,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
           busyKey={`flow:${studio.code}:${flow.key}`}
           onChange={change}
           onDone={done}
-          onClose={close}
+          onClose={() => setWizard(null)}
         />
       )}
     </VStack>

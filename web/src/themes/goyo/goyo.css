@@ -676,6 +676,16 @@
     color: var(--color-text-accent);
   }
 
+  .astryx-toast {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .astryx-dialog {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   .astryx-token {
     border-radius: var(--radius-full);
   }

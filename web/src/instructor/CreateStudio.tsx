@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Studio } from '../lib/types';
 import { createStudioFlow } from './createStudioFlow';
-import { startProgress } from './flow';
+import { patched, startProgress } from './flow';
 import { Wizard } from './Wizard';
 
 type Props = { onClose: () => void; onCreated: (studio: Studio) => void };
@@ -17,7 +17,7 @@ export function CreateStudio({ onClose, onCreated }: Props) {
       flow={flow}
       progress={progress}
       busyKey="studio-create"
-      onChange={(id, patch) => setProgress((prev) => (prev.id === id ? { ...prev, ...patch } : prev))}
+      onChange={(id, patch) => setProgress((prev) => (prev.id === id ? patched(prev, patch) : prev))}
       onDone={() => {}}
       onClose={onClose}
     />

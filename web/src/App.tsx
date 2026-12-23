@@ -1,7 +1,7 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { api, ApiError, onAuthRequired } from './lib/api';
 import {
   leaveFailedStudio,
@@ -32,17 +32,33 @@ export function App() {
   const studio = current?.studio;
   const loginOpened = useLoginOpened();
   const [creating, setCreating] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(false);
 
   const setInstructor = useCallback((target: string, isInstructor: boolean) => {
     setLoaded((prev) => (prev?.studio.code === target ? { ...prev, isInstructor } : prev));
   }, []);
 
+  // 대시보드의 studio에는 강사만 볼 값이 있어, /api/public/studio가 주는 항목만 골라 담는다
   const applyStudio = useCallback((next: DashboardStudio) => {
-    setLoaded((prev) =>
-      prev?.studio.code === next.code
-        ? { ...prev, studio: { ...prev.studio, ...next, verified: next.status === 'VERIFIED' } }
-        : prev,
-    );
+    const verified = next.status === 'VERIFIED';
+    const shared = {
+      code: next.code,
+      name: next.name,
+      instructor_name: next.instructor_name,
+      categories: next.categories,
+      verified,
+      bank_info: verified ? next.bank_info : '',
+      bank_name: verified ? next.bank_name : '',
+      bank_account: verified ? next.bank_account : '',
+      bank_holder: verified ? next.bank_holder : '',
+      toss_link_enabled: !!next.toss_link_enabled,
+      kakaopay_url: verified ? next.kakaopay_url : '',
+      renewal_guide: next.renewal_guide,
+      hold_guide: next.hold_guide,
+      is_demo: next.is_demo,
+      phone: next.phone_public && next.phone ? next.phone : undefined,
+    };
+    setLoaded((prev) => (prev?.studio.code === shared.code ? { ...prev, studio: shared } : prev));
   }, []);
 
   useEffect(
@@ -82,13 +98,22 @@ export function App() {
     };
   }, [code, showError]);
 
-  // 다른 탭에서 로그인했을 수 있어 강사 화면에 들어올 때마다 다시 확인한다
-  useEffect(() => {
+  // 다른 탭에서 로그인했을 수 있어 강사 화면에 들어올 때마다 다시 확인한다.
+  // 확인 전의 로그인 화면이 한 번이라도 그려지지 않도록 layout effect를 쓴다
+  useLayoutEffect(() => {
     if (mode !== 'admin' || !current || current.isInstructor) return;
-    api<{ authenticated: boolean }>('/api/auth/me').then(
-      (me) => me.authenticated && setInstructor(code, true),
-      (e) => showError((e as Error).message),
-    );
+    let stale = false;
+    setCheckingAuth(true);
+    api<{ authenticated: boolean }>('/api/auth/me')
+      .then(
+        (me) => me.authenticated && setInstructor(code, true),
+        (e) => showError((e as Error).message),
+      )
+      .finally(() => !stale && setCheckingAuth(false));
+    return () => {
+      stale = true;
+      setCheckingAuth(false);
+    };
   }, [mode, code]); // current가 바뀔 때는 방금 확인한 값이라 다시 묻지 않는다
 
   const enterAsInstructor = (next: Studio) => {
@@ -124,7 +149,18 @@ export function App() {
     );
   }
 
-  if (!loginOpened && mode === 'admin' && !(current && !current.isInstructor)) {
+  if (!loginOpened && mode === 'admin' && (!current || checkingAuth)) {
+    return (
+      <>
+        {createWizard}
+        <AppShell mobileNav={false} variant="wash">
+          {loading}
+        </AppShell>
+      </>
+    );
+  }
+
+  if (!loginOpened && mode === 'admin' && current?.isInstructor) {
     return (
       <>
         {createWizard}
@@ -136,7 +172,7 @@ export function App() {
           )}
         >
           <InstructorApp
-            studio={studio}
+            studio={current.studio}
             tab={tab}
             onStudio={applyStudio}
             onLoggedOut={(target) => setInstructor(target, false)}
@@ -155,7 +191,12 @@ export function App() {
   return (
     <>
       {createWizard}
-      <StudentFrame studioName={studio?.name} mode={showLogin ? 'admin' : mode} isInstructor={current?.isInstructor}>
+      <StudentFrame
+        hasStudio
+        studioName={studio?.name}
+        mode={showLogin ? 'admin' : mode}
+        isInstructor={current?.isInstructor}
+      >
         {!current ? (
           loading
         ) : showLogin ? (

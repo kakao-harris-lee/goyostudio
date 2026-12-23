@@ -61,15 +61,13 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
         await flow.submit(values);
         onDone(id);
       } catch (e) {
-        const patch: Partial<Progress> = {
-          draft: { ...values, current_password: '' },
+        // 요청 중에 고친 값이 남도록 제출 시점의 values로 덮지 않는다
+        onChange(id, (now) => ({
+          draft: { ...now.draft, current_password: '' },
           error: (e as Error).message,
-        };
-        if (e instanceof ApiError && e.code === 'PASSWORD_REQUIRED') {
-          patch.cur = 'current_password';
-          patch.fromSummary = !flow.noSummary;
-        }
-        onChange(id, patch);
+          ...(e instanceof ApiError &&
+            e.code === 'PASSWORD_REQUIRED' && { cur: 'current_password', fromSummary: !flow.noSummary }),
+        }));
       }
     });
 
@@ -150,7 +148,7 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
             </VStack>
             <List hasDividers>
               {steps
-                .filter((s) => !s.hidden)
+                .filter((s) => !s.hidden && s.kind !== 'password')
                 .map((s) => (
                   <ListItem
                     key={s.key}

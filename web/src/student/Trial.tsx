@@ -280,7 +280,7 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
           <VStack gap={4}>
             <VStack gap={2}>
               <Text weight="semibold">날짜 *</Text>
-              <Grid columns={3} gap={2}>
+              <Grid columns={{ minWidth: 104, max: 3 }} gap={2}>
                 {dates.map(([day, weekday]) => (
                   <ToggleButton
                     key={day}

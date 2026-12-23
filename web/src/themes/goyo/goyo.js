@@ -556,6 +556,18 @@ export const goyoTheme = {
         "color": "var(--color-text-accent)"
       }
     },
+    "toast": {
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
+      }
+    },
+    "dialog": {
+      "base": {
+        "wordBreak": "keep-all",
+        "overflowWrap": "anywhere"
+      }
+    },
     "token": {
       "base": {
         "borderRadius": "var(--radius-full)"

@@ -23,6 +23,9 @@ const status = {
   info: ['#255a7c', '#eef4f8'],
 };
 
+// 레이어(토스트·대화상자) 루트는 body의 줄바꿈 상속을 초기화한다
+const wordWrap = { wordBreak: 'keep-all', overflowWrap: 'anywhere' };
+
 const scale = { base: 17, ratio: 1.18 };
 const fontSizes = {
   '--font-size-sm': '0.9375rem',
@@ -63,6 +66,8 @@ export const goyoTheme = defineTheme({
     tab: {
       selected: { color: 'var(--color-text-accent)' },
     },
+    toast: { base: wordWrap },
+    dialog: { base: wordWrap },
     token: {
       base: { borderRadius: 'var(--radius-full)' },
     },

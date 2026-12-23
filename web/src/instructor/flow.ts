@@ -38,7 +38,13 @@ export type Flow = {
 
 export type Progress = { id: number; draft: Draft; cur: string; fromSummary: boolean; error: string };
 
-export type ProgressChange = (id: number, patch: Partial<Progress>) => void;
+type Patch = Partial<Progress> | ((now: Progress) => Partial<Progress>);
+export type ProgressChange = (id: number, patch: Patch) => void;
+
+export const patched = (now: Progress, patch: Patch): Progress => ({
+  ...now,
+  ...(typeof patch === 'function' ? patch(now) : patch),
+});
 
 let lastId = 0;
 

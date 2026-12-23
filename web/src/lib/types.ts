@@ -13,7 +13,6 @@ export type Studio = {
   is_demo: boolean;
   categories: string;
   phone?: string;
-  status?: 'PENDING' | 'VERIFIED' | 'SUSPENDED';
 };
 
 export type Product = { id: number; title: string; days: number; price: number };
@@ -142,7 +141,9 @@ export type Registration = {
 };
 
 export type DashboardStudio = Studio & {
-  status: NonNullable<Studio['status']>;
+  status: 'PENDING' | 'VERIFIED' | 'SUSPENDED';
+  phone_public: number;
+  bank_holder: string;
   closed_dates: string;
   studio_guide: string;
   msg_soft: string;

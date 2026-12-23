@@ -6,7 +6,7 @@ import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign
 import { SideNav, SideNavItem } from '@astryxdesign/core/SideNav';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import type { ReactNode } from 'react';
-import { navigate, type AdminTab } from '../lib/route';
+import type { AdminTab } from '../lib/route';
 import { BrandButton } from '../shared/BrandButton';
 
 const BOTTOM_TABS: [AdminTab, string][] = [
@@ -18,9 +18,9 @@ const BOTTOM_TABS: [AdminTab, string][] = [
 ];
 const SIDE_TABS: [AdminTab, string][] = [...BOTTOM_TABS, ['settings', '설정']];
 
-type Props = { studioName?: string; tab: AdminTab; children: ReactNode };
+type Props = { studioName: string; tab: AdminTab; onTab: (tab: AdminTab) => void; children: ReactNode };
 
-export function InstructorFrame({ studioName, tab, children }: Props) {
+export function InstructorFrame({ studioName, tab, onTab, children }: Props) {
   const isWide = useMediaQuery('(min-width: 768px)');
 
   // 폭이 바뀌어도 children이 다시 마운트되지 않도록 두 폭의 요소 구조를 같게 두고 슬롯만 바꾼다
@@ -37,7 +37,7 @@ export function InstructorFrame({ studioName, tab, children }: Props) {
                 label={label}
                 size="lg"
                 isSelected={tab === value}
-                onClick={() => navigate({ tab: value })}
+                onClick={() => onTab(value)}
               />
             ))}
           </SideNav>
@@ -55,7 +55,7 @@ export function InstructorFrame({ studioName, tab, children }: Props) {
                 <Button
                   label="설정"
                   variant={tab === 'settings' ? 'secondary' : 'ghost'}
-                  onClick={() => navigate({ tab: 'settings' })}
+                  onClick={() => onTab('settings')}
                 />
               </HStack>
             </LayoutHeader>
@@ -65,7 +65,7 @@ export function InstructorFrame({ studioName, tab, children }: Props) {
         footer={
           isWide ? undefined : (
             <LayoutFooter hasDivider padding={1}>
-              <TabList value={tab} onChange={(value) => navigate({ tab: value as AdminTab })} layout="fill" size="lg">
+              <TabList value={tab} onChange={(value) => onTab(value as AdminTab)} layout="fill" size="lg">
                 {BOTTOM_TABS.map(([value, label]) => (
                   <Tab key={value} value={value} label={label} />
                 ))}

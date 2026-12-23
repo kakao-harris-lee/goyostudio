@@ -10,7 +10,7 @@ import type { Dashboard, DashboardStudio, ScheduleSession, Studio } from '../lib
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
 import { LoadBoundary } from '../shared/LoadBoundary';
-import { Schedule } from './Schedule';
+import { forgetClassDraft, Schedule } from './Schedule';
 
 const STUDIO_STATUS_NOTES = {
   PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
@@ -29,37 +29,51 @@ let viewedMonth = thisMonth();
 type Props = {
   studio: Studio;
   tab: AdminTab;
+  visit: number;
   onStudio: (studio: DashboardStudio) => void;
   onLoggedOut: (code: string) => void;
 };
 
-export function InstructorScreens({ studio, tab, onStudio, onLoggedOut }: Props) {
+export function InstructorScreens({ studio, tab, visit, onStudio, onLoggedOut }: Props) {
   const showError = useErrorToast();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [schedule, setSchedule] = useState<{ month: string; sessions: ScheduleSession[] }>(() => ({
     month: viewedMonth,
     sessions: [],
   }));
-  const latest = useRef(0);
+  const latestDashboard = useRef<{ seq: number; done?: Promise<void> }>({ seq: 0 });
+  const latestSchedule = useRef(0);
+  const shownMonth = useRef(viewedMonth);
 
-  const loadDashboard = useCallback(async () => {
-    const seq = ++latest.current;
-    try {
-      const data = await api<Dashboard>('/api/dashboard');
-      if (seq !== latest.current || data.studio.code !== readRoute().studio) return;
-      setDashboard(data);
-      onStudio(data.studio);
-    } catch (e) {
-      showError((e as Error).message);
-    }
+  // 뒤의 요청에 밀린 호출도 그 요청이 끝나야 끝난다. reload를 기다린 버튼이 옛 값으로 다시 저장하면 안 된다
+  const loadDashboard = useCallback(() => {
+    const seq = latestDashboard.current.seq + 1;
+    const request = async (): Promise<void> => {
+      try {
+        const data = await api<Dashboard>('/api/dashboard');
+        if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
+        if (data.studio.code !== readRoute().studio) return;
+        setDashboard(data);
+        onStudio(data.studio);
+      } catch (e) {
+        showError((e as Error).message);
+        if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
+      }
+    };
+    latestDashboard.current = { seq };
+    return (latestDashboard.current.done = request());
   }, [onStudio, showError]);
 
   const loadSchedule = useCallback(async () => {
+    const seq = ++latestSchedule.current;
     const month = viewedMonth;
     try {
       const { sessions } = await api<{ sessions: ScheduleSession[] }>(`/api/schedule?month=${month}`);
-      if (month === viewedMonth && studio.code === readRoute().studio) setSchedule({ month, sessions });
+      if (seq !== latestSchedule.current || studio.code !== readRoute().studio) return;
+      shownMonth.current = month;
+      setSchedule({ month, sessions });
     } catch (e) {
+      if (seq === latestSchedule.current) viewedMonth = shownMonth.current;
       showError((e as Error).message);
     }
   }, [studio.code, showError]);
@@ -67,7 +81,7 @@ export function InstructorScreens({ studio, tab, onStudio, onLoggedOut }: Props)
   useEffect(() => {
     loadDashboard();
     if (tab === 'schedule') loadSchedule();
-  }, [tab, loadDashboard, loadSchedule]);
+  }, [tab, visit, loadDashboard, loadSchedule]);
 
   const reload = async () => {
     await loadDashboard();
@@ -123,6 +137,7 @@ function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: strin
             showError((e as Error).message);
             return;
           }
+          forgetClassDraft();
           if (readRoute().studio !== code) return;
           navigate({ mode: 'qr' });
           onLoggedOut(code);

@@ -41,6 +41,8 @@ export function navigate(next: Partial<Route>, replace = false) {
   } else params.delete('tab');
   const url = params.size ? `?${params}` : location.pathname;
   const unchanged = url === (location.search || location.pathname);
+  // 덮어 연 로그인을 덮어쓰면 같은 주소가 히스토리에 두 번 남는다
+  if (unchanged && !replace && history.state?.login) return history.back();
   if (replace || unchanged) history.replaceState(history.state?.login ? null : history.state, '', url);
   else history.pushState({ fromHome: !readRoute().studio }, '', url);
   dispatchEvent(new PopStateEvent('popstate'));

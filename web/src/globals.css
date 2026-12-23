@@ -2,7 +2,7 @@
 @import '@astryxdesign/core/astryx.css';
 @import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 
-/* 테마는 부품 단위로만 걸 수 있어, 부품 밖(토스트 등)까지 상속되게 여기 둔다 */
+/* 테마는 부품 단위로만 걸 수 있어 body는 여기 둔다. 토스트·대화상자는 상속이 끊겨 goyoTheme에서 따로 준다 */
 body {
   word-break: keep-all;
   overflow-wrap: anywhere;
