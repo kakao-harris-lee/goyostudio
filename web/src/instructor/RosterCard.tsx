@@ -1,19 +1,22 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { Dialog } from '@astryxdesign/core/Dialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Divider } from '@astryxdesign/core/Divider';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { monthDay } from '../lib/format';
 import { readRoute } from '../lib/route';
 import type { Attendee, Dashboard, InstructorMember, Roster } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -25,8 +28,6 @@ const CHECK = {
   OVERDUE_VISIT: ['만료·초과', 'red'],
   MAKEUP_APPROVED: ['보강 인정', 'gray'],
 } as const;
-
-const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
 
 type RosterClass = Roster['classes'][number];
 
@@ -47,6 +48,7 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
     : `${monthDay(roster.date)} (${'일월화수목금토'[new Date(`${roster.date}T00:00:00`).getDay()]})`;
   const shift = (step: number) => {
     setOpened({ date: '', keys: [] });
+    setAdding(undefined);
     onShift(step);
   };
   const openKeys = opened.date === roster.date ? opened.keys : [];
@@ -55,7 +57,6 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
       date: roster.date,
       keys: openKeys.includes(key) ? openKeys.filter((k) => k !== key) : [...openKeys, key],
     });
-  const chevron = (key: number | 'others') => <Icon icon={openKeys.includes(key) ? 'chevronDown' : 'chevronRight'} />;
   const attendees = (list: Attendee[]) =>
     list.map((x) => (
       <AttendeeRow key={x.log_id} dashboard={dashboard} attendee={x} date={roster.date} reload={reload} />
@@ -86,39 +87,39 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
           </HStack>
         </HStack>
         {!roster.classes.length && <Text color="secondary">이날은 수업이 없어요</Text>}
-        <List hasDividers>
-          {roster.classes.map((k) => (
+        <VStack gap={0}>
+          {roster.classes.map((k, i) => (
             <VStack key={k.id} gap={0}>
-              <ListItem
-                label={<Text>{`${k.start_time} ${k.title}`}</Text>}
+              {i > 0 && <Divider />}
+              <FoldRow
+                label={`${k.start_time} ${k.title}`}
                 description={`출석 ${k.attendees.length}명${k.trials.length ? ` · 체험 ${k.trials.length}명` : ''}`}
-                startContent={chevron(k.id)}
                 endContent={<Button label="＋ 출석 추가" onClick={() => setAdding(k.id)} />}
-                onClick={() => toggle(k.id)}
-              />
-              {openKeys.includes(k.id) && (
-                <List density="compact">
-                  {attendees(k.attendees)}
-                  {k.trials.map((name, i) => (
-                    <ListItem key={`trial-${i}`} label={name} endContent={<Token label="체험" color="blue" />} />
-                  ))}
-                  {!k.attendees.length && !k.trials.length && <ListItem label="아직 출석한 사람이 없어요" />}
-                </List>
-              )}
+                isOpen={openKeys.includes(k.id)}
+                onToggle={() => toggle(k.id)}
+              >
+                {attendees(k.attendees)}
+                {k.trials.map((name, i) => (
+                  <ListItem key={`trial-${i}`} label={name} endContent={<Token label="체험" color="blue" />} />
+                ))}
+                {!k.attendees.length && !k.trials.length && <ListItem label="아직 출석한 사람이 없어요" />}
+              </FoldRow>
             </VStack>
           ))}
           {roster.others.length > 0 && (
             <VStack gap={0}>
-              <ListItem
+              {roster.classes.length > 0 && <Divider />}
+              <FoldRow
                 label="자율/기타"
                 description={`출석 ${roster.others.length}명`}
-                startContent={chevron('others')}
-                onClick={() => toggle('others')}
-              />
-              {openKeys.includes('others') && <List density="compact">{attendees(roster.others)}</List>}
+                isOpen={openKeys.includes('others')}
+                onToggle={() => toggle('others')}
+              >
+                {attendees(roster.others)}
+              </FoldRow>
             </VStack>
           )}
-        </List>
+        </VStack>
       </VStack>
       {target && (
         <AttendDialog
@@ -131,6 +132,43 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
         />
       )}
     </Card>
+  );
+}
+
+type FoldRowProps = {
+  label: string;
+  description: string;
+  endContent?: ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+};
+
+function FoldRow({ label, description, endContent, isOpen, onToggle, children }: FoldRowProps) {
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <List>
+        <ListItem
+          label={<Text>{label}</Text>}
+          description={description}
+          // 행에 다른 버튼이 있어, 펼침 상태는 이 버튼이 갖고 행 누름은 이 버튼으로 넘긴다
+          startContent={
+            <IconButton
+              ref={toggleRef}
+              label={`${label} 명단`}
+              variant="ghost"
+              icon={<Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} />}
+              aria-expanded={isOpen}
+              onClick={onToggle}
+            />
+          }
+          endContent={endContent}
+          interactiveRef={toggleRef}
+        />
+      </List>
+      {isOpen && <List density="compact">{children}</List>}
+    </>
   );
 }
 
@@ -198,39 +236,43 @@ function AttendDialog({ dashboard, date, row, reload, onClose, onDone }: DialogP
   );
 
   return (
-    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={520} padding={4}>
-      <VStack gap={3}>
-        <HStack gap={2} justify="between" align="center">
-          <Heading level={2}>{`${row.start_time} ${row.title} 출석 추가`}</Heading>
-          <Button label="닫기" variant="ghost" onClick={onClose} />
-        </HStack>
-        <TextInput label="회원 검색" placeholder="이름 또는 뒤 4자리" value={query} onChange={setQuery} hasAutoFocus />
-        {!q ? (
-          <Text type="supporting" color="secondary">
-            이름 또는 뒤 4자리를 입력해 주세요.
-          </Text>
-        ) : !found.length ? (
-          <Text type="supporting" color="secondary">
-            찾는 회원이 없어요.
-          </Text>
-        ) : (
-          <List hasDividers>
-            {found.map((m) => (
-              <Candidate
-                key={m.id}
-                dashboard={dashboard}
-                member={m}
-                date={date}
-                row={row}
-                onDone={async () => {
-                  onDone(row.id);
-                  await reload();
-                }}
-              />
-            ))}
-          </List>
-        )}
-      </VStack>
+    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={520}>
+      <Layout
+        padding={4}
+        header={<DialogHeader title={`${row.start_time} ${row.title} 출석 추가`} onOpenChange={onClose} />}
+        content={
+          <LayoutContent>
+            <VStack gap={3}>
+              <TextInput label="회원 검색" placeholder="이름 또는 뒤 4자리" value={query} onChange={setQuery} hasAutoFocus />
+              {!q ? (
+                <Text type="supporting" color="secondary">
+                  이름 또는 뒤 4자리를 입력해 주세요.
+                </Text>
+              ) : !found.length ? (
+                <Text type="supporting" color="secondary">
+                  찾는 회원이 없어요.
+                </Text>
+              ) : (
+                <List hasDividers>
+                  {found.map((m) => (
+                    <Candidate
+                      key={m.id}
+                      dashboard={dashboard}
+                      member={m}
+                      date={date}
+                      row={row}
+                      onDone={async () => {
+                        onDone(row.id);
+                        await reload();
+                      }}
+                    />
+                  ))}
+                </List>
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+      />
     </Dialog>
   );
 }

@@ -1,8 +1,7 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { Dialog } from '@astryxdesign/core/Dialog';
-import { Heading } from '@astryxdesign/core/Heading';
-import { HStack } from '@astryxdesign/core/HStack';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -22,6 +21,7 @@ import type {
 } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
+import { keepMemberToast } from './memberToasts';
 import type { Notice } from './NoticeBanner';
 
 export type PassTarget =
@@ -117,14 +117,16 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
             end_date: member.status.end_date,
           }),
         });
-        toast({
-          body:
-            target.kind === 'TRIAL'
-              ? `${member.name}님이 정식 회원으로 전환됐어요!`
-              : target.kind === 'REGISTER'
-                ? '수강권이 부여되어 바로 출석할 수 있어요!'
-                : '수강권이 연장됐어요.',
-        });
+        keepMemberToast(
+          toast({
+            body:
+              target.kind === 'TRIAL'
+                ? `${member.name}님이 정식 회원으로 전환됐어요!`
+                : target.kind === 'REGISTER'
+                  ? '수강권이 부여되어 바로 출석할 수 있어요!'
+                  : '수강권이 연장됐어요.',
+          }),
+        );
         await reload();
       } catch (e) {
         showError((e as Error).message);
@@ -132,33 +134,41 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
     });
 
   return (
-    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={520} padding={4}>
-      <VStack gap={4}>
-        <HStack gap={2} justify="between" align="center">
-          <Heading level={2}>{text.title(name)}</Heading>
-          <Button label="닫기" variant="ghost" onClick={onClose} />
-        </HStack>
-        <Text type="supporting" color="secondary">
-          {expired ? '만료된 수강권이라 오늘부터 기간을 계산해요.' : text.note}
-        </Text>
-        <RadioList label="부여할 수강권" value={String(productId)} onChange={(value) => onPick({ productId: Number(value) })}>
-          {dashboard.products
-            .filter((p) => p.is_active)
-            .map((p) => (
-              <RadioListItem key={p.id} value={String(p.id)} label={`${p.title} (${p.days}일 · ${won(p.price)})`} />
-            ))}
-        </RadioList>
-        <RadioList label="결제 수단" value={pay} onChange={(value) => onPick({ pay: value as PaymentMethod })}>
-          {Object.entries(PAY_LABELS).map(([value, label]) => (
-            <RadioListItem key={value} value={value} label={label} />
-          ))}
-        </RadioList>
-        {pay !== 'CARD' && picked && picked.price >= 100000 && <Banner status="warning" title={text.receiptNote} />}
-        {target.kind === 'EXTEND' && picked && (
-          <ExtendNotice dashboard={dashboard} member={target.member} product={picked} />
-        )}
-        <Button label={text.submit} variant="primary" size="lg" isLoading={busy} onClick={submit} />
-      </VStack>
+    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={520}>
+      <Layout
+        padding={4}
+        header={<DialogHeader title={text.title(name)} onOpenChange={onClose} />}
+        content={
+          <LayoutContent>
+            <VStack gap={4}>
+              <Text type="supporting" color="secondary">
+                {expired ? '만료된 수강권이라 오늘부터 기간을 계산해요.' : text.note}
+              </Text>
+              <RadioList
+                label="부여할 수강권"
+                value={String(productId)}
+                onChange={(value) => onPick({ productId: Number(value) })}
+              >
+                {dashboard.products
+                  .filter((p) => p.is_active)
+                  .map((p) => (
+                    <RadioListItem key={p.id} value={String(p.id)} label={`${p.title} (${p.days}일 · ${won(p.price)})`} />
+                  ))}
+              </RadioList>
+              <RadioList label="결제 수단" value={pay} onChange={(value) => onPick({ pay: value as PaymentMethod })}>
+                {Object.entries(PAY_LABELS).map(([value, label]) => (
+                  <RadioListItem key={value} value={value} label={label} />
+                ))}
+              </RadioList>
+              {pay !== 'CARD' && picked && picked.price >= 100000 && <Banner status="warning" title={text.receiptNote} />}
+              {target.kind === 'EXTEND' && picked && (
+                <ExtendNotice dashboard={dashboard} member={target.member} product={picked} />
+              )}
+              <Button label={text.submit} variant="primary" size="lg" isLoading={busy} onClick={submit} />
+            </VStack>
+          </LayoutContent>
+        }
+      />
     </Dialog>
   );
 }

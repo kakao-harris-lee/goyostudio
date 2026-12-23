@@ -18,6 +18,7 @@ import type { Dashboard, DashboardRenewal, Member } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useErrorToast } from '../lib/useErrorToast';
 import { errorStatus } from '../student/formParts';
+import { keepMemberToast } from './memberToasts';
 import type { Notice } from './NoticeBanner';
 import { useAction } from './useAction';
 
@@ -91,7 +92,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             end_date: member.status.end_date,
           }),
         });
-        toast({ body: `${r.member_name}님 연장 승인 완료!` });
+        keepMemberToast(toast({ body: `${r.member_name}님 연장 승인 완료!` }));
         await reload();
       });
     });

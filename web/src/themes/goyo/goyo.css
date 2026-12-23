@@ -688,6 +688,7 @@
 
   .astryx-token {
     border-radius: var(--radius-full);
+    flex-shrink: 0;
   }
 
   .astryx-radio-list-item {

@@ -69,7 +69,8 @@ export const goyoTheme = defineTheme({
     toast: { base: wordWrap },
     dialog: { base: wordWrap },
     token: {
-      base: { borderRadius: 'var(--radius-full)' },
+      // 옆의 긴 글이 상태 표시를 말줄임으로 밀지 않게 한다
+      base: { borderRadius: 'var(--radius-full)', flexShrink: '0' },
     },
     card: {
       'variant:seal': {

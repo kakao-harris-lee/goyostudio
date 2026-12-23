@@ -4,7 +4,8 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api';
+import { api, onAuthRequired } from '../lib/api';
+import { isoDate } from '../lib/format';
 import { navigate, readRoute, type AdminTab } from '../lib/route';
 import type { Dashboard, DashboardStudio, Roster, ScheduleSession, Studio } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -12,6 +13,7 @@ import { useErrorToast } from '../lib/useErrorToast';
 import { LoadBoundary } from '../shared/LoadBoundary';
 import { Care } from './Care';
 import { forgetClassDraft } from './ClassWizard';
+import { dismissMemberToasts } from './memberToasts';
 import type { Notice } from './NoticeBanner';
 import { Schedule } from './Schedule';
 
@@ -30,11 +32,19 @@ const thisMonth = () => {
 let viewedMonth = thisMonth();
 
 let careView = { studio: '', rosterBack: 0, notice: null as Notice | null };
+const forgetCareView = () => {
+  careView = { studio: '', rosterBack: 0, notice: null };
+};
+onAuthRequired((_, target) => {
+  if (target !== careView.studio) return;
+  forgetCareView();
+  dismissMemberToasts();
+});
 
 const daysBefore = (iso: string, days: number) => {
   const d = new Date(`${iso}T00:00:00`);
   d.setDate(d.getDate() - days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return isoDate(d);
 };
 
 type Props = {
@@ -226,7 +236,8 @@ function Logout({ code, onLoggedOut }: { code: string; onLoggedOut: (code: strin
             return;
           }
           forgetClassDraft();
-          careView = { studio: '', rosterBack: 0, notice: null };
+          forgetCareView();
+          dismissMemberToasts();
           if (readRoute().studio !== code) return;
           navigate({ mode: 'qr' });
           onLoggedOut(code);

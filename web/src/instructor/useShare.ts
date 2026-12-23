@@ -11,8 +11,10 @@ export function useShare() {
     try {
       await navigator.clipboard?.writeText(text);
       toast({ body: done });
+      return true;
     } catch {
       showError('복사 권한을 확인해 주세요.');
+      return false;
     }
   };
   const send = async (
@@ -34,7 +36,7 @@ export function useShare() {
     if (channel === 'SMS') location.href = `sms:${phone.replace(/\D/g, '')}?body=${encodeURIComponent(message)}`;
     // 공유 창을 사용자가 닫아도 오류로 알리지 않는다
     else if (channel === 'SHARE' && navigator.share) await navigator.share({ text: message }).catch(() => {});
-    else await copy(message, '문구가 복사됐어요. 카톡/문자에 붙여넣어 주세요.');
+    else return copy(message, '문구가 복사됐어요. 카톡/문자에 붙여넣어 주세요.');
     return true;
   };
   return { send, copy };

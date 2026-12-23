@@ -11,7 +11,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { PAY_LABELS, won } from '../lib/format';
+import { isoDate, monthDay, PAY_LABELS, won } from '../lib/format';
 import type { AdminTab } from '../lib/route';
 import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { CashReceipt, Dashboard, InstructorMember, Roster } from '../lib/types';
@@ -265,8 +265,7 @@ function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
   const paidDay = c.paid_at.slice(0, 10);
   const due = new Date(`${paidDay}T00:00:00`);
   due.setDate(due.getDate() + 5);
-  const dueIso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
-  const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+  const dueIso = isoDate(due);
   const detail = `${c.product_title} · ${won(c.amount)} · ${PAY_LABELS[c.payment_method] || c.payment_method}`;
 
   return (

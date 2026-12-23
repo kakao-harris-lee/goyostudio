@@ -570,7 +570,8 @@ export const goyoTheme = {
     },
     "token": {
       "base": {
-        "borderRadius": "var(--radius-full)"
+        "borderRadius": "var(--radius-full)",
+        "flexShrink": "0"
       }
     },
     "radio-list-item": {

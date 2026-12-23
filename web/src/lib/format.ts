@@ -1,5 +1,10 @@
 export const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 
+export const isoDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 
 export function fmtPhone(value: string) {
