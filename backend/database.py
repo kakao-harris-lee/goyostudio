@@ -24,6 +24,8 @@ def get_conn():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    # 파기한 개인정보가 DB 파일의 빈 페이지에 남지 않게 한다
+    conn.execute("PRAGMA secure_delete = ON;")
     return conn
 
 

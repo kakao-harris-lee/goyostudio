@@ -408,7 +408,8 @@ def guest_member(conn, studio, data):
 
 def with_josa(word, after_consonant, after_vowel):
     last = word[-1:]
-    has_batchim = "가" <= last <= "힣" and (ord(last) - ord("가")) % 28
+    # 숫자는 읽는 소리(영·일·삼·육·칠·팔)의 받침을 따른다
+    has_batchim = last in set("013678") or ("가" <= last <= "힣" and (ord(last) - ord("가")) % 28)
     return word + (after_consonant if has_batchim else after_vowel)
 
 
@@ -488,9 +489,19 @@ def demo_write_allowed(studio):
     if not isinstance(data, dict):
         return False
     if request.endpoint == "member_detail":
-        return not data.keys() & {"name", "phone", "memo"}
+        # 수정 화면은 만료일·횟수만 바꿔도 이름·연락처·메모를 함께 보내므로 저장될 값이 그대로면 받는다
+        sent = data.keys() & {"name", "phone", "memo"}
+        if not sent:
+            return True
+        m = get_owned(get_conn(), "members", request.view_args["member_id"], studio["id"])
+        if not m:
+            return False
+        name, phone, memo, error = person_fields(data, m)
+        return not error and (name, phone, memo) == (m["name"], m["phone"], m["memo"] or "")
+    if request.endpoint == "studio_endpoint":
+        return data.keys() == {"closed_dates"}
     if request.endpoint == "class_detail":
-        return data.keys() <= {"is_active", "allow_trial"}
+        return data.keys() <= {"is_active", "allow_trial", "closed_dates"}
     if request.endpoint == "product_detail":
         # 숨기기 버튼은 상품 전체를 다시 보내므로 이름이 그대로일 때만 받는다
         row = get_conn().execute("SELECT title FROM pass_products WHERE id=? AND studio_id=?", (request.view_args["product_id"], studio["id"])).fetchone()
@@ -582,7 +593,9 @@ def note_login_failure(key):
     fails = 1 if until and until <= now else fails + 1
     LOGIN_FAILS[key] = (fails, now + LOGIN_LOCK_SEC if fails >= LOGIN_MAX_FAILS else 0, now)
     while len(LOGIN_FAILS) > LOGIN_FAILS_MAX:
-        LOGIN_FAILS.pop(next(iter(LOGIN_FAILS)), None)
+        # 방금 넣은 기록까지 빼 주지 않으면 나머지가 모두 잠겼을 때 새 대상의 실패가 쌓이지 않는다
+        unlocked = (k for k, (_, until, _) in list(LOGIN_FAILS.items()) if until <= now and k != key)
+        LOGIN_FAILS.pop(next(unlocked, next(iter(LOGIN_FAILS))), None)
 
 
 def verified_studio_only(fn):
@@ -1030,16 +1043,18 @@ def report_studio():
 
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
-    if len(recent_times(LOGIN_IP_LOG, client_ip(), LOGIN_IP_WINDOW_SEC)) >= LOGIN_IP_MAX:
-        return error_response("로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.", 429)
-    LOGIN_IP_LOG.setdefault(client_ip(), []).append(time.time())
-    data = json_body()
-    email = normalize_email(data.get("email"))
-    password = str(data.get("password", ""))
+    body = request.get_json(silent=True)
+    email = normalize_email(body.get("email")) if isinstance(body, dict) else None
 
     conn = get_conn()
     studio = conn.execute("SELECT * FROM studios WHERE owner_email=? AND owner_email <> ''", (email,)).fetchone() if email else None
     conn.close()
+    # 없는 이메일·형식 오류도 기기 쿠키가 없는 시도로 센다. 그래야 응답으로 가입 여부가 드러나지 않는다
+    if not device_nonce(studio):
+        if len(recent_times(LOGIN_IP_LOG, client_ip(), LOGIN_IP_WINDOW_SEC)) >= LOGIN_IP_MAX:
+            return error_response("로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.", 429)
+        LOGIN_IP_LOG.setdefault(client_ip(), []).append(time.time())
+    password = str(json_body().get("password", ""))
     fail_key = login_fail_key(studio, email)
     if login_locked(fail_key):
         return error_response(LOGIN_LOCKED_MESSAGE, 429)
@@ -2021,6 +2036,8 @@ def create_trial():
         return jsonify({"error": "참여할 수업과 날짜를 선택해 주세요."}), 400
     if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
+    if IS_PRODUCTION and g.studio["is_demo"]:
+        memo = ""
     try:
         day = date.fromisoformat(target_date)
     except ValueError:
@@ -2267,7 +2284,7 @@ def decide_trial(trial_id):
         return jsonify({"error": "수강생이 취소한 신청이에요. 화면을 새로 확인해 주세요."}), 409
     if decision in ("ATTENDED", "NO_SHOW") and t["status"] in ("REQUESTED", "REJECTED"):
         conn.close()
-        return error_response("확정한 체험만 출석·노쇼 처리할 수 있어요.", 400)
+        return error_response("확정한 체험만 출석·노쇼 처리할 수 있어요.", 409)
     pay_status = t["payment_status"]
     if decision == "CONFIRMED" and pay_status in ("REFUND_NEEDED", "REFUNDED"):
         conn.close()
@@ -2383,6 +2400,9 @@ def self_register():
         return error_response(EMERGENCY_RELATION_MESSAGE, 400)
     if data.get("privacy_agreed") is not True or data.get("liability_agreed") is not True:
         return jsonify({"error": "개인정보 수집 및 안전 유의사항에 동의해 주세요."}), 400
+    # 공개 데모는 누구나 읽으므로 자유 글과 제3자 정보를 남기지 않는다
+    if IS_PRODUCTION and g.studio["is_demo"]:
+        memo = emergency = emergency_relation = ""
 
     conn = get_conn()
     studio = g.studio
@@ -3306,11 +3326,13 @@ def cancel_attendance(log_id):
     conn.execute("DELETE FROM attendance_logs WHERE id = ?", (log_id,))
     restored = 0
     if log["count_deducted"] and log["pass_id"]:
-        cur = conn.execute(
-            "UPDATE passes SET used_count = MAX(0, used_count - ?) WHERE id = ? AND (counted_after_log_id IS NULL OR counted_after_log_id < ?)",
-            (log["count_deducted"], log["pass_id"], log_id),
-        )
-        restored = log["count_deducted"] * cur.rowcount
+        counted = conn.execute(
+            "SELECT used_count FROM passes WHERE id = ? AND (counted_after_log_id IS NULL OR counted_after_log_id < ?)",
+            (log["pass_id"], log_id),
+        ).fetchone()
+        if counted:
+            restored = min(log["count_deducted"], counted["used_count"])
+            conn.execute("UPDATE passes SET used_count = used_count - ? WHERE id = ?", (restored, log["pass_id"]))
     conn.execute(
         """
         INSERT INTO attendance_cancellations (studio_id, member_id, class_id, class_title, session_date, checked_at, count_restored, cancelled_at)

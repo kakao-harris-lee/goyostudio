@@ -90,7 +90,7 @@ def purge():
             "UPDATE members SET register_depositor='' WHERE register_depositor <> '' AND register_paid_at < ?", (stale,)
         ).rowcount,
         "방치된 재등록 요청 입금자명 비움": conn.execute(
-            "UPDATE renewal_requests SET depositor_name='' WHERE depositor_name <> '' AND requested_at < ?", (stale,)
+            "UPDATE renewal_requests SET depositor_name='' WHERE depositor_name <> '' AND COALESCE(confirmed_at, requested_at) < ?", (stale,)
         ).rowcount,
         # 입금 보고 시각은 따로 없고 updated_at에 남는다. requested_at만 보면 늦게 보고한 입금자명이 바로 지워진다
         "방치된 체험 신청 입금자명 비움": conn.execute(
@@ -98,6 +98,7 @@ def purge():
         ).rowcount,
         "기한 지난 신고 삭제": purge_expired_reports(conn),
     }
+    conn.commit()
     conn.close()
     for label, count in counts.items():
         print(f"{label} {count}건")

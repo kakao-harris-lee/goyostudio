@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
 
 CREATE INDEX IF NOT EXISTS idx_logs_checked_at ON attendance_logs(studio_id, checked_at);
 CREATE INDEX IF NOT EXISTS idx_logs_slot ON attendance_logs(member_id, session_date, class_id);
+CREATE INDEX IF NOT EXISTS idx_logs_pass ON attendance_logs(pass_id);
 
 CREATE TABLE IF NOT EXISTS attendance_cancellations (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
