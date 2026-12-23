@@ -1,4 +1,6 @@
 import argparse
+import glob
+import os
 import secrets
 import sqlite3
 import sys
@@ -6,7 +8,8 @@ from datetime import timedelta
 
 from werkzeug.security import generate_password_hash
 
-from database import get_conn, normalize_email, now_kst, purge_expired_reports
+import database
+from database import copy_db, get_conn, init_db, load_migrations, normalize_email, now_kst, purge_expired_reports
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
 STUDIO_ROW_COUNTS = {
@@ -47,6 +50,7 @@ def list_reports(code=None):
         "SELECT r.reported_at, r.handled_at, s.code, r.reason FROM studio_reports r JOIN studios s ON s.id=r.studio_id WHERE (? IS NULL OR s.code=?) ORDER BY r.id DESC",
         (code, code),
     ).fetchall()
+    conn.commit()
     conn.close()
     for r in rows:
         handled = f"처리 {r['handled_at'][:10]}" if r["handled_at"] else "미처리"
@@ -73,6 +77,7 @@ def resolve_reports(code):
 def purge_reports():
     conn = get_conn()
     count = purge_expired_reports(conn)
+    conn.commit()
     conn.close()
     print(f"기한 지난 신고 {count}건 삭제")
     return 0
@@ -99,6 +104,8 @@ def purge():
         "기한 지난 신고 삭제": purge_expired_reports(conn),
     }
     conn.commit()
+    # 지운 개인정보가 WAL 파일에 남지 않게 한다
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
     for label, count in counts.items():
         print(f"{label} {count}건")
@@ -119,6 +126,7 @@ def delete_studio(code, confirmed):
     if confirmed:
         conn.execute("DELETE FROM studios WHERE id=?", (studio["id"],))
         conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         print(f"{code}: 삭제함 ({counts})")
     else:
         print(f"{code}: 삭제 대상 ({counts})\n지우려면 --yes를 붙여 다시 실행해 주세요. 되돌릴 수 없어요.")
@@ -187,6 +195,71 @@ def set_email(code, email):
     return 0
 
 
+def is_intact(conn):
+    try:
+        return [tuple(r) for r in conn.execute("PRAGMA integrity_check")] == [("ok",)]
+    except sqlite3.DatabaseError:
+        return False
+
+
+def backup(folder, keep):
+    if keep < 1:
+        print("--keep은 1 이상이어야 해요.", file=sys.stderr)
+        return 1
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"goyo-{now_kst():%Y%m%d-%H%M%S}.db")
+    conn = get_conn()
+    copy_db(conn, path)
+    conn.close()
+    copy = sqlite3.connect(path)
+    intact = is_intact(copy)
+    copy.close()
+    if not intact:
+        os.remove(path)
+        print("백업 사본이 손상돼 지웠어요. 원본 DB를 확인해 주세요.", file=sys.stderr)
+        return 1
+    for old in sorted(glob.glob(os.path.join(glob.escape(folder), "goyo-*.db")))[:-keep]:
+        os.remove(old)
+    print(f"백업함: {path}")
+    return 0
+
+
+def restore(path, confirmed):
+    if not os.path.isfile(path):
+        print(f"파일을 찾을 수 없어요: {path}", file=sys.stderr)
+        return 1
+    latest = len(load_migrations())
+    # .before-restore를 되돌려 넣을 때 새 백업이 그 이름을 덮어쓰므로, 원본을 먼저 열어 옛 내용을 붙잡는다
+    source = sqlite3.connect(path)
+    try:
+        if not is_intact(source):
+            print("손상됐거나 SQLite 파일이 아니라서 복원할 수 없어요.", file=sys.stderr)
+            return 1
+        version = source.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version <= latest:
+            print(f"파일 버전({version})은 이 코드(버전 {latest})로 복원할 수 없어요.", file=sys.stderr)
+            return 1
+        before = f"{database.DB_PATH}.before-restore"
+        if not confirmed:
+            print(f"{database.DB_PATH}의 모든 데이터를 {path} 내용으로 덮어써요. 지금 DB는 {before}에 남겨요.\n"
+                  "서버를 멈춘 뒤 --yes를 붙여 다시 실행해 주세요.")
+            return 0
+        exists = os.path.exists(database.DB_PATH)
+        conn = get_conn()
+        try:
+            if exists:
+                copy_db(conn, before)
+            source.backup(conn)
+        finally:
+            conn.close()
+    finally:
+        source.close()
+    init_db()
+    kept = f" 복원 전 DB: {before}" if exists else ""
+    print(f"{path} 내용으로 복원했어요.{kept}")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="고요 스튜디오 운영자 명령")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -204,7 +277,17 @@ def main(argv=None):
     p_delete = sub.add_parser("delete-studio", help="스튜디오와 모든 데이터 삭제(--yes 없으면 건수만 표시)")
     p_delete.add_argument("code")
     p_delete.add_argument("--yes", action="store_true")
+    p_backup = sub.add_parser("backup", help="DB를 폴더에 백업(서버를 켠 채 실행 가능)")
+    p_backup.add_argument("folder")
+    p_backup.add_argument("--keep", type=int, default=14, help="남길 백업 수(기본 14)")
+    p_restore = sub.add_parser("restore", help="백업 파일로 DB 덮어쓰기(서버를 멈춘 뒤 실행)")
+    p_restore.add_argument("file")
+    p_restore.add_argument("--yes", action="store_true")
     args = parser.parse_args(argv)
+    if args.cmd == "backup":
+        return backup(args.folder, args.keep)
+    if args.cmd == "restore":
+        return restore(args.file, args.yes)
     if args.cmd == "purge":
         return purge()
     if args.cmd == "delete-studio":

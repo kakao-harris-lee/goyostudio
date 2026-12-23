@@ -1050,10 +1050,10 @@ def auth_login():
     studio = conn.execute("SELECT * FROM studios WHERE owner_email=? AND owner_email <> ''", (email,)).fetchone() if email else None
     conn.close()
     # 없는 이메일·형식 오류도 기기 쿠키가 없는 시도로 센다. 그래야 응답으로 가입 여부가 드러나지 않는다
-    if not device_nonce(studio):
-        if len(recent_times(LOGIN_IP_LOG, client_ip(), LOGIN_IP_WINDOW_SEC)) >= LOGIN_IP_MAX:
-            return error_response("로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.", 429)
-        LOGIN_IP_LOG.setdefault(client_ip(), []).append(time.time())
+    limit_key = device_nonce(studio) or client_ip()
+    if len(recent_times(LOGIN_IP_LOG, limit_key, LOGIN_IP_WINDOW_SEC)) >= LOGIN_IP_MAX:
+        return error_response("로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.", 429)
+    LOGIN_IP_LOG.setdefault(limit_key, []).append(time.time())
     password = str(json_body().get("password", ""))
     fail_key = login_fail_key(studio, email)
     if login_locked(fail_key):
@@ -1505,7 +1505,13 @@ def classes_endpoint():
     duration_min, capacity, trial_price = numbers
 
     allow_trial = 1 if data.get("allow_trial", True) else 0
-    closed_dates = ",".join(sorted({x.strip() for x in str(data.get("closed_dates", "")).split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}))
+    closed_days = set()
+    for x in str(data.get("closed_dates", "")).split(","):
+        try:
+            closed_days.add(parse_date(x.strip()).isoformat())
+        except ValueError:
+            pass
+    closed_dates = ",".join(sorted(closed_days))
 
     cur = conn.execute(
         """
@@ -1561,8 +1567,21 @@ def class_detail(class_id):
         return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
     weekdays = str(data.get("weekdays", c["weekdays"]))
     weekdays = ",".join(sorted({x.strip() for x in weekdays.split(",") if x.strip() in set("1234567")})) or c["weekdays"]
-    closed_raw = str(data.get("closed_dates", c["closed_dates"]))
-    closed_dates = ",".join(sorted({x.strip() for x in closed_raw.split(",") if re.match(r"^\d{4}-\d{2}-\d{2}$", x.strip())}))
+    closed_dates = c["closed_dates"]
+    if "closed_dates" in data:
+        closed_raw = data["closed_dates"]
+        if not isinstance(closed_raw, str):
+            conn.close()
+            return error_response("휴강일은 날짜를 쉼표로 이어 보내 주세요.", 400)
+        closed_days = {x.strip() for x in closed_raw.split(",") if x.strip()}
+        if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in closed_days):
+            conn.close()
+            return error_response("휴강일은 YYYY-MM-DD 형식의 날짜로 입력해 주세요.", 400)
+        try:
+            closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in closed_days}))
+        except ValueError:
+            conn.close()
+            return error_response("휴강일 날짜를 확인해 주세요.", 400)
     start_time = str(data.get("start_time", c["start_time"])).strip() or c["start_time"]
     if not valid_start_time(start_time):
         conn.close()

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -667,7 +668,9 @@ def class_edit_check(ca):
     check("수업 만들기·수정: 숫자가 아니거나 범위를 벗어난 값, 객체가 아닌 본문은 400이고 저장되지 않으며 결합 이모지는 남고 제로 너비 공백은 지워져 수업명이 만들어진다", bad == [400] * 5 and bad_bodies == [400] * 4 and get() == original and emoji == 201 and zero_width[0] == 201 and zero_width[1]["title"] == "가나", (bad, bad_bodies, emoji, zero_width))
 
     closed = put({"closed_dates": "2030-01-01"})
-    check("수업 수정: 휴강일만 보내도 다른 값은 그대로다", closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and get()["closed_dates"] == "2030-01-01", (closed, get()))
+    unreal = [put({"closed_dates": value})[0] for value in ("9999-99-99", "2030-02-30", "내일", "٢٠٣٠-٠١-٠١")]
+    check("수업 수정: 휴강일만 보내도 다른 값은 그대로이고, 실제 날짜가 아니면 400이고 저장하지 않는다",
+          closed[0] == 200 and {**get(), "closed_dates": ""} == {**original, "closed_dates": ""} and unreal == [400] * 4 and get()["closed_dates"] == "2030-01-01", (closed, unreal, get()))
 
     put({"weekdays": ",".join(str(d) for d in range(1, 8))})
     call(anon, "POST", "/api/trials", "studio-a", {"name": "수정 체험", "phone": "010-7272-0001", "class_id": cid, "target_date": target, "privacy_agreed": True, "liability_agreed": True})
@@ -1177,26 +1180,167 @@ def concurrent_approval_check():
     check("같은 재등록 요청을 동시에 두 번 승인해도 한 번만 처리됨(결제 한 줄, 횟수 한 번만 증가)", set(outcomes) == {((200, 404), 1, 20)}, outcomes)
 
 
-def schema_mismatch_check():
-    scenario_db = database.DB_PATH
+def db_shape(conn):
+    tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+    columns = {t: {(r["name"], r["type"], r["notnull"], r["dflt_value"], r["pk"]) for r in conn.execute(f"PRAGMA table_info({t})")} for t in tables}
+    foreign_keys = {t: {(r["table"], r["from"], r["to"], r["on_delete"], r["on_update"]) for r in conn.execute(f"PRAGMA foreign_key_list({t})")} for t in tables}
+    index_sql = {r["name"]: " ".join((r["sql"] or "").split()) for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index'")}
+    indexes = {(t, r["name"], r["unique"], tuple(c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")), index_sql[r["name"]])
+               for t in tables for r in conn.execute(f"PRAGMA index_list({t})")}
+    return columns, foreign_keys, indexes
+
+
+def query(sql, *args):
+    conn = database.get_conn()
+    rows = [tuple(r) for r in conn.execute(sql, args)]
+    conn.commit()
+    conn.close()
+    return rows
+
+
+def refuses_to_start():
     try:
-        database.DB_PATH = os.path.join(TMP_DIR, "mismatch.db")
+        database.init_db()
+    except RuntimeError as e:
+        return e
+    return None
+
+
+def baseline_db(name):
+    database.DB_PATH = os.path.join(TMP_DIR, name)
+    conn = database.get_conn()
+    with open(database.load_migrations()[0], encoding="utf-8") as f:
+        conn.executescript(f.read())
+    conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
+    conn.execute("INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (1, '옛 회원', '01000000000', '0000')")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+
+def migration_checks():
+    scenario_db, real_dir = database.DB_PATH, database.MIGRATIONS_DIR
+    try:
+        baseline_db("upgraded.db")
         database.init_db()
         conn = database.get_conn()
-        conn.execute("PRAGMA user_version = 1")
-        conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
-        conn.commit()
+        upgraded = db_shape(conn), conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
-        raised = False
-        try:
-            database.init_db()
-        except RuntimeError:
-            raised = True
+        database.DB_PATH = os.path.join(TMP_DIR, "fresh.db")
+        database.init_db()
         conn = database.get_conn()
-        check("다른 스키마로 만든 DB는 시작을 멈추고 버전과 행을 그대로 둠",
-              raised and conn.execute("PRAGMA user_version").fetchone()[0] == 1
-              and conn.execute("SELECT name FROM studios WHERE code = 'old-one'").fetchone()["name"] == "옛 스튜디오", raised)
+        fresh = db_shape(conn), conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
+        check("0001부터 마이그레이션한 DB와 schema_sqlite.sql로 만든 새 DB는 모양과 버전이 같다", upgraded == fresh, (upgraded, fresh))
+
+        fake = os.path.join(TMP_DIR, "migrations")
+        os.mkdir(fake)
+        shutil.copy(database.load_migrations()[0], fake)
+        database.MIGRATIONS_DIR = fake
+        second = os.path.join(fake, "0002_fake.sql")
+
+        def write_second(sql):
+            with open(second, "w", encoding="utf-8") as f:
+                f.write(sql)
+
+        write_second("ALTER TABLE studios ADD COLUMN added TEXT NOT NULL DEFAULT 'x';")
+        baseline_db("v1.db")
+        database.init_db()
+        database.init_db()
+        backup_path = database.DB_PATH + ".pre-migration-v1"
+        kept = query("SELECT s.name, s.added, m.name FROM studios s JOIN members m ON m.studio_id = s.id")
+        saved = sqlite3.connect(backup_path)
+        saved_version = saved.execute("PRAGMA user_version").fetchone()[0]
+        saved.close()
+        check("기존 DB에 새 마이그레이션 적용: 데이터 보존, 버전 2, 적용 전 백업(0600) 생성",
+              kept == [("옛 스튜디오", "x", "옛 회원")] and query("PRAGMA user_version") == [(2,)] and saved_version == 1
+              and os.stat(backup_path).st_mode & 0o777 == 0o600, (kept, saved_version))
+
+        outcomes = []
+        for name, broken_sql in (("syntax.db", "SELECT * FROM no_such_table;"),
+                                 ("fk.db", "INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (999, 'x', '0', '0');")):
+            write_second(f"ALTER TABLE studios ADD COLUMN doomed TEXT;\n{broken_sql}")
+            baseline_db(name)
+            error = refuses_to_start()
+            outcomes.append((
+                isinstance(error and error.__cause__, sqlite3.Error) and database.DB_PATH + ".pre-migration-v1" in str(error),
+                query("PRAGMA user_version"), query("SELECT COUNT(*) FROM members"),
+                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")],
+            ))
+        check("중간에 실패하거나 FK를 깨는 마이그레이션은 RuntimeError이고 DB는 버전 1 그대로(부분 반영 없음)",
+              outcomes == [(True, [(1,)], [(1,)], False)] * 2, outcomes)
+
+        os.remove(second)
+        baseline_db("versions.db")
+        refused = []
+        for version in (0, 2):
+            query(f"PRAGMA user_version = {version}")
+            refused.append(bool(refuses_to_start()) and query("PRAGMA user_version") == [(version,)])
+        query("PRAGMA user_version = 1")
+        with open(os.path.join(fake, "0003_gap.sql"), "w", encoding="utf-8") as f:
+            f.write("SELECT 1;")
+        refused.append(bool(refuses_to_start()))
+        check("버전이 0이거나 코드보다 큰 기존 DB, 번호가 빠진 마이그레이션 폴더는 시작을 거부한다", refused == [True] * 3, refused)
+    finally:
+        database.DB_PATH, database.MIGRATIONS_DIR = scenario_db, real_dir
+
+
+def backup_restore_check():
+    scenario_db = database.DB_PATH
+    try:
+        database.DB_PATH = os.path.join(TMP_DIR, "live.db")
+        database.init_db()
+        folder = os.path.join(TMP_DIR, "backups")
+        os.mkdir(folder)
+        for name in ("goyo-20000101-000000.db", "goyo-20000102-000000.db"):
+            open(os.path.join(folder, name), "w").close()
+        names = lambda: [r[0] for r in query("SELECT name FROM studios ORDER BY id")]
+        query("INSERT INTO studios (code, name) VALUES ('bk', '백업 시점')")
+        made = run_manage("backup", folder, "--keep", "2")[0]
+        files = sorted(os.listdir(folder))
+        copy = os.path.join(folder, files[-1])
+        mode = os.stat(copy).st_mode & 0o777
+        query("UPDATE studios SET name = '바뀐 뒤'")
+        dry = run_manage("restore", copy)[0], names()
+        done = run_manage("restore", copy, "--yes")[0], names(), query("PRAGMA journal_mode")
+        undone = run_manage("restore", database.DB_PATH + ".before-restore", "--yes")[0], names()
+        broken = os.path.join(TMP_DIR, "broken.db")
+        with open(broken, "wb") as f:
+            f.write(b"not a database" * 100)
+        rejected = run_manage("restore", broken, "--yes")[0], names()
+        check("백업(0600, --keep만큼만 남김) → 변경 → 복원하면 백업 시점, --yes 없이는 그대로, 복원 전 DB로 되돌릴 수 있고 깨진 파일은 거부",
+              made == 0 and len(files) == 2 and files[0] == "goyo-20000102-000000.db" and mode == 0o600 and dry == (0, ["바뀐 뒤"])
+              and done == (0, ["백업 시점"], [("wal",)]) and undone == (0, ["바뀐 뒤"]) and rejected == (1, ["바뀐 뒤"]),
+              (made, files, oct(mode), dry, done, undone, rejected))
+    finally:
+        database.DB_PATH = scenario_db
+
+
+def wal_purge_check():
+    scenario_db = database.DB_PATH
+    try:
+        database.DB_PATH = os.path.join(TMP_DIR, "wal.db")
+        database.init_db()
+        # 연결이 하나라도 열려 있어야 서버가 떠 있을 때처럼 WAL 파일이 남는다
+        holder = database.get_conn()
+        marker = "지워질입금자표식".encode()
+
+        def on_disk():
+            found = []
+            for path in (database.DB_PATH, database.DB_PATH + "-wal"):
+                with open(path, "rb") as f:
+                    found.append(marker in f.read())
+            return found
+
+        query("INSERT INTO studios (code, name) VALUES ('wal', '흔적')")
+        query("INSERT INTO members (studio_id, name, phone, phone_last4, register_paid_at, register_depositor) VALUES (1, '회원', '01000000000', '0000', '2000-01-01T00:00:00', ?)", marker.decode())
+        mode = holder.execute("PRAGMA journal_mode").fetchone()[0]
+        before = on_disk()
+        code = run_manage("purge")[0]
+        after = on_disk()
+        holder.close()
+        check("WAL 모드이고 purge 뒤에는 지운 값이 DB 파일과 -wal 파일 어디에도 남지 않는다",
+              mode == "wal" and any(before) and code == 0 and after == [False, False], (mode, before, code, after))
     finally:
         database.DB_PATH = scenario_db
 
@@ -1350,6 +1494,16 @@ def owner_protection_check(demo_client):
              call(cc, "POST", "/api/auth/password", "lock-c", {"current_password": pw, "new_password": "brand-new-pass"})[0], call(cc, "GET", "/api/dashboard", "lock-c")[0])
     check("로그인 잠금은 이메일 기준(IP를 바꿔도 5회 뒤 429·다른 스튜디오 무관), 계좌 변경·비밀번호 변경의 틀린 비밀번호도 같은 카운터에 더해지고 잠긴 동안 429(로그인된 다른 기능은 유지)",
           fails == [401] * 5 and locked == 429 and other_ok == 200 and (bank_wrong, pw_wrong) == (403, 400) and paths == (429, 429, 429, 200), (fails, locked, other_ok, bank_wrong, pw_wrong, paths))
+    goyo.LOGIN_FAILS.clear()
+
+    cap, goyo.LOGIN_FAILS_MAX = goyo.LOGIN_FAILS_MAX, 3
+    try:
+        for key in ["locked"] * 5 + ["old", "mid", "new"]:
+            goyo.note_login_failure(key)
+        evicted = sorted(goyo.LOGIN_FAILS)
+    finally:
+        goyo.LOGIN_FAILS_MAX = cap
+    check("잠금 기록이 상한을 넘으면 잠기지 않은 가장 오래된 기록부터 버린다", evicted == ["locked", "mid", "new"], evicted)
     goyo.LOGIN_FAILS.clear()
 
     devs = {}
@@ -1571,14 +1725,32 @@ def production_check():
                    status("PUT", f"/api/members/{member['id']}", kept_fields), status("POST", "/api/studio", {"closed_dates": ""}),
                    status("PUT", f"/api/classes/{cid}", {"closed_dates": ""}),
                    status("POST", f"/api/trials/{trial}/decision", {"decision": "CONFIRMED", "note": "입금 확인"})]
+        slot = next(x for x in call(anon, "GET", "/api/trials/slots", DEMO)[1]["slots"] if x["remaining"] > 0)
+        booked = call(anon, "POST", "/api/trials", DEMO, {"name": "데모체험", "phone": "010-8484-0004", "memo": "글", "class_id": slot["class_id"],
+                                                          "target_date": slot["target_date"], "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     finally:
         goyo.IS_PRODUCTION = False
     login = lambda ip: anon.post("/api/auth/login", json={"email": "nobody", "password": "x"}, environ_overrides={"REMOTE_ADDR": ip}).status_code
     tries = [login("10.9.0.1") for _ in range(31)]
     other = login("10.9.0.2")
+    goyo.SIGNUP_LOG.clear()
+    create_studio("ip-mine", "내 스튜디오"); create_studio("ip-other", "남의 스튜디오")
+    body = {"email": email_of("ip-mine"), "password": "pass-1234-ok"}
+    device, stranger = new_client(), new_client()
+    call(device, "POST", "/api/auth/login", body=body)
+    call(stranger, "POST", "/api/auth/login", body={**body, "email": email_of("ip-other")})
+    goyo.LOGIN_IP_LOG.clear()
+    for _ in range(30):
+        login("10.9.0.3")
+    from_blocked = lambda client: client.post("/api/auth/login", json=body, environ_overrides={"REMOTE_ADDR": "10.9.0.3"}).status_code
+    by_cookie = [from_blocked(device) for _ in range(31)]
+    wrong_cookie = from_blocked(stranger)
+    memo = query("SELECT memo FROM trial_bookings WHERE id=?", booked)
     stored = tuple(database.get_conn().execute("SELECT memo, emergency_contact, emergency_relation FROM members WHERE id=?", (card,)).fetchone())
     check("운영 데모는 글을 받는 쓰기만 403(버튼 상태 전이는 허용)이고 공개 폼의 자유 글은 저장하지 않으며, 로그인은 접속 주소별 10분 30번 뒤 429",
-          blocked == [403] * 6 and allowed == [200] * 6 and stored == ("", "", "") and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, tries, other))
+          blocked == [403] * 6 and allowed == [200] * 6 and stored == ("", "", "") and memo == [("",)] and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, memo, tries, other))
+    check("접속 주소 한도에 걸려도 그 스튜디오의 기기 쿠키면 로그인되고(기기별 10분 30번 뒤 429), 다른 스튜디오의 쿠키는 429",
+          by_cookie == [200] * 30 + [429] and wrong_cookie == 429, (by_cookie, wrong_cookie))
 
 
 def main():
@@ -1810,7 +1982,9 @@ def main():
     decision_guard_check()
     delete_studio_check()
     production_check()
-    schema_mismatch_check()
+    migration_checks()
+    backup_restore_check()
+    wal_purge_check()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")
