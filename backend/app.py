@@ -272,9 +272,9 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
-LEGAL_VERSION = "2026-12-24"
+LEGAL_VERSION = "2026-12-24-2"
 HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
-LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침"}
+LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침", "support": "문의"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(16))
 INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
@@ -1126,6 +1126,7 @@ def redirect_index():
 
 @app.route("/terms", defaults={"page": "terms"})
 @app.route("/privacy", defaults={"page": "privacy"})
+@app.route("/support", defaults={"page": "support"})
 def serve_legal(page):
     return render_index(page=page)
 

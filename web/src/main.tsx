@@ -21,10 +21,12 @@ const toastInset = { blockStart: 'calc(var(--size-element-lg) + var(--spacing-4)
 for (const key of ['goyo_last_member', 'goyo_trial']) storeSet(key, null);
 
 const LegalPage = lazyScreen(() => import('./legal/LegalPage').then((m) => m.LegalPage));
+const SupportPage = lazyScreen(() => import('./legal/SupportPage').then((m) => m.SupportPage));
 const legalPath = ['/terms', '/privacy'].includes(location.pathname) ? (location.pathname as LegalPath) : null;
+const outside = legalPath ? <LegalPage path={legalPath} /> : location.pathname === '/support' ? <SupportPage /> : null;
 
-// 약관 주소를 스튜디오 코드로 읽어 고쳐 쓰지 않게 건너뛴다
-if (!legalPath) {
+// 약관·문의 주소를 스튜디오 코드로 읽어 고쳐 쓰지 않게 건너뛴다
+if (!outside) {
   // 소셜 로그인에서 홈으로 돌아온 사람을 마지막 스튜디오로 보내면 안내를 못 본다
   const lastStudio = captureSocialResult() ? '' : String(storeGet(LAST_STUDIO_KEY) ?? '');
   navigate({ studio: readRoute().studio || lastStudio }, true);
@@ -35,13 +37,7 @@ createRoot(document.getElementById('root')!).render(
     <Theme theme={themes[defaultThemeSlug]} mode="light">
       <InternationalizationProvider locale="ko-KR" messages={{ 'ko-KR': koKR }}>
         <LayerProvider inset={toastInset} toast={{ position: 'topEnd' }}>
-          {legalPath ? (
-            <LoadBoundary>
-              <LegalPage path={legalPath} />
-            </LoadBoundary>
-          ) : (
-            <App />
-          )}
+          {outside ? <LoadBoundary>{outside}</LoadBoundary> : <App />}
         </LayerProvider>
       </InternationalizationProvider>
     </Theme>

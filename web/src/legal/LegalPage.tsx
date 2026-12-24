@@ -42,6 +42,7 @@ export function LegalPage({ path }: { path: LegalPath }) {
         ))}
         <VStack gap={2} align="center">
           <Link href={other[0]}>{other[1]}</Link>
+          <Link href="/support">문의</Link>
           <Button label="처음으로" variant="ghost" onClick={() => location.assign('/')} />
         </VStack>
       </VStack>

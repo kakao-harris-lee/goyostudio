@@ -2051,9 +2051,9 @@ def consent_check():
           deleted == 200 and not query("SELECT 1 FROM trial_bookings WHERE id=?", linked)
           and query("SELECT kind FROM payments WHERE trial_booking_id=? ORDER BY id", linked) == [("TRIAL",), ("REGISTER",)], deleted)
 
-    moved = [(r.status_code, r.headers.get("Location")) for r in (anon.get(path) for path in ("/Terms", "/terms/", "/Privacy/?a=1"))]
-    check("약관 주소의 대문자·끝 슬래시는 /terms·/privacy로 301",
-          moved == [(301, "/terms"), (301, "/terms"), (301, "/privacy?a=1")], moved)
+    moved = [(r.status_code, r.headers.get("Location")) for r in (anon.get(path) for path in ("/Terms", "/terms/", "/Privacy/?a=1", "/Support", "/support/"))]
+    check("약관·문의 주소의 대문자·끝 슬래시는 /terms·/privacy·/support로 301",
+          moved == [(301, "/terms"), (301, "/terms"), (301, "/privacy?a=1"), (301, "/support"), (301, "/support")], moved)
 
 
 def delete_studio_check():
@@ -2636,10 +2636,11 @@ def share_address_check():
               and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
               and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
         check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial, trial)
-        legal = [get("/terms"), get("/privacy")]
-        check("/terms·/privacy는 200, 문서 제목, 홈처럼 검색에 노출",
-              [r.status_code for r in legal] == [200, 200] and all('<div id="root">' in r.text and "noindex" not in r.text for r in legal)
-              and "<title>이용약관 · 고요 스튜디오</title>" in legal[0].text and "<title>개인정보 처리방침 · 고요 스튜디오</title>" in legal[1].text,
+        legal = [get("/terms"), get("/privacy"), get("/support")]
+        check("/terms·/privacy·/support는 200, 문서 제목, 홈처럼 검색에 노출",
+              [r.status_code for r in legal] == [200, 200, 200] and all('<div id="root">' in r.text and "noindex" not in r.text for r in legal)
+              and "<title>이용약관 · 고요 스튜디오</title>" in legal[0].text and "<title>개인정보 처리방침 · 고요 스튜디오</title>" in legal[1].text
+              and "<title>문의 · 고요 스튜디오</title>" in legal[2].text,
               [(r.status_code, r.text[:200]) for r in legal])
 
         screens = ("", "trial", "register", "about", "pass", "admin")

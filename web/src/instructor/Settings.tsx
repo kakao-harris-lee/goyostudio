@@ -18,6 +18,7 @@ import { useSocialStatus } from '../lib/social';
 import { studioLink } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { LegalLinks } from '../shared/LegalLinks';
 import { AboutSettings } from './AboutSettings';
 import { shownValue } from './flow';
 import { QrCode, QrPoster } from './QrPoster';
@@ -132,6 +133,7 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
         />
       )}
       <DataCard dashboard={dashboard} reload={reload} />
+      <LegalLinks />
       {wizard.element}
     </VStack>
   );
