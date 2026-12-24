@@ -19,6 +19,7 @@ import { LAST_STUDIO_KEY, RECENT_STUDIOS_KEY, recentStudios, storeSet } from './
 import type { DashboardStudio, Product, Studio } from './lib/types';
 import { useErrorToast } from './lib/useErrorToast';
 import { BrandButton } from './shared/BrandButton';
+import { insecureBanner } from './shared/InsecureBanner';
 import { lazyScreen, LoadBoundary, loading } from './shared/LoadBoundary';
 import { Home } from './student/Home';
 import { StudentFrame } from './student/StudentFrame';
@@ -166,7 +167,7 @@ export function App() {
   }
 
   const adminFrame = (content: ReactNode) => (
-    <AppShell mobileNav={false} variant="wash">
+    <AppShell mobileNav={false} variant="wash" banner={insecureBanner}>
       <Layout
         padding={4}
         header={

@@ -69,6 +69,7 @@ docker compose down                 # DB 볼륨은 남음
 | :--- | :--- |
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
 | `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
+| `GOYO_INSECURE_HTTP=1` | 인증서를 받기 전에만 씁니다. `GOYO_ENV=production`에서 `GOYO_BASE_URL`이 `http://`여도 뜨게 하고, 그때는 쿠키에 `Secure`를 붙이지 않습니다(비밀번호와 로그인 쿠키가 암호화 없이 오갑니다). 기동할 때 경고를 출력하고, 소셜 로그인 키가 함께 있으면 기동을 거부합니다. 대표 주소가 `https://`면 아무 효과가 없습니다. 인증서를 붙이면 지웁니다. |
 | `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
@@ -79,6 +80,7 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_KAKAO_CLIENT_ID`·`GOYO_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. ID와 SECRET이 둘 다 있는 제공자만 켜지고, 하나만 있거나 키가 있는데 Authlib이 없으면 기동을 거부합니다(네이버·구글도 같음). 카카오 콘솔의 클라이언트 시크릿을 켜야 합니다. |
 | `GOYO_NAVER_CLIENT_ID`·`GOYO_NAVER_CLIENT_SECRET` | 네이버 로그인 키. |
 | `GOYO_GOOGLE_CLIENT_ID`·`GOYO_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. |
+| `GOYO_IMAGE` | compose 전용. `app`·`jobs`가 쓸 이미지 이름(예: `goyostudio-app:3070b08`). 비우면 그 자리에서 빌드한 `<프로젝트 이름>-app`입니다. 다른 곳에서 만든 이미지를 서버에 실어 쓸 때 채웁니다. |
 
 제공자 콘솔에는 돌아올 주소(Redirect URI)로 `https://<도메인>/api/auth/social/kakao/callback`, `.../naver/callback`, `.../google/callback`을 등록합니다. `GOYO_BASE_URL`이 있으면 그 주소로, 없으면 접속한 주소로 만듭니다. 돌아온 주소에는 일회용 `code`·`state`가 실리므로 앞단 프록시에 접근 로그를 켜면 `/api/auth/social/*/callback`의 쿼리를 남기지 않게 설정합니다.
 
@@ -108,6 +110,42 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - Cloudflare를 쓰면 DNS 전용(프록시 끔)으로 둡니다. Cloudflare 프록시를 켜면 이 구성 그대로는 접속자 IP가 아니라 Cloudflare 주소로 요청 제한이 묶입니다.
 - 업그레이드는 새 코드를 받아 3번을 다시 실행합니다. 전에 뜨던 설정이 거절될 수 있습니다: `GOYO_DOMAIN`이 있는데 `GOYO_ENV`가 `production`이 아닌 값이거나 `GOYO_BASE_URL`이 IPv6 리터럴이면 앱이 시작하지 않습니다. `Caddyfile`이 바뀌었으면 `docker compose --profile deploy restart proxy`도 실행합니다. 되돌리기와 복원은 「스키마를 바꿀 때」·「백업·복원」을 따르되, 시작 전에 `docker compose --profile deploy stop jobs`로 매일 작업도 멈추고 끝나면 `docker compose --profile deploy up -d`로 올립니다.
 - 내릴 때는 `docker compose --profile deploy down`입니다.
+
+#### 80·443을 이미 쓰는 웹 서버(Apache) 뒤에 띄우기
+다른 서비스와 서버를 함께 쓰면 `proxy`(Caddy)가 80·443을 열 수 없습니다. 이때는 앱과 매일 작업만 띄우고(`--profile jobs`), 그 서버의 Apache가 [`ops/apache/goyostudio.kr.conf`](ops/apache/goyostudio.kr.conf)로 `127.0.0.1:8000`에 넘깁니다. 인증서를 받기 전에는 HTTP로만 열립니다. 서버 주소와 계정은 이 저장소에 적지 않습니다.
+
+1. 이미지는 서버에서 빌드하지 않습니다(다른 서비스와 메모리를 함께 씁니다). 빌드할 수 있는 곳에서 태그를 붙여 만들어 보냅니다.
+   ```bash
+   TAG=$(git rev-parse --short HEAD)
+   docker build -t goyostudio-app:$TAG .
+   docker save goyostudio-app:$TAG | gzip -c | ssh <서버> docker load
+   ```
+2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=http://goyostudio.kr`, `GOYO_INSECURE_HTTP=1`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`. `GOYO_DOMAIN`과 `GOYO_PUBLISH`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
+3. `docker compose --profile jobs up -d --no-build --wait`. `app`·`jobs`가 healthy이고 `curl -s http://127.0.0.1:8000/api/health`가 답하는지 봅니다. `app`은 256MB, `jobs`는 128MB까지만 씁니다(`mem_limit`).
+4. root로 Apache에 가상호스트를 더합니다. `restart`가 아니라 `reload`입니다(같은 Apache의 다른 도메인이 끊기지 않게).
+   ```bash
+   sudo cp ops/apache/goyostudio.kr.conf /etc/apache2/sites-available/
+   sudo a2ensite goyostudio.kr
+   sudo apache2ctl configtest && sudo systemctl reload apache2
+   curl -s -H 'Host: goyostudio.kr' http://127.0.0.1/api/health   # DNS를 바꾸기 전에 확인
+   ```
+5. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. AAAA 레코드는 만들지 않습니다.
+6. 확인합니다.
+   - `curl -sI http://goyostudio.kr/api/health`가 200이고 `cache-control: no-store`
+   - `curl -sI http://www.goyostudio.kr/`이 `http://goyostudio.kr/`로 301
+   - 접속 IP: 위 HTTPS 구성의 확인과 같은 방법(주소만 `http://`)
+   - 브라우저에서 화면 위쪽에 「아직 암호화 연결(HTTPS)을 준비하고 있어요」 안내가 보임(휴대폰 폭의 단계별 입력 화면 포함)
+
+HTTP로 열려 있는 동안에는 운영자가 확인하는 용도로만 쓰고 실제 스튜디오를 받지 않습니다.
+- 비밀번호, 로그인 쿠키, 수강생 정보가 암호화 없이 오갑니다. 화면 위쪽의 안내가 이를 알립니다(처리방침 6절).
+- 브라우저는 HTTP 페이지에서 클립보드 복사와 공유를 막습니다. 계좌 복사·문구 복사·공유 버튼이 동작하지 않습니다.
+- 소셜 로그인 키를 넣으면 앱이 기동을 거부합니다. 콘솔에 등록하는 주소도 `https://`가 된 뒤에 넣습니다.
+- QR과 공유 링크가 `http://` 주소로 만들어집니다. 인쇄할 QR은 HTTPS로 바꾼 뒤에 만듭니다.
+- Apache의 접근 로그는 남기지 않고(`CustomLog /dev/null`), 오류 로그(`goyostudio.kr-error.log`)는 접속 주소 칸을 뺀 형식으로 남으며 서버의 logrotate 설정만큼 보관됩니다(Ubuntu 기본값은 매일 한 번, 14개).
+
+HTTPS로 바꿀 때는 인증서를 받은 뒤 Apache 파일에 443 가상호스트(인증서, `Strict-Transport-Security: max-age=31536000` 헤더, 같은 프록시·로그 설정)를 더하고 80은 `https://goyostudio.kr`로 넘기게 고칩니다. `.env`에서 `GOYO_BASE_URL=https://goyostudio.kr`로 바꾸고 `GOYO_INSECURE_HTTP`를 지운 뒤 3번을 다시 실행합니다. HTTP 기간에 쓴 비밀번호는 바꿉니다.
+
+업그레이드는 새 태그의 이미지를 보내고 `.env`의 `GOYO_IMAGE`를 바꾼 뒤 3번을 다시 실행합니다. 내릴 때는 `docker compose --profile jobs down`입니다.
 
 **매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있고 온전하면(직접 실행한 것 포함) 백업은 건너뜁니다. 비었거나 손상됐거나 열 수 없는 파일이면 새로 뜨고, 그 파일은 지우지 않으며 이름을 `jobs` 로그에 남깁니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
 

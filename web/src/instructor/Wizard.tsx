@@ -20,6 +20,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useContext, useEffect, useRef, type ComponentProps } from 'react';
 import { ApiError } from '../lib/api';
 import { useBusy } from '../lib/useBusy';
+import { insecureBanner } from '../shared/InsecureBanner';
 import { errorStatus, PhoneInput } from '../student/formParts';
 import {
   activeSteps,
@@ -112,6 +113,7 @@ export function Wizard({ flow, progress, busyKey, onChange, onDone, onClose }: P
       padding={4}
     >
       <VStack gap={4}>
+        {!isWide && insecureBanner}
         <HStack gap={2} align="center">
           {(index > 0 || fromSummary) && (
             <IconButton label="이전" icon={<Icon icon="chevronLeft" />} variant="ghost" onClick={back} />

@@ -6,6 +6,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
 import { navigate, type Mode } from '../lib/route';
 import { BrandButton, Wordmark } from '../shared/BrandButton';
+import { insecureBanner } from '../shared/InsecureBanner';
 
 type Props = {
   hasStudio?: boolean;
@@ -17,7 +18,7 @@ type Props = {
 
 export function StudentFrame({ hasStudio, studioName, mode, isInstructor, children }: Props) {
   return (
-    <AppShell height="auto" mobileNav={false} variant="wash">
+    <AppShell height="auto" mobileNav={false} variant="wash" banner={insecureBanner}>
       <Layout
         height="auto"
         contentWidth={640}

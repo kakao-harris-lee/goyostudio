@@ -23,15 +23,16 @@ from seed import seed_demo_data, seed_templates, get_default_template_body
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIST_DIR = os.path.join(BASE_DIR, "web", "dist")
 IS_PRODUCTION = os.environ.get("GOYO_ENV") == "production"
+INSECURE_HTTP = os.environ.get("GOYO_INSECURE_HTTP") == "1"
 BASE_URL_RE = re.compile(r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::([0-9]{1,5}))?/?", re.IGNORECASE | re.ASCII)
 
 
-def parse_base_url(value, production):
+def parse_base_url(value, production, insecure_http=False):
     match = BASE_URL_RE.fullmatch(value)
     if value and (not match or not 0 < int(match[3] or 1) < 65536):
         raise RuntimeError("GOYO_BASE_URL은 https://호스트 또는 http://호스트:포트 형태여야 해요. (경로·쿼리·사용자 정보 불가)")
-    if production and not (match and match[1].lower() == "https"):
-        raise RuntimeError("GOYO_ENV=production에서는 https://로 시작하는 GOYO_BASE_URL이 필요해요.")
+    if production and not (match and (match[1].lower() == "https" or insecure_http)):
+        raise RuntimeError("GOYO_ENV=production에서는 https://로 시작하는 GOYO_BASE_URL이 필요해요. (인증서를 붙이기 전이면 GOYO_INSECURE_HTTP=1로 http:// 주소를 허용)")
     if not match:
         return ""
     scheme, host, port = match[1].lower(), match[2].lower(), int(match[3] or 0)
@@ -41,7 +42,11 @@ def parse_base_url(value, production):
 
 if os.environ.get("GOYO_DOMAIN") and not IS_PRODUCTION:
     raise RuntimeError("GOYO_DOMAIN이 있으면(공개 배포) GOYO_ENV=production이어야 해요.")
-BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION)
+BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION, INSECURE_HTTP)
+# http로 오가는 쿠키에 Secure를 붙이면 브라우저가 버려서 로그인이 되지 않는다
+SECURE_COOKIES = IS_PRODUCTION and BASE_URL.startswith("https://")
+if IS_PRODUCTION and not SECURE_COOKIES:
+    print("[경고] 대표 주소가 http://라 로그인 쿠키에 Secure를 붙이지 않습니다. 인증서를 붙이면 https:// 주소로 바꿔 주세요.")
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
 if not SECRET_KEY:
     if IS_PRODUCTION:
@@ -54,7 +59,7 @@ app.config.update(
     SECRET_KEY=SECRET_KEY,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+    SESSION_COOKIE_SECURE=SECURE_COOKIES,
     PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
@@ -110,6 +115,8 @@ def build_oauth(keys):
 
 
 SOCIAL_KEYS = parse_social_keys(os.environ)
+if SOCIAL_KEYS and IS_PRODUCTION and not SECURE_COOKIES:
+    raise RuntimeError("http:// 대표 주소에서는 소셜 로그인을 켤 수 없어요. 인증서를 붙여 https:// 주소로 바꾼 뒤에 켜 주세요.")
 OAUTH = build_oauth(SOCIAL_KEYS) if SOCIAL_KEYS else None
 
 
@@ -272,7 +279,7 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
-LEGAL_VERSION = "2026-12-24-2"
+LEGAL_VERSION = "2026-12-24-3"
 HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
 LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침", "support": "문의"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
@@ -613,7 +620,7 @@ def login_fail_key(studio, email):
 def issue_device_cookie(response, studio):
     nonce = device_nonce(studio) or secrets.token_urlsafe(16)
     response.set_cookie(f"goyo_dev_{studio['id']}", f"{nonce}.{device_signature(studio, nonce)}", max_age=DEVICE_COOKIE_MAX_AGE,
-                        path="/", httponly=True, samesite="Lax", secure=IS_PRODUCTION)
+                        path="/", httponly=True, samesite="Lax", secure=SECURE_COOKIES)
     return response
 
 

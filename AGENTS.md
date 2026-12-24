@@ -30,7 +30,7 @@
 - **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.30(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`/<코드>/<화면>?tab=…`, 옛 `?mode=…&studio=…`도 읽음), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
 - **DB:** `db/schema_sqlite.sql` (15개 테이블) + `db/migrations/`(번호 붙은 마이그레이션, `PRAGMA user_version`)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
-- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 백업·정리(`jobs`)를 함께 띄운다. 로컬 개발은 `python app.py` 그대로.
+- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 백업·정리(`jobs`)를 함께 띄운다. 80·443을 이미 다른 웹 서버가 쓰는 서버에서는 `--profile jobs`로 앱과 매일 작업만 띄우고 그 서버의 Apache가 넘긴다(`ops/apache/goyostudio.kr.conf`, 절차는 `README.md`의 배포). 로컬 개발은 `python app.py` 그대로.
 - **스키마 변경:** `db/schema_sqlite.sql`을 고치고 다음 번호의 `db/migrations/NNNN_이름.sql`을 함께 더한다(한쪽만 고치면 스모크가 실패한다). 이미 있는 마이그레이션 파일은 고치지 않는다. 절차는 `README.md`.
 
 ## 4. Slop 회피 규칙 (필수)

@@ -5,7 +5,7 @@ x-logging: &logging
 services:
   app:
     build: .
-    image: ${COMPOSE_PROJECT_NAME}-app
+    image: ${GOYO_IMAGE:-${COMPOSE_PROJECT_NAME}-app}
     environment:
       GOYO_ENV: ${GOYO_ENV:-${GOYO_DOMAIN:+production}}
       GOYO_SECRET_KEY: ${GOYO_SECRET_KEY:-}
@@ -13,6 +13,7 @@ services:
       GOYO_DOMAIN: ${GOYO_DOMAIN:-}
       # compose에는 프로필별 환경 변수가 없어, 도메인을 넣은 배포에서만 1이 되게 한다
       GOYO_PROXY_HOPS: ${GOYO_PROXY_HOPS:-${GOYO_DOMAIN:+1}}
+      GOYO_INSECURE_HTTP: ${GOYO_INSECURE_HTTP:-}
       GOYO_KAKAO_CLIENT_ID: ${GOYO_KAKAO_CLIENT_ID:-}
       GOYO_KAKAO_CLIENT_SECRET: ${GOYO_KAKAO_CLIENT_SECRET:-}
       GOYO_NAVER_CLIENT_ID: ${GOYO_NAVER_CLIENT_ID:-}
@@ -24,6 +25,8 @@ services:
     volumes:
       - data:/data
     restart: unless-stopped
+    # 다른 서비스와 한 서버를 쓰므로 상한을 둔다(측정값 약 46MB)
+    mem_limit: 256m
     logging: *logging
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
@@ -53,9 +56,9 @@ services:
     logging: *logging
 
   jobs:
-    image: ${COMPOSE_PROJECT_NAME}-app
+    image: ${GOYO_IMAGE:-${COMPOSE_PROJECT_NAME}-app}
     pull_policy: never
-    profiles: [deploy]
+    profiles: [deploy, jobs]
     command: ["python", "manage.py", "daily"]
     # python이 PID 1이면 SIGTERM을 무시해 멈출 때마다 강제 종료를 기다린다
     init: true
@@ -68,6 +71,7 @@ services:
       app:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 128m
     logging: *logging
     healthcheck:
       test: ["CMD", "python", "manage.py", "daily", "--check"]
