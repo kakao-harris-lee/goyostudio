@@ -8,6 +8,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList';
 import type { ReactNode } from 'react';
 import type { AdminTab } from '../lib/route';
 import { BrandButton } from '../shared/BrandButton';
+import { insecureBanner } from '../shared/InsecureBanner';
 
 const BOTTOM_TABS: [AdminTab, string][] = [
   ['care', '할 일'],
@@ -28,6 +29,7 @@ export function InstructorFrame({ studioName, tab, onTab, children }: Props) {
     <AppShell
       mobileNav={false}
       variant="wash"
+      banner={insecureBanner}
       sideNav={
         isWide ? (
           <SideNav header={<BrandButton studioName={studioName} />}>
