@@ -9,7 +9,7 @@ export function useShare() {
   const scope = useContext(ToastScopeContext);
   const copy = async (text: string, done = '복사됐어요.') => {
     try {
-      await navigator.clipboard?.writeText(text);
+      await navigator.clipboard.writeText(text);
       notify(done);
       return true;
     } catch {

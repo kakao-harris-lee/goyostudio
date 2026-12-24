@@ -2739,12 +2739,15 @@ def proxy_cache_check():
 
     insecure = load("0", base_url="http://goyo.test", GOYO_INSECURE_HTTP="1")
     http_cookies = signup_cookies(insecure, "http-yoga") if insecure else []
-    https_cookies = signup_cookies(load("0", GOYO_INSECURE_HTTP="1"), "https-yoga")
-    check("운영에서 http:// 대표 주소는 GOYO_INSECURE_HTTP=1일 때만 뜨고 그때만 세션·기기 쿠키의 Secure가 빠지며, 소셜 키를 함께 넣으면 기동 거부",
+    secure = load("0", GOYO_INSECURE_HTTP="1")
+    https_cookies = signup_cookies(secure, "https-yoga") if secure else []
+    check("운영에서 http:// 대표 주소는 GOYO_INSECURE_HTTP=1일 때만 뜨고 그때만 세션·기기 쿠키의 Secure가 빠지며, 소셜 키·GOYO_DOMAIN과 함께거나 운영 모드 밖이면 기동 거부",
           load("0", base_url="http://goyo.test") is None
           and len(http_cookies) == 2 and not any("Secure" in cookie for cookie in http_cookies)
           and len(https_cookies) == 2 and all("Secure" in cookie for cookie in https_cookies)
-          and load("0", base_url="http://goyo.test", GOYO_INSECURE_HTTP="1", GOYO_KAKAO_CLIENT_ID="i", GOYO_KAKAO_CLIENT_SECRET="s") is None,
+          and load("0", base_url="http://goyo.test", GOYO_INSECURE_HTTP="1", GOYO_KAKAO_CLIENT_ID="i", GOYO_KAKAO_CLIENT_SECRET="s") is None
+          and load("0", domain="goyo.test", base_url="http://goyo.test", GOYO_INSECURE_HTTP="1") is None
+          and load("0", "", base_url="http://goyo.test", GOYO_INSECURE_HTTP="1") is None,
           (http_cookies, https_cookies))
 
     real_static = goyo.app.static_folder

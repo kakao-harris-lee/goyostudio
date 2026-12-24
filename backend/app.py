@@ -42,9 +42,13 @@ def parse_base_url(value, production, insecure_http=False):
 
 if os.environ.get("GOYO_DOMAIN") and not IS_PRODUCTION:
     raise RuntimeError("GOYO_DOMAIN이 있으면(공개 배포) GOYO_ENV=production이어야 해요.")
+if INSECURE_HTTP and not IS_PRODUCTION:
+    raise RuntimeError("GOYO_INSECURE_HTTP는 GOYO_ENV=production에서만 써요.")
 BASE_URL = parse_base_url(os.environ.get("GOYO_BASE_URL", ""), IS_PRODUCTION, INSECURE_HTTP)
 # http로 오가는 쿠키에 Secure를 붙이면 브라우저가 버려서 로그인이 되지 않는다
 SECURE_COOKIES = IS_PRODUCTION and BASE_URL.startswith("https://")
+if os.environ.get("GOYO_DOMAIN") and not SECURE_COOKIES:
+    raise RuntimeError("GOYO_DOMAIN이 있으면(HTTPS 프록시 배포) GOYO_BASE_URL은 https://여야 해요.")
 if IS_PRODUCTION and not SECURE_COOKIES:
     print("[경고] 대표 주소가 http://라 로그인 쿠키에 Secure를 붙이지 않습니다. 인증서를 붙이면 https:// 주소로 바꿔 주세요.")
 SECRET_KEY = os.environ.get("GOYO_SECRET_KEY")
