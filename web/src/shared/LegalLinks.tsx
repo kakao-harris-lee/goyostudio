@@ -4,6 +4,7 @@ import { Link } from '@astryxdesign/core/Link';
 const PAGES = [
   ['/terms', '이용약관'],
   ['/privacy', '개인정보 처리방침'],
+  ['/support', '문의'],
 ];
 
 export function LegalLinks() {
