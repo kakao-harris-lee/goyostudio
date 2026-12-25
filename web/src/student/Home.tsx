@@ -49,7 +49,7 @@ export function Home({ onCreate, onLogin }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<FoundStudio[] | null>(null);
+  const [searched, setSearched] = useState<{ q: string; studios: FoundStudio[] } | null>(null);
   const [recents] = useState(recentStudios);
   const [askOpen, setAskOpen] = useState(false);
   const q = query.trim();
@@ -72,14 +72,14 @@ export function Home({ onCreate, onLogin }: Props) {
 
   useEffect(() => {
     if (q.length < 2) {
-      setResults(null);
+      setSearched(null);
       return;
     }
     let stale = false;
     const timer = setTimeout(async () => {
       try {
         const data = await api<{ studios: FoundStudio[] }>(`/api/studios/search?q=${encodeURIComponent(q)}`);
-        if (!stale) setResults(data.studios);
+        if (!stale) setSearched({ q, studios: data.studios });
       } catch (e) {
         if (!stale) showError((e as Error).message);
       }
@@ -151,22 +151,22 @@ export function Home({ onCreate, onLogin }: Props) {
       <VStack gap={2}>
         <Heading level={1}>다니는 스튜디오를 찾아주세요</Heading>
         <TextInput
-          label="스튜디오 이름"
+          label="스튜디오 이름 검색 (2글자 이상)"
           isLabelHidden
           placeholder="스튜디오 이름 검색 (2글자 이상)"
           size="lg"
           value={query}
           onChange={setQuery}
         />
-        {results && results.length === 0 && (
+        {searched && searched.q === q && searched.studios.length === 0 && (
           <HStack gap={2} wrap="wrap" align="center">
             <Text color="secondary">아직 찾으시는 스튜디오가 없나요?</Text>
             <Button label="운영자에게 개설 요청하기" onClick={() => setAskOpen(true)} />
           </HStack>
         )}
-        {results && results.length > 0 && (
+        {searched && searched.studios.length > 0 && (
           <List hasDividers>
-            {results.map((st) => (
+            {searched.studios.map((st) => (
               <ListItem
                 key={st.code}
                 label={st.name}
