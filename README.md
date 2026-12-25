@@ -148,10 +148,11 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
      ```
      (2) 인증서가 나온 뒤. 위처럼 새 인증서와 `next` 키의 짝을 먼저 확인하고(키를 root만 읽으므로 `sudo openssl pkey …`), 맞으면 두 파일을 이어서 설치합니다.
      ```bash
-     sudo install -m 644 -o root -g root <체인을 포함한 새 인증서> /etc/gogetssl/goyostudio.kr.all.crt.pem
-     sudo install -m 600 -o root -g root /etc/gogetssl/goyostudio.kr.next.key.pem /etc/gogetssl/goyostudio.kr.key.pem
+     sudo install -m 644 -o root -g root <체인을 포함한 새 인증서> /etc/gogetssl/goyostudio.kr.all.crt.pem &&
+     sudo install -m 600 -o root -g root /etc/gogetssl/goyostudio.kr.next.key.pem /etc/gogetssl/goyostudio.kr.key.pem &&
      sudo apache2ctl configtest && sudo systemctl reload apache2
      ```
+     앞 줄이 실패하면 뒤 줄은 실행되지 않습니다. 인증서만 바뀌고 키 설치에서 멈췄다면 매일 도는 reload 전에 키를 마저 설치합니다.
      (3) HTTPS 응답을 확인한 뒤(6번의 `curl --resolve …`) `next` 파일을 지웁니다.
      ```bash
      sudo rm /etc/gogetssl/goyostudio.kr.next.key.pem /etc/gogetssl/goyostudio.kr.next.csr
