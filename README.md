@@ -123,17 +123,19 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`. `GOYO_DOMAIN`, `GOYO_PUBLISH`, `GOYO_INSECURE_HTTP`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
 3. `docker compose --profile jobs up -d --no-build --wait`. `app`·`jobs`가 healthy이고 `curl -s http://127.0.0.1:8000/api/health`가 답하는지 봅니다. 메모리 상한은 `app` 256MB, `jobs` 128MB입니다(`mem_limit`. Docker는 스왑을 같은 크기만큼 더 허용합니다). 쓰던 DB를 옮겨 붙였다면 아래 「매일 작업」의 순서대로 `jobs`를 올리기 전에 백업이 성공하는지 먼저 확인합니다.
 4. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. AAAA 레코드는 만들지 않습니다.
-5. `goyostudio.kr`과 `www.goyostudio.kr`을 함께 담은 인증서를 받아 root로 서버에 둡니다. Apache 파일이 읽는 이름은 발급 번호가 없는 아래 두 개입니다(갱신하면 같은 이름으로 덮어씁니다. 디렉터리가 다르면 Apache 파일의 경로를 함께 바꿉니다).
+5. `goyostudio.kr`과 `www.goyostudio.kr`을 함께 담은 인증서를 받아 root로 서버에 둡니다. Apache 파일이 읽는 이름은 발급 번호가 없는 아래 두 개입니다(갱신하면 같은 이름으로 덮어씁니다. 디렉터리가 다르면 Apache 파일의 경로를 함께 바꿉니다). 짝을 먼저 확인하고 그다음에 설치합니다.
    ```bash
+   # 인증서와 키의 짝: 오류 없이 두 값이 같을 때만 아래로 갑니다(둘 다 e3b0c442…면 파일을 읽지 못한 것)
+   openssl x509 -noout -pubkey -in <체인을 포함한 인증서> | openssl sha256
+   openssl pkey -pubout -in <개인키> | openssl sha256
    sudo install -m 644 -o root -g root <체인을 포함한 인증서> /etc/gogetssl/goyostudio.kr.all.crt.pem
    sudo install -m 600 -o root -g root <개인키> /etc/gogetssl/goyostudio.kr.key.pem
-   # 인증서와 키의 짝: 두 값이 같아야 합니다
-   sudo openssl x509 -noout -pubkey -in /etc/gogetssl/goyostudio.kr.all.crt.pem | openssl sha256
-   sudo openssl pkey -pubout -in /etc/gogetssl/goyostudio.kr.key.pem | openssl sha256
+   # 인증서 갱신의 파일 검증에 쓸 전용 디렉터리(root만 씁니다)
+   sudo install -d -m 755 -o root -g root /var/www/goyostudio.kr /var/www/goyostudio.kr/.well-known /var/www/goyostudio.kr/.well-known/pki-validation
    ```
-   - 짝은 `configtest`가 봐 주지 않습니다. 짝이 맞지 않은 채 reload하면 Apache가 내려가 같은 서버의 다른 도메인까지 끊깁니다.
-   - 파일로 도메인을 검증하는 인증서라면 검증 파일을 `/var/www/html/.well-known/pki-validation/`에 둡니다. 이 가상호스트를 켜기 전에는 서버의 기본 사이트가, 켠 뒤에는 Apache 파일의 80 블록이 `/.well-known/`을 HTTPS로 넘기지 않고 HTTP로 직접 내줍니다. 서버 공용 웹 루트 안이므로 검증 파일 말고는 두지 않고, 다른 계정이 쓸 수 없게 둡니다(`chmod o-w`. 쓸 수 있는 계정은 이 도메인의 인증서를 받을 수 있습니다).
-   - 개인키와 그것이 든 압축 파일은 옮긴 뒤 서버의 홈 디렉터리에서 지웁니다.
+   - 짝은 `configtest`가 봐 주지 않습니다. 짝이 맞지 않는 파일이 놓인 채 reload되면 Apache가 내려가 같은 서버의 다른 도메인까지 끊깁니다. 직접 reload하지 않아도 logrotate가 매일 reload합니다.
+   - 파일로 도메인을 검증하는 인증서의 검증 파일은, 이 가상호스트를 켠 뒤(갱신)에는 `sudo install -m 644 <검증 파일> /var/www/goyostudio.kr/.well-known/pki-validation/`으로 둡니다. Apache 파일의 80 블록이 `/.well-known/`을 HTTPS로 넘기지 않고 이 디렉터리에서 HTTP로 직접 내줍니다. 켜기 전(첫 발급)에는 서버의 기본 사이트가 응답하므로 그 사이트의 웹 루트 아래 `.well-known/pki-validation/`에 둡니다. 전용 디렉터리를 root만 쓰게 두는 것은, 거기에 쓸 수 있는 계정이 이 도메인의 인증서를 받을 수 있기 때문입니다.
+   - 개인키와 그것이 든 압축 파일은 옮긴 뒤 서버의 홈 디렉터리에서 지우고, 내려받은 PC의 사본도 정리합니다. 다음 갱신부터는 서버에서 키와 CSR을 만들어(`openssl req -new -newkey rsa:2048 -nodes`) CSR만 발급처에 내면 개인키가 서버 밖을 오가지 않습니다. 새 키는 인증서가 나올 때까지 다른 이름으로 둡니다.
 6. root로 Apache에 가상호스트를 더합니다(모듈 `ssl`, `headers`, `proxy_http`가 켜져 있어야 합니다). `restart`가 아니라 `reload`입니다(같은 Apache의 다른 도메인이 끊기지 않게). 먼저 서버 전체 설정을 봅니다. 첫 `grep`에 결과가 있으면 접근 로그가 따로 남거나(`GlobalLog`, `SecAuditLog`) 앱이 보는 접속 IP를 꾸밀 수 있으므로(`RemoteIPHeader`), 이 도메인을 그 설정에서 빼기 전에는 열지 않습니다. 둘째 `grep`에 `/etc/apache2/` 밖을 가리키는 줄이 있으면 그 경로도 첫 `grep`으로 봅니다.
    ```bash
    grep -RniE '^[[:space:]]*(GlobalLog|RemoteIPHeader|SecAuditLog)' /etc/apache2/ /etc/modsecurity/
@@ -149,9 +151,9 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    - `curl -sI https://goyostudio.kr/api/health`가 200이고 `strict-transport-security`와 `cache-control: no-store`
    - `curl -sI`로 본 `http://goyostudio.kr/`, `http://www.goyostudio.kr/`, `https://www.goyostudio.kr/`이 모두 `https://goyostudio.kr/`로 301
    - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음. 붙어 있지 않으면 `.env`가 아직 `http://` 주소입니다
-   - 접속 IP: 위 HTTPS 구성의 확인과 같은 방법. 꾸민 헤더도 봅니다: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429여야 합니다
+   - 접속 IP: 위 `deploy` 구성 4번의 접속 IP 확인과 같은 방법. 꾸민 헤더도 봅니다: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429여야 합니다
 
-- 인증서는 자동으로 갱신되지 않습니다. 만료일은 `openssl x509 -enddate -noout -in /etc/gogetssl/goyostudio.kr.all.crt.pem`으로 봅니다. 만료 전에 새로 받아 5번의 두 파일을 덮어쓰고 짝을 확인한 뒤 `sudo apache2ctl configtest && sudo systemctl reload apache2`를 실행합니다. 만료되면 HSTS 때문에 방문자가 브라우저 경고를 넘겨 들어올 수도 없습니다.
+- 인증서는 자동으로 갱신되지 않습니다. 만료일은 `openssl x509 -enddate -noout -in /etc/gogetssl/goyostudio.kr.all.crt.pem`으로 봅니다. 만료 전에 새로 받아 5번대로 짝을 확인한 뒤 두 파일을 덮어쓰고 `sudo apache2ctl configtest && sudo systemctl reload apache2`를 실행합니다. 만료되면 HSTS 때문에 방문자가 브라우저 경고를 넘겨 들어올 수도 없습니다.
 - `www`는 앱으로 넘기지 않고 Apache가 `https://goyostudio.kr`로 넘깁니다. TLS는 1.2 이상만 받습니다.
 - Apache의 접근 로그는 남기지 않고(`CustomLog /dev/null`), 오류 로그(`goyostudio.kr-error.log`)는 접속 주소 칸을 뺀 형식으로 남으며 서버의 logrotate 설정만큼 보관됩니다(Ubuntu 기본값은 매일 한 번, 14개).
 
@@ -161,7 +163,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 브라우저는 HTTP 페이지에서 클립보드 복사와 공유를 막습니다. 계좌 복사·문구 복사·공유 버튼은 오류를 알리고 동작하지 않습니다.
 - 소셜 로그인 키를 넣으면 앱이 기동을 거부합니다. 콘솔에 등록하는 주소도 `https://`가 된 뒤에 넣습니다.
 - QR과 공유 링크가 `http://` 주소로 만들어집니다. 인쇄할 QR은 HTTPS로 바꾼 뒤에 만듭니다.
-- HTTPS로 바꿀 때는 5~6번으로 Apache를 먼저 바꾸고, `.env`에서 `GOYO_BASE_URL=https://goyostudio.kr`로 바꾸고 `GOYO_INSECURE_HTTP`를 지우고 `GOYO_SECRET_KEY`를 새로 만든 뒤(HTTP 기간의 로그인이 모두 끊깁니다) 3번을 다시 실행합니다. HTTP 기간에 만든 스튜디오는 지우거나 비밀번호를 바꿉니다.
+- HTTPS로 바꿀 때는 5~6번으로 Apache를 먼저 바꾸고, `.env`에서 `GOYO_BASE_URL=https://goyostudio.kr`로 바꾸고 `GOYO_INSECURE_HTTP`를 지우고 `GOYO_SECRET_KEY`를 새로 만든 뒤(HTTP 기간의 로그인이 모두 끊깁니다) 3번을 다시 실행합니다. HTTP 기간에 만든 스튜디오는 지우거나 비밀번호를 바꾸고, 그때 만든 QR과 공유 링크는 `https://`로 다시 만듭니다.
 
 업그레이드는 새 태그의 이미지를 보내고 `.env`의 `GOYO_IMAGE`를 바꾼 뒤 3번을 다시 실행합니다. 내릴 때는 `docker compose --profile jobs down`입니다.
 
