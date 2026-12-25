@@ -112,7 +112,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 내릴 때는 `docker compose --profile deploy down`입니다.
 
 #### 80·443을 이미 쓰는 웹 서버(Apache) 뒤에 띄우기
-다른 서비스와 서버를 함께 쓰면 `proxy`(Caddy)가 80·443을 열 수 없습니다. 이때는 앱과 매일 작업만 띄우고(`--profile jobs`), 그 서버의 Apache가 [`ops/apache/goyostudio.kr.conf`](ops/apache/goyostudio.kr.conf)로 `127.0.0.1:8000`에 넘깁니다. 인증서를 받기 전에는 HTTP로만 열립니다. 서버 주소와 계정은 이 저장소에 적지 않습니다.
+다른 서비스와 서버를 함께 쓰면 `proxy`(Caddy)가 80·443을 열 수 없습니다. 이때는 앱과 매일 작업만 띄우고(`--profile jobs`), 그 서버의 Apache가 [`ops/apache/goyostudio.kr.conf`](ops/apache/goyostudio.kr.conf)로 HTTPS를 받아 `127.0.0.1:8000`에 넘깁니다. 인증서는 Caddy처럼 자동으로 받지 않으므로 운영자가 받아 서버에 두고 만료 전에 갱신합니다. 서버 주소와 계정은 이 저장소에 적지 않습니다.
 
 1. 이미지는 서버에서 빌드하지 않습니다(다른 서비스와 메모리를 함께 씁니다). 빌드할 수 있는 곳에서 태그를 붙여 만들어 보냅니다.
    ```bash
@@ -120,34 +120,48 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    docker build -t goyostudio-app:$TAG .
    docker save goyostudio-app:$TAG | gzip -c | ssh <서버> docker load
    ```
-2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=http://goyostudio.kr`, `GOYO_INSECURE_HTTP=1`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`. `GOYO_DOMAIN`과 `GOYO_PUBLISH`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
+2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`. `GOYO_DOMAIN`, `GOYO_PUBLISH`, `GOYO_INSECURE_HTTP`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
 3. `docker compose --profile jobs up -d --no-build --wait`. `app`·`jobs`가 healthy이고 `curl -s http://127.0.0.1:8000/api/health`가 답하는지 봅니다. 메모리 상한은 `app` 256MB, `jobs` 128MB입니다(`mem_limit`. Docker는 스왑을 같은 크기만큼 더 허용합니다). 쓰던 DB를 옮겨 붙였다면 아래 「매일 작업」의 순서대로 `jobs`를 올리기 전에 백업이 성공하는지 먼저 확인합니다.
-4. root로 Apache에 가상호스트를 더합니다. `restart`가 아니라 `reload`입니다(같은 Apache의 다른 도메인이 끊기지 않게). 먼저 서버 전체 설정을 봅니다. 아래 `grep`에 결과가 있으면 접근 로그가 따로 남거나(`GlobalLog`, `SecAuditLog`) 앱이 보는 접속 IP를 꾸밀 수 있으므로(`RemoteIPHeader`), 이 도메인을 그 설정에서 빼기 전에는 열지 않습니다.
+4. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. AAAA 레코드는 만들지 않습니다.
+5. `goyostudio.kr`과 `www.goyostudio.kr`을 함께 담은 인증서를 받아 root로 서버에 둡니다. Apache 파일이 읽는 이름은 발급 번호가 없는 아래 두 개입니다(갱신하면 같은 이름으로 덮어씁니다. 디렉터리가 다르면 Apache 파일의 경로를 함께 바꿉니다).
    ```bash
-   grep -RniE '^[[:space:]]*(GlobalLog|RemoteIPHeader|SecAuditLog)' /etc/apache2/
-   sudo cp ops/apache/goyostudio.kr.conf /etc/apache2/sites-available/
+   sudo install -m 644 -o root -g root <체인을 포함한 인증서> /etc/gogetssl/goyostudio.kr.all.crt.pem
+   sudo install -m 600 -o root -g root <개인키> /etc/gogetssl/goyostudio.kr.key.pem
+   # 인증서와 키의 짝: 두 값이 같아야 합니다
+   sudo openssl x509 -noout -pubkey -in /etc/gogetssl/goyostudio.kr.all.crt.pem | openssl sha256
+   sudo openssl pkey -pubout -in /etc/gogetssl/goyostudio.kr.key.pem | openssl sha256
+   ```
+   - 짝은 `configtest`가 봐 주지 않습니다. 짝이 맞지 않은 채 reload하면 Apache가 내려가 같은 서버의 다른 도메인까지 끊깁니다.
+   - 파일로 도메인을 검증하는 인증서라면 검증 파일을 `/var/www/html/.well-known/pki-validation/`에 둡니다. 이 가상호스트를 켜기 전에는 서버의 기본 사이트가, 켠 뒤에는 Apache 파일의 80 블록이 `/.well-known/`을 HTTPS로 넘기지 않고 HTTP로 직접 내줍니다. 서버 공용 웹 루트 안이므로 검증 파일 말고는 두지 않고, 다른 계정이 쓸 수 없게 둡니다(`chmod o-w`. 쓸 수 있는 계정은 이 도메인의 인증서를 받을 수 있습니다).
+   - 개인키와 그것이 든 압축 파일은 옮긴 뒤 서버의 홈 디렉터리에서 지웁니다.
+6. root로 Apache에 가상호스트를 더합니다(모듈 `ssl`, `headers`, `proxy_http`가 켜져 있어야 합니다). `restart`가 아니라 `reload`입니다(같은 Apache의 다른 도메인이 끊기지 않게). 먼저 서버 전체 설정을 봅니다. 첫 `grep`에 결과가 있으면 접근 로그가 따로 남거나(`GlobalLog`, `SecAuditLog`) 앱이 보는 접속 IP를 꾸밀 수 있으므로(`RemoteIPHeader`), 이 도메인을 그 설정에서 빼기 전에는 열지 않습니다. 둘째 `grep`에 `/etc/apache2/` 밖을 가리키는 줄이 있으면 그 경로도 첫 `grep`으로 봅니다.
+   ```bash
+   grep -RniE '^[[:space:]]*(GlobalLog|RemoteIPHeader|SecAuditLog)' /etc/apache2/ /etc/modsecurity/
+   grep -RhiE '^[[:space:]]*Include' /etc/apache2/apache2.conf /etc/apache2/*-enabled/ | sort -u
+   sudo install -m 644 -o root -g root ops/apache/goyostudio.kr.conf /etc/apache2/sites-available/
    sudo a2ensite goyostudio.kr
    sudo apache2ctl configtest && sudo systemctl reload apache2
-   curl -s -H 'Host: goyostudio.kr' http://127.0.0.1/api/health   # DNS를 바꾸기 전에 확인
+   curl -s --resolve goyostudio.kr:443:127.0.0.1 https://goyostudio.kr/api/health   # 인증서 검증을 통과해야 답이 옵니다
    sudo apache2ctl -S | grep -E 'default server|goyostudio'
    ```
-   마지막 명령에서 `*:80`의 default server가 전과 같아야 합니다. 기본 가상호스트는 `sites-enabled`의 사전순 첫 파일이라, 이 파일이 맨 앞이 되면 모르는 Host의 요청까지 앱이 받습니다. 그때는 기본 가상호스트를 따로 켜거나 이 파일을 뒤로 둡니다.
-5. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. AAAA 레코드는 만들지 않습니다.
-6. 확인합니다.
-   - `curl -sI http://goyostudio.kr/api/health`가 200이고 `cache-control: no-store`
-   - `curl -sI http://www.goyostudio.kr/`이 `http://goyostudio.kr/`로 301
-   - 접속 IP: 위 HTTPS 구성의 확인과 같은 방법(주소만 `http://`). 꾸민 헤더도 봅니다: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" 'http://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429여야 합니다
-   - 브라우저에서 화면 위쪽에 「아직 암호화 연결(HTTPS)을 준비하고 있어요」 안내가 보임(휴대폰 폭의 단계별 입력 화면 포함)
+   마지막 명령에서 `*:80`과 `*:443`의 default server가 전과 같아야 합니다. 기본 가상호스트는 `sites-enabled`의 사전순 첫 파일이라, 이 파일이 맨 앞이 되면 모르는 Host의 요청까지 앱이 받습니다. 그때는 기본 가상호스트를 따로 켜거나 이 파일을 뒤로 둡니다.
+7. 확인합니다.
+   - `curl -sI https://goyostudio.kr/api/health`가 200이고 `strict-transport-security`와 `cache-control: no-store`
+   - `curl -sI`로 본 `http://goyostudio.kr/`, `http://www.goyostudio.kr/`, `https://www.goyostudio.kr/`이 모두 `https://goyostudio.kr/`로 301
+   - 브라우저에서 강사로 로그인한 뒤 개발자 도구의 쿠키 목록에서 `session`에 `Secure`가 붙어 있음. 붙어 있지 않으면 `.env`가 아직 `http://` 주소입니다
+   - 접속 IP: 위 HTTPS 구성의 확인과 같은 방법. 꾸민 헤더도 봅니다: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" 'https://goyostudio.kr/api/studios/search?q=ab'; done`의 마지막이 429여야 합니다
 
-HTTP로 열려 있는 동안에는 운영자가 확인하는 용도로만 쓰고 실제 스튜디오를 받지 않습니다.
+- 인증서는 자동으로 갱신되지 않습니다. 만료일은 `openssl x509 -enddate -noout -in /etc/gogetssl/goyostudio.kr.all.crt.pem`으로 봅니다. 만료 전에 새로 받아 5번의 두 파일을 덮어쓰고 짝을 확인한 뒤 `sudo apache2ctl configtest && sudo systemctl reload apache2`를 실행합니다. 만료되면 HSTS 때문에 방문자가 브라우저 경고를 넘겨 들어올 수도 없습니다.
+- `www`는 앱으로 넘기지 않고 Apache가 `https://goyostudio.kr`로 넘깁니다. TLS는 1.2 이상만 받습니다.
+- Apache의 접근 로그는 남기지 않고(`CustomLog /dev/null`), 오류 로그(`goyostudio.kr-error.log`)는 접속 주소 칸을 뺀 형식으로 남으며 서버의 logrotate 설정만큼 보관됩니다(Ubuntu 기본값은 매일 한 번, 14개).
+
+인증서를 받기 전에 HTTP로 먼저 열어야 하면 `.env`에 `GOYO_BASE_URL=http://goyostudio.kr`과 `GOYO_INSECURE_HTTP=1`을 넣고, Apache에는 80에서 앱으로 넘기던 파일(`git show 76c55a2:ops/apache/goyostudio.kr.conf`)을 씁니다. 그동안에는 운영자가 확인하는 용도로만 쓰고 실제 스튜디오를 받지 않습니다.
 - 비밀번호, 로그인 쿠키, 수강생 정보가 암호화 없이 오갑니다. 화면 위쪽의 안내가 이를 알립니다(처리방침 6절).
-- 누구나 스튜디오를 만들 수 있는 것은 그대로입니다. 막는 것은 화면의 경고뿐이므로, HTTPS 전에는 운영자가 만든 것이 아닌 스튜디오를 승인(`manage.py approve`)하지 않습니다. 승인하지 않은 스튜디오는 등록 카드와 체험 신청을 받지 못합니다.
+- 누구나 스튜디오를 만들 수 있는 것은 그대로이고 막는 것은 화면의 경고뿐입니다. 그래서 HTTPS 전에는 운영자가 만든 것이 아닌 스튜디오를 승인(`manage.py approve`)하지 않습니다. 승인이 막는 것은 등록 카드와 체험 신청뿐이라, 승인 전 스튜디오에서도 강사가 회원을 직접 추가할 수 있습니다. 낯선 스튜디오가 생겼는지 `manage.py list`로 보고 `manage.py delete-studio`로 지웁니다. 데모 스튜디오는 처음부터 승인 상태라 이 기간에도 등록 카드와 체험 신청을 받습니다.
 - 브라우저는 HTTP 페이지에서 클립보드 복사와 공유를 막습니다. 계좌 복사·문구 복사·공유 버튼은 오류를 알리고 동작하지 않습니다.
 - 소셜 로그인 키를 넣으면 앱이 기동을 거부합니다. 콘솔에 등록하는 주소도 `https://`가 된 뒤에 넣습니다.
 - QR과 공유 링크가 `http://` 주소로 만들어집니다. 인쇄할 QR은 HTTPS로 바꾼 뒤에 만듭니다.
-- Apache의 접근 로그는 남기지 않고(`CustomLog /dev/null`), 오류 로그(`goyostudio.kr-error.log`)는 접속 주소 칸을 뺀 형식으로 남으며 서버의 logrotate 설정만큼 보관됩니다(Ubuntu 기본값은 매일 한 번, 14개).
-
-HTTPS로 바꿀 때는 인증서를 받은 뒤 Apache 파일에 443 가상호스트(인증서, `Strict-Transport-Security: max-age=31536000` 헤더, 같은 프록시·로그 설정)를 더하고 80은 `https://goyostudio.kr`로 넘기게 고칩니다. 파일로 도메인을 검증하는 인증서라면 검증 파일을 `/var/www/html/.well-known/` 아래에 둡니다(Apache 파일이 이 경로를 앱으로 넘기지 않습니다). `.env`에서 `GOYO_BASE_URL=https://goyostudio.kr`로 바꾸고, `GOYO_INSECURE_HTTP`를 지우고, `GOYO_SECRET_KEY`를 새로 만든 뒤(HTTP 기간의 로그인이 모두 끊깁니다) 3번을 다시 실행합니다. HTTP 기간에 만든 스튜디오는 지우거나 비밀번호를 바꿉니다. 끝으로 `https://`로 로그인한 응답의 `Set-Cookie`에 `Secure`가 붙어 있는지 봅니다. 붙어 있지 않으면 `.env`가 아직 `http://` 주소입니다.
+- HTTPS로 바꿀 때는 5~6번으로 Apache를 먼저 바꾸고, `.env`에서 `GOYO_BASE_URL=https://goyostudio.kr`로 바꾸고 `GOYO_INSECURE_HTTP`를 지우고 `GOYO_SECRET_KEY`를 새로 만든 뒤(HTTP 기간의 로그인이 모두 끊깁니다) 3번을 다시 실행합니다. HTTP 기간에 만든 스튜디오는 지우거나 비밀번호를 바꿉니다.
 
 업그레이드는 새 태그의 이미지를 보내고 `.env`의 `GOYO_IMAGE`를 바꾼 뒤 3번을 다시 실행합니다. 내릴 때는 `docker compose --profile jobs down`입니다.
 
