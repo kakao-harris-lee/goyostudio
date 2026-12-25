@@ -128,6 +128,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    # 인증서와 키의 짝: 오류 없이 두 값이 같을 때만 아래로 갑니다(둘 다 e3b0c442…면 파일을 읽지 못한 것)
    openssl x509 -noout -pubkey -in <체인을 포함한 인증서> | openssl sha256
    openssl pkey -pubout -in <개인키> | openssl sha256
+   sudo install -d -m 755 -o root -g root /etc/gogetssl   # 디렉터리가 없을 때만
    sudo install -m 644 -o root -g root <체인을 포함한 인증서> /etc/gogetssl/goyostudio.kr.all.crt.pem
    sudo install -m 600 -o root -g root <개인키> /etc/gogetssl/goyostudio.kr.key.pem
    # 인증서 갱신의 파일 검증에 쓸 전용 디렉터리(root만 씁니다)
@@ -137,11 +138,16 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    ```
    - 짝은 `configtest`가 봐 주지 않습니다. 짝이 맞지 않는 파일이 놓인 채 reload되면 Apache가 내려가 같은 서버의 다른 도메인까지 끊깁니다. 직접 reload하지 않아도 logrotate가 매일 reload합니다.
    - 파일로 도메인을 검증하는 인증서의 검증 파일은, 이 가상호스트를 켠 뒤(갱신)에는 `sudo install -m 644 <검증 파일> /var/www/goyostudio.kr/.well-known/pki-validation/`으로 둡니다. Apache 파일의 80 블록이 `/.well-known/`을 HTTPS로 넘기지 않고 이 디렉터리에서 HTTP로 직접 내줍니다. 켜기 전(첫 발급)에는 서버의 기본 사이트가 응답하므로 그 사이트의 웹 루트 아래 `.well-known/pki-validation/`에 둡니다. HTTP로 먼저 연 파일(아래)을 쓰는 동안에는 그 파일의 `Alias`가 가리키는 `/var/www/html/.well-known/pki-validation/`에 둡니다. 어느 쪽이든 발급이 끝나면 거기 둔 검증 파일을 지웁니다. 전용 디렉터리를 root만 쓰게 두는 것은, 거기에 쓸 수 있는 계정이 이 도메인의 인증서를 받을 수 있기 때문입니다.
-   - 이 가상호스트를 끄면(`sudo a2dissite goyostudio.kr` 뒤 reload) 이 도메인의 요청을 서버의 기본 사이트가 받습니다. 화면 대신 그 사이트의 페이지가 나오고 `/api/…`는 404이며, `/.well-known/`도 다시 그 사이트의 웹 루트에서 나갑니다. 문제가 생겨 내려야 할 때만 끄고 오래 꺼 두지 않습니다. DNS에 발급처가 안내하는 CAA 레코드를 두면 다른 발급처는 이 도메인의 인증서를 내주지 않습니다(같은 발급처의 파일 검증까지 막지는 못합니다).
-   - 개인키와 그것이 든 압축 파일은 옮긴 뒤 서버의 홈 디렉터리에서 지우고, 내려받은 PC의 사본도 정리합니다. 다음 갱신부터는 서버에서 키와 CSR을 만들어 CSR만 발급처에 내면 개인키가 서버 밖을 오가지 않습니다. 새 키는 인증서가 나올 때까지 다른 이름으로 두고, 나오면 위처럼 짝을 확인한 뒤(키를 root만 읽으므로 `sudo openssl pkey …`) `goyostudio.kr.key.pem`으로 덮어씁니다.
+   - 이 가상호스트를 끄면(`sudo a2dissite goyostudio.kr` 뒤 reload) 이 도메인의 요청을 서버의 기본 사이트가 받습니다. HTTP에서는 화면 대신 그 사이트의 페이지가 나오고 `/api/…`는 404입니다. HTTPS에서는 인증서 이름이 맞지 않아 브라우저가 막고, HSTS를 받은 방문자는 경고를 넘길 수도 없습니다. `/.well-known/`도 다시 그 사이트의 웹 루트에서 나갑니다. 이 파일의 `CustomLog /dev/null`도 함께 꺼지므로 그동안의 요청(접속 주소와 쿼리)은 그 사이트의 접근 로그에 남을 수 있습니다. 문제가 생겨 내려야 할 때만 끄고 오래 꺼 두지 않습니다. DNS에 발급처가 안내하는 CAA 레코드를 두면 다른 발급처는 이 도메인의 인증서를 내주지 않습니다(같은 발급처의 파일 검증까지 막지는 못합니다).
+   - 개인키와 그것이 든 압축 파일은 옮긴 뒤 서버의 홈 디렉터리에서 지우고, 내려받은 PC의 사본도 정리합니다. 다음 갱신부터는 서버에서 키와 CSR을 만들어 CSR만 발급처에 내면 개인키가 서버 밖을 오가지 않습니다. 새 키는 인증서가 나올 때까지 다른 이름(`next`)으로 둡니다.
      ```bash
+     # 한 번만 실행합니다. 다시 실행하면 새 키를 묻지 않고 덮어써, 나올 인증서와 짝이 맞지 않게 됩니다
      sudo sh -c 'umask 077 && openssl req -new -newkey rsa:2048 -nodes -subj "/CN=goyostudio.kr" -addext "subjectAltName=DNS:goyostudio.kr,DNS:www.goyostudio.kr" -keyout /etc/gogetssl/goyostudio.kr.next.key.pem -out /etc/gogetssl/goyostudio.kr.next.csr'
      sudo cat /etc/gogetssl/goyostudio.kr.next.csr   # 발급처에는 이 내용만 냅니다
+     # 인증서가 나오면 위처럼 짝을 확인하고(키를 root만 읽으므로 sudo openssl pkey …) 인증서에 이어 바로 키를 설치합니다
+     sudo install -m 600 -o root -g root /etc/gogetssl/goyostudio.kr.next.key.pem /etc/gogetssl/goyostudio.kr.key.pem
+     # reload하고 HTTPS 응답을 확인한 뒤 지웁니다
+     sudo rm /etc/gogetssl/goyostudio.kr.next.key.pem /etc/gogetssl/goyostudio.kr.next.csr
      ```
 6. root로 Apache에 가상호스트를 더합니다(모듈 `ssl`, `headers`, `proxy_http`가 켜져 있어야 합니다). `restart`가 아니라 `reload`입니다(같은 Apache의 다른 도메인이 끊기지 않게). 먼저 서버 전체 설정을 봅니다. 첫 `grep`에 결과가 있으면 접근 로그가 따로 남거나(`GlobalLog`, `SecAuditLog`) 앱이 보는 접속 IP를 꾸밀 수 있으므로(`RemoteIPHeader`), 이 도메인을 그 설정에서 빼기 전에는 열지 않습니다. 둘째 `grep`에 `/etc/apache2/` 밖을 가리키는 줄이 있으면 그 경로도 첫 `grep`으로 봅니다.
    ```bash
