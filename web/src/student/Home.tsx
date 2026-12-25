@@ -21,6 +21,7 @@ import {
   type PendingSocial,
 } from '../lib/social';
 import { recentStudios, storeGet, studioKey } from '../lib/storage';
+import { baseUrl } from '../lib/templates';
 import { useErrorToast } from '../lib/useErrorToast';
 import { LegalLinks } from '../shared/LegalLinks';
 import { loading } from '../shared/LoadBoundary';
@@ -91,7 +92,7 @@ export function Home({ onCreate, onLogin }: Props) {
 
   const copyRequest = async () => {
     try {
-      await navigator.clipboard.writeText(`${OPEN_REQUEST}\n${location.origin}`);
+      await navigator.clipboard.writeText(`${OPEN_REQUEST}\n${baseUrl}`);
       toast({ body: '메시지를 복사했어요.' });
     } catch {
       showError('복사 권한을 확인해 주세요.');
@@ -158,10 +159,10 @@ export function Home({ onCreate, onLogin }: Props) {
           onChange={setQuery}
         />
         {results && results.length === 0 && (
-          <VStack gap={2} align="start">
+          <HStack gap={2} wrap="wrap" align="center">
             <Text color="secondary">아직 찾으시는 스튜디오가 없나요?</Text>
             <Button label="운영자에게 개설 요청하기" onClick={() => setAskOpen(true)} />
-          </VStack>
+          </HStack>
         )}
         {results && results.length > 0 && (
           <List hasDividers>
@@ -208,7 +209,7 @@ export function Home({ onCreate, onLogin }: Props) {
                         {OPEN_REQUEST}
                       </Text>
                       <Text type="supporting" color="primary" wordBreak="break-all">
-                        {location.origin}
+                        {baseUrl}
                       </Text>
                     </VStack>
                   </Card>

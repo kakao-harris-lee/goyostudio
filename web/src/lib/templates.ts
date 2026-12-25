@@ -1,7 +1,8 @@
 import { dateText } from './format';
 import type { Dashboard } from './types';
 
-const baseUrl = document.querySelector<HTMLMetaElement>('meta[name="goyo-base-url"]')?.content || location.origin;
+export const baseUrl =
+  document.querySelector<HTMLMetaElement>('meta[name="goyo-base-url"]')?.content || location.origin;
 
 export const studioLink = (mode: 'qr' | 'trial' | 'register' | 'about' | 'pass', code: string) =>
   `${baseUrl}/${encodeURIComponent(code)}/${mode === 'qr' ? '' : mode}`;
