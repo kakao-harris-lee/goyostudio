@@ -40,7 +40,7 @@ export function StudentFrame({ hasStudio, studioName, mode, isInstructor, childr
                   <Tab value="qr" label="출석" />
                   <Tab value="trial" label="체험" />
                   <Tab value="register" label="등록" />
-                  {isInstructor && <Tab value="admin" label="강사" />}
+                  {isInstructor && <Tab value="admin" label="운영자" />}
                 </TabList>
               )}
             </VStack>

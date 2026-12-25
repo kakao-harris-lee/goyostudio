@@ -16,7 +16,7 @@ export function ReportFooter() {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
 
-  if (sent) return <Banner status="success" title="신고가 접수됐어요. 운영자가 확인할게요." />;
+  if (sent) return <Banner status="success" title="신고가 접수됐어요. 고요가 확인할게요." />;
 
   const submit = () =>
     run(async () => {

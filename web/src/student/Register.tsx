@@ -75,7 +75,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
   const key = studioKey('goyo_register', studio.code);
   const guide = r.payment_guide;
   const badge = !guide
-    ? ({ label: '강사 확인 대기', color: 'yellow' } as const)
+    ? ({ label: '운영자 확인 대기', color: 'yellow' } as const)
     : r.paid_reported
       ? ({ label: '입금 확인 요청 완료', color: 'green' } as const)
       : ({ label: '입금 확인 대기', color: 'yellow' } as const);
@@ -94,7 +94,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
         body: JSON.stringify({ phone: r.phone, depositor_name: name }),
       });
       settle({ ...r, paid_reported: true, depositor_name: res.depositor_name });
-      toast({ body: '입금 완료 알림을 보냈어요. 강사님이 확인하면 등록돼요.' });
+      toast({ body: '입금 완료 알림을 보냈어요. 운영자가 확인하면 등록돼요.' });
     } catch (e) {
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) throw e;
       forget();
@@ -111,7 +111,7 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
           </HStack>
           <Heading level={1}>등록 카드를 받았어요 · 아직 등록 전이에요</Heading>
           <Text type="supporting" color="secondary">
-            ① 카드 제출(완료) · ② 입금 · ③ 강사님 확인 후 등록
+            ① 카드 제출(완료) · ② 입금 · ③ 운영자 확인 후 등록
           </Text>
         </VStack>
         {guide ? (
@@ -131,12 +131,12 @@ function Submitted({ studio, registration: r, onChange }: SubmittedProps) {
             )}
           </VStack>
         ) : (
-          <Banner status="info" title="강사님이 확인한 뒤 수강권을 정해 드려요" />
+          <Banner status="info" title="운영자가 확인한 뒤 수강권을 정해 드려요" />
         )}
         <ContactButtons
           phone={studio.phone}
           smsBody={`[${r.name}] ${r.paid_reported ? '등록 카드 제출하고 입금했어요' : '등록 카드 제출했어요'}. 확인 부탁드려요.`}
-          smsLabel="강사님께 문자로 알리기"
+          smsLabel="운영자에게 문자로 알리기"
         />
         <Button
           label="내 등록 상태 보기"
@@ -271,7 +271,7 @@ function RegisterForm({ studio, products, trial, onRegistered, state, setState }
           options={SYMPTOMS}
           symptoms={symptoms}
           onSymptomsChange={(next) => pick({ symptoms: next })}
-          placeholder="기타 강사님께 알릴 내용을 적어 주세요."
+          placeholder="기타 운영자에게 알릴 내용을 적어 주세요."
           memo={memo}
           onMemoChange={(value) => {
             setMemo(value);

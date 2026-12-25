@@ -242,7 +242,7 @@ MEMO_MAX = 300
 EMERGENCY_RELATION_MAX = 20
 STUDIO_TEXT_RULES = {
     "name": ("스튜디오 이름", 60, True, True),
-    "instructor_name": ("강사 호칭", 30, True, True),
+    "instructor_name": ("운영자 호칭", 30, True, True),
     "categories": ("종목", 60, True, False),
     "studio_guide": ("위치·주차·복장 안내", 500, False, False),
     "renewal_guide": ("연장 기준 안내", 300, False, False),
@@ -283,7 +283,7 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
-LEGAL_VERSION = "2026-12-24-3"
+LEGAL_VERSION = "2026-12-26-1"
 HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
 LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침", "support": "문의"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
@@ -291,7 +291,7 @@ DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(16))
 INTRO_LIMITS = {"intro_tagline": 60, "intro_studio": 1000, "intro_instructor": 1000, "link_instagram": 300, "link_kakao": 300, "link_map": 300}
 INTRO_LINK_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f/?#]+[^\s\x00-\x1f\x7f]*$")
 INTRO_LINK_KEYS = ("link_instagram", "link_kakao", "link_map")
-INTRO_LABELS = {"intro_tagline": "한 줄 소개", "intro_studio": "스튜디오 소개", "intro_instructor": "강사 소개", "link_instagram": "인스타그램 링크", "link_kakao": "카카오톡 링크", "link_map": "지도 링크"}
+INTRO_LABELS = {"intro_tagline": "한 줄 소개", "intro_studio": "스튜디오 소개", "intro_instructor": "운영자 소개", "link_instagram": "인스타그램 링크", "link_kakao": "카카오톡 링크", "link_map": "지도 링크"}
 PHOTO_MAX_BYTES = 600 * 1024
 STUDIO_PHOTO_MAX = 5
 STUDIO_CODE_RE = re.compile(r"^[a-z0-9-]{3,30}$")
@@ -745,7 +745,7 @@ def note_verify_failure():
         entry["locked_until"] = now + VERIFY_LOCK_SEC
 
 
-CLOSED_STUDIO_MESSAGE = "스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 강사님께 직접 문의해 주세요."
+CLOSED_STUDIO_MESSAGE = "스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 운영자에게 직접 문의해 주세요."
 LOGIN_LOCKED_MESSAGE = "로그인 시도가 너무 많아요. 5분 뒤에 다시 시도해 주세요."
 
 
@@ -1216,7 +1216,7 @@ def create_studio():
     if not name:
         return error_response("스튜디오 이름을 줄바꿈 없이 1~60자로 입력해 주세요.", 400)
     if not instructor_name:
-        return error_response("강사 호칭은 줄바꿈 없이 1~30자로 입력해 주세요.", 400)
+        return error_response("운영자 호칭은 줄바꿈 없이 1~30자로 입력해 주세요.", 400)
     if not isinstance(code, str) or not STUDIO_CODE_RE.match(code.strip()):
         return error_response("스튜디오 코드는 영문 소문자·숫자·하이픈 3~30자로 입력해 주세요.", 400)
     code = code.strip()
@@ -1229,7 +1229,7 @@ def create_studio():
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
     owner_phone = normalize_mobile(data.get("owner_phone"))
     if not owner_phone:
-        return error_response("강사 휴대폰 번호를 010으로 시작하는 번호로 입력해 주세요.", 400)
+        return error_response("운영자 휴대폰 번호를 010으로 시작하는 번호로 입력해 주세요.", 400)
     verify_channels = data.get("verify_channels", [])
     if not isinstance(verify_channels, list) or len(verify_channels) > 6:
         return error_response("SNS·페이지 링크는 6개 이하의 목록으로 보내 주세요.", 400)
@@ -2365,7 +2365,7 @@ def checkin_trial():
         return error_response("해당 번호의 체험 신청을 찾을 수 없어요.", 404)
     if t["status"] == "REQUESTED":
         conn.close()
-        return error_response("체험 신청이 아직 확정 전이에요. 강사님께 말씀해 주세요.", 409)
+        return error_response("체험 신청이 아직 확정 전이에요. 운영자에게 말씀해 주세요.", 409)
     already = t["status"] == "ATTENDED"
     if not already:
         lock_for_write(conn)
@@ -2689,7 +2689,7 @@ def cancel_trial(trial_id):
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
     if now_kst() >= datetime.fromisoformat(f"{t['target_date']}T{t['start_time']}:00"):
         conn.close()
-        return jsonify({"error": "수업이 시작된 뒤에는 취소할 수 없어요. 강사님께 문의해 주세요."}), 409
+        return jsonify({"error": "수업이 시작된 뒤에는 취소할 수 없어요. 운영자에게 문의해 주세요."}), 409
     pay_status = "REFUND_NEEDED" if t["payment_status"] in ("PAID_REPORTED", "CONFIRMED") else t["payment_status"]
     conn.execute(
         "UPDATE trial_bookings SET status='CANCELLED', payment_status=?, updated_at=? WHERE id=?",
@@ -3830,7 +3830,7 @@ def manual_attendance():
     ).fetchone():
         conn.close()
         return error_response("이미 출석한 수업이에요.", 409)
-    rec = record_attendance(conn, studio, m, p, ev, selected_class, day, now_kst().isoformat(timespec="seconds"), " (강사 수동 출석)")
+    rec = record_attendance(conn, studio, m, p, ev, selected_class, day, now_kst().isoformat(timespec="seconds"), " (운영자 수동 출석)")
     conn.commit()
     conn.close()
     return jsonify({"ok": True, "check_status": rec["check_status"], "log_id": rec["log_id"]})

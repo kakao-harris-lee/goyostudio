@@ -14,8 +14,8 @@ export const STUDIO_STEPS: Step[] = [
   { key: 'name', label: '스튜디오 이름', title: '스튜디오 이름을 알려 주세요', kind: 'text', maxlength: 60 },
   {
     key: 'instructor_name',
-    label: '강사 호칭',
-    title: '수강생이 부를 강사 호칭이 뭐예요?',
+    label: '운영자 호칭',
+    title: '수강생이 부를 운영자 호칭이 뭐예요?',
     hint: '예: 고요 원장, 김고요 선생님',
     kind: 'text',
     maxlength: 30,
@@ -201,7 +201,7 @@ const introLink = (key: string, label: string, title: string): Step => ({
 export const INTRO_STEPS: Step[] = [
   introText('intro_tagline', '한 줄 소개', '스튜디오를 한 줄로 소개해 주세요', 60, 'text'),
   introText('intro_studio', '스튜디오 소개글', '스튜디오를 소개해 주세요', 1000, 'textarea'),
-  introText('intro_instructor', '강사 소개글', '강사를 소개해 주세요', 1000, 'textarea'),
+  introText('intro_instructor', '운영자 소개글', '운영자를 소개해 주세요', 1000, 'textarea'),
   introLink('link_instagram', '인스타그램', '인스타그램 주소가 있나요?'),
   introLink('link_kakao', '카카오톡 채널', '카카오톡 채널 주소가 있나요?'),
   introLink('link_map', '지도', '지도 링크가 있나요?'),

@@ -64,7 +64,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
       body:
         res.booking.payment_status === 'REFUND_NEEDED'
           ? '이미 취소된 신청이라 환불 대상으로 접수했어요.'
-          : '입금 완료 알림을 보냈어요. 강사님이 확인하면 확정돼요.',
+          : '입금 완료 알림을 보냈어요. 운영자가 확인하면 확정돼요.',
     });
   };
 
@@ -90,7 +90,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
           <Banner
             status="info"
             title="입금 확인 요청이 없어 취소됐어요 · 다시 신청할 수 있어요"
-            description={guide.price > 0 ? '이미 입금하셨다면 강사님께 알려 주세요' : undefined}
+            description={guide.price > 0 ? '이미 입금하셨다면 운영자에게 알려 주세요' : undefined}
           />
           <ContactButtons phone={studio.phone} />
         </VStack>
@@ -99,14 +99,14 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
     if (b.status === 'CANCELLED' && b.payment_status === 'REFUND_NEEDED') {
       return (
         <VStack gap={2}>
-          <Banner status="info" title="신청을 취소했어요 · 입금하신 금액은 강사님이 확인 후 환불해 드려요" />
+          <Banner status="info" title="신청을 취소했어요 · 입금하신 금액은 운영자가 확인 후 환불해 드려요" />
           <ContactButtons phone={studio.phone} />
         </VStack>
       );
     }
     if (b.status === 'REJECTED' || b.status === 'CANCELLED' || b.status === 'EXPIRED') {
       const refund = {
-        REFUND_NEEDED: '입금하신 금액은 강사님이 확인 후 환불해 드려요',
+        REFUND_NEEDED: '입금하신 금액은 운영자가 확인 후 환불해 드려요',
         REFUNDED: '환불이 완료됐어요',
       }[b.payment_status as string];
       return (
@@ -115,7 +115,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
             status="info"
             title={`${b.status === 'CANCELLED' ? '신청을 취소했어요' : '신청이 마감됐어요'} · ${refund ?? '다른 날짜로 다시 신청할 수 있어요'}`}
             description={
-              [b.decision_note && `거절 사유: ${b.decision_note}`, !refund && guide.price > 0 && '이미 입금하셨다면 강사님께 알려 주세요']
+              [b.decision_note && `거절 사유: ${b.decision_note}`, !refund && guide.price > 0 && '이미 입금하셨다면 운영자에게 알려 주세요']
                 .filter(Boolean)
                 .join(' · ') || undefined
             }
@@ -141,7 +141,7 @@ export function TrialStatus({ studio, result, onChange, onRefresh, onReset }: Pr
             <ContactButtons
               phone={studio.phone}
               smsBody={`[${b.name}] 체험 신청하고 입금했어요. 확인 부탁드려요.`}
-              smsLabel="강사님께 문자로 알리기"
+              smsLabel="운영자에게 문자로 알리기"
             />
           </VStack>
         ) : (

@@ -494,7 +494,7 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
             <Button label="시간표 · 소개" variant="ghost" onClick={() => navigate({ mode: 'about' })} />
             <Button label="내 수강권" variant="ghost" onClick={() => navigate({ mode: 'pass' })} />
             {!isInstructor && (
-              <Button label="강사 로그인" variant="ghost" onClick={openLogin} />
+              <Button label="운영자 로그인" variant="ghost" onClick={openLogin} />
             )}
           </HStack>
         </VStack>
