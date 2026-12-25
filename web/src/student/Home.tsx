@@ -1,9 +1,14 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Heading } from '@astryxdesign/core/Heading';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
@@ -22,6 +27,9 @@ import { loading } from '../shared/LoadBoundary';
 
 const DEMO_STUDIO_CODE = 'goyo-jeju';
 
+const OPEN_REQUEST =
+  "안녕하세요, 선생님. 수강생이 앱 설치 없이 QR로 출석하고 남은 횟수도 바로 확인할 수 있는 '고요'라는 서비스가 있어서 알려 드려요. 우리 스튜디오도 개설해 주시면 좋겠어요.";
+
 type FoundStudio = { code: string; name: string; categories: string };
 
 function pickStudio(code: string) {
@@ -37,10 +45,12 @@ const ARRIVAL_NOTES = {
 type Props = { onCreate: (social?: PendingSocial) => void; onLogin: () => void };
 
 export function Home({ onCreate, onLogin }: Props) {
+  const toast = useToast();
   const showError = useErrorToast();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FoundStudio[] | null>(null);
   const [recents] = useState(recentStudios);
+  const [askOpen, setAskOpen] = useState(false);
   const q = query.trim();
   const [arrival, setArrival] = useState(peekSocialResult);
   // undefined는 확인 중, null은 만료
@@ -78,6 +88,15 @@ export function Home({ onCreate, onLogin }: Props) {
       clearTimeout(timer);
     };
   }, [q, showError]);
+
+  const copyRequest = async () => {
+    try {
+      await navigator.clipboard.writeText(`${OPEN_REQUEST}\n${location.origin}`);
+      toast({ body: '메시지를 복사했어요.' });
+    } catch {
+      showError('복사 권한을 확인해 주세요.');
+    }
+  };
 
   if (arrival === 'signup' && pending !== null) {
     if (!pending) return loading;
@@ -129,17 +148,21 @@ export function Home({ onCreate, onLogin }: Props) {
     <VStack gap={6}>
       {note && <Banner status={arrival === 'cancelled' ? 'info' : 'warning'} title={note} />}
       <VStack gap={2}>
-        <Heading level={1}>스튜디오를 찾아 주세요</Heading>
-        <Text color="secondary">다니는 스튜디오 이름을 2글자 이상 입력해 보세요.</Text>
+        <Heading level={1}>다니는 스튜디오를 찾아주세요</Heading>
         <TextInput
           label="스튜디오 이름"
           isLabelHidden
-          placeholder="스튜디오 이름"
+          placeholder="스튜디오 이름 검색 (2글자 이상)"
           size="lg"
           value={query}
           onChange={setQuery}
         />
-        {results && results.length === 0 && <Text color="secondary">검색 결과가 없어요.</Text>}
+        {results && results.length === 0 && (
+          <VStack gap={2} align="start">
+            <Text color="secondary">아직 찾으시는 스튜디오가 없나요?</Text>
+            <Button label="운영자에게 개설 요청하기" onClick={() => setAskOpen(true)} />
+          </VStack>
+        )}
         {results && results.length > 0 && (
           <List hasDividers>
             {results.map((st) => (
@@ -161,11 +184,44 @@ export function Home({ onCreate, onLogin }: Props) {
         </List>
       )}
       <VStack gap={2}>
-        <Button label="스튜디오 만들기" variant="primary" size="lg" onClick={() => onCreate()} />
-        <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
-        <Button label="강사 로그인" variant="ghost" size="lg" onClick={onLogin} />
+        <Text color="secondary">스튜디오를 운영하고 계신가요?</Text>
+        <HStack gap={2} wrap="wrap">
+          <Button label="내 스튜디오 개설하기" variant="primary" size="lg" onClick={() => onCreate()} />
+          <Button label="데모 둘러보기" size="lg" onClick={() => navigate({ studio: DEMO_STUDIO_CODE, mode: 'qr' })} />
+        </HStack>
+        <HStack justify="center">
+          <Button label="운영자 로그인" variant="ghost" size="lg" onClick={onLogin} />
+        </HStack>
       </VStack>
       <LegalLinks />
+      {askOpen && (
+        <Dialog isOpen onOpenChange={(open) => !open && setAskOpen(false)} width={520}>
+          <Layout
+            padding={4}
+            header={<DialogHeader title="운영자에게 개설 요청하기" onOpenChange={() => setAskOpen(false)} />}
+            content={
+              <LayoutContent>
+                <VStack gap={3}>
+                  <Card padding={3}>
+                    <VStack gap={1}>
+                      <Text type="supporting" color="primary">
+                        {OPEN_REQUEST}
+                      </Text>
+                      <Text type="supporting" color="primary" wordBreak="break-all">
+                        {location.origin}
+                      </Text>
+                    </VStack>
+                  </Card>
+                  <Button label="메시지 복사" variant="primary" size="lg" onClick={copyRequest} />
+                  <Text type="supporting" color="secondary">
+                    복사한 메시지를 카카오톡이나 인스타그램 DM으로 다니는 스튜디오에 보내 주세요.
+                  </Text>
+                </VStack>
+              </LayoutContent>
+            }
+          />
+        </Dialog>
+      )}
     </VStack>
   );
 }
