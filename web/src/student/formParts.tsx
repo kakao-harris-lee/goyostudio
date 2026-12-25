@@ -75,7 +75,7 @@ export function HealthFields(props: HealthProps) {
     <VStack gap={2}>
       <CheckboxInput
         label="[선택] 건강 정보 수집·이용 동의"
-        description="불편한 부위, 임신·출산, 수술 이력을 수업 중 안전을 위해 운영자가 참고해요. 동의하지 않아도 신청할 수 있어요."
+        description="불편한 부위, 임신·출산, 수술 이력을 수업 중 안전을 위해 스튜디오 운영자가 참고해요. 동의하지 않아도 신청할 수 있어요."
         value={props.agreed}
         onChange={props.onAgreedChange}
       />
