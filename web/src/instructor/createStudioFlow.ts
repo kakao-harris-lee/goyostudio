@@ -76,8 +76,8 @@ export const createStudioFlow = (
     },
     {
       key: 'owner_phone',
-      title: '강사님 휴대폰 번호를 알려 주세요',
-      hint: '운영자가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.',
+      title: '운영자 휴대폰 번호를 알려 주세요',
+      hint: '고요가 본인 확인에만 쓰고 수강생에게는 보이지 않아요.',
       kind: 'tel',
       check: (v) => (isMobile(v) ? '' : '휴대폰 번호(010-1234-5678)로 입력해 주세요.'),
       show: fmtPhone,
@@ -85,7 +85,7 @@ export const createStudioFlow = (
     {
       key: 'verify_kinds',
       title: '쓰고 있는 SNS·페이지를 골라 주세요',
-      hint: '여러 곳이면 모두 골라 주세요. 없으면 고르지 않고 [다음]을 누르면 돼요. 운영자가 스튜디오 확인에만 쓰고 수강생에게는 보이지 않아요.',
+      hint: '여러 곳이면 모두 골라 주세요. 없으면 고르지 않고 [다음]을 누르면 돼요. 고요가 스튜디오 확인에만 쓰고 수강생에게는 보이지 않아요.',
       kind: 'multi',
       items: VERIFY_CHANNELS.map(([kind, label]) => [kind, label] as const),
       optional: true,

@@ -15,7 +15,7 @@ type Props = Omit<ComponentProps<typeof InstructorScreens>, 'visit' | 'onTab'> &
 export function InstructorApp({ studio, onCreate, ...screens }: Props) {
   const [visit, setVisit] = useState(0);
   const isNarrow = useMediaQuery('(max-width: 479px)');
-  const create = <Button label="내 스튜디오 만들기" onClick={onCreate} />;
+  const create = <Button label="내 스튜디오 개설하기" onClick={onCreate} />;
   // 보고 있는 탭을 다시 누르면 주소가 그대로라, 새로 읽을 신호를 따로 둔다
   const openTab = (tab: AdminTab) => {
     navigate({ tab });

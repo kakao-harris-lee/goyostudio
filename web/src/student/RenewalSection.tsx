@@ -22,7 +22,7 @@ const PAY_CHOICES: [PaymentMethod, string][] = [
   ['CASH', '현금'],
 ];
 const REFUND_LINES: Record<string, string> = {
-  NEEDED: '내신 금액은 강사님이 확인 후 환불해 드려요.',
+  NEEDED: '내신 금액은 운영자가 확인 후 환불해 드려요.',
   DONE: '환불이 완료됐어요.',
 };
 
@@ -94,7 +94,7 @@ export function RenewalSection({ studio, member, products, canRenew, onChange, t
             <ContactButtons
               phone={studio.phone}
               smsBody={`[${member.name}] 재등록 반려 안내를 확인했어요.`}
-              smsLabel="강사님께 문자로 알리기"
+              smsLabel="운영자에게 문자로 알리기"
             />
           </VStack>
         </Card>
@@ -110,7 +110,7 @@ export function RenewalSection({ studio, member, products, canRenew, onChange, t
             <ContactButtons
               phone={studio.phone}
               smsBody={`[${member.name}] 재등록 요청 보냈어요. 확인 부탁드려요.`}
-              smsLabel="강사님께 문자로 알리기"
+              smsLabel="운영자에게 문자로 알리기"
             />
           </VStack>
         </Card>
@@ -121,7 +121,7 @@ export function RenewalSection({ studio, member, products, canRenew, onChange, t
       ) : !product ? (
         <Card variant="muted">
           <VStack gap={2}>
-            <Text>등록된 수강권이 없어요. 강사님께 문의해 주세요.</Text>
+            <Text>등록된 수강권이 없어요. 운영자에게 문의해 주세요.</Text>
             <ContactButtons phone={studio.phone} />
           </VStack>
         </Card>

@@ -27,7 +27,7 @@ export function withSubject(word: string) {
 }
 
 export function ClosedStudioNotice() {
-  return <Banner status="info" title="스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 강사님께 직접 문의해 주세요." />;
+  return <Banner status="info" title="스튜디오 확인이 끝난 뒤에 신청할 수 있어요. 운영자에게 직접 문의해 주세요." />;
 }
 
 type PhoneProps = Omit<ComponentProps<typeof TextInput>, 'type' | 'inputMode' | 'onChange'> & {
@@ -75,7 +75,7 @@ export function HealthFields(props: HealthProps) {
     <VStack gap={2}>
       <CheckboxInput
         label="[선택] 건강 정보 수집·이용 동의"
-        description="불편한 부위, 임신·출산, 수술 이력을 수업 중 안전을 위해 강사가 참고해요. 동의하지 않아도 신청할 수 있어요."
+        description="불편한 부위, 임신·출산, 수술 이력을 수업 중 안전을 위해 운영자가 참고해요. 동의하지 않아도 신청할 수 있어요."
         value={props.agreed}
         onChange={props.onAgreedChange}
       />

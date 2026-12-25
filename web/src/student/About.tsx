@@ -165,7 +165,7 @@ export function About({ studio }: { studio: Studio }) {
         </Carousel>
       )}
       <TextSection title="스튜디오 소개" body={about.intro_studio} />
-      <TextSection title={studio.instructor_name || '강사 소개'} body={about.intro_instructor} />
+      <TextSection title={studio.instructor_name || '운영자 소개'} body={about.intro_instructor} />
       {days.length > 0 && (
         <Card>
           <VStack gap={2}>

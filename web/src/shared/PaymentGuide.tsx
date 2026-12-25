@@ -22,7 +22,7 @@ export function PaymentGuide({ studio, amount, bankInfo }: Props) {
   const toast = useToast();
   const showError = useErrorToast();
   if (!studio.verified) {
-    return <Banner status="info" title="송금 안내는 스튜디오 확인이 끝난 뒤에 열려요. 강사님께 직접 문의해 주세요." />;
+    return <Banner status="info" title="송금 안내는 스튜디오 확인이 끝난 뒤에 열려요. 운영자에게 직접 문의해 주세요." />;
   }
   const toss = tossUrl(studio, amount);
   const account = bankInfo || studio.bank_info;

@@ -23,8 +23,8 @@ import { SetupWizard } from './SettingsWizard';
 import { closeToasts, newToastScope, openToasts, ToastScopeContext, useInstructorToast } from './toasts';
 
 const STUDIO_STATUS_NOTES = {
-  PENDING: '운영자 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
-  SUSPENDED: '운영자가 스튜디오 공개를 멈췄어요. 검색, 수강생의 등록·체험 신청, 송금 안내가 닫혀 있어요.',
+  PENDING: '고요의 확인을 기다리고 있어요. 확인이 끝나면 스튜디오 검색, 수강생의 등록·체험 신청, 송금 안내가 열려요.',
+  SUSPENDED: '고요가 스튜디오 공개를 멈췄어요. 검색, 수강생의 등록·체험 신청, 송금 안내가 닫혀 있어요.',
   VERIFIED: '',
 };
 

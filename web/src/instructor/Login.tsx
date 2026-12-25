@@ -45,7 +45,7 @@ export function Login({ hasStudio, onLogin, onBack }: Props) {
 
   return (
     <VStack gap={4}>
-      <Heading level={1}>강사 로그인</Heading>
+      <Heading level={1}>운영자 로그인</Heading>
       {linkHint && (
         <Banner status="info" title={`로그인한 뒤 설정에서 ${PROVIDER_NAMES[linkHint]} 계정을 연결할 수 있어요.`} />
       )}
@@ -80,7 +80,7 @@ export function Login({ hasStudio, onLogin, onBack }: Props) {
         <Button label={hasStudio ? '출석 화면으로' : '처음으로'} variant="ghost" size="lg" onClick={onBack} />
       </VStack>
       <Text type="supporting" color="secondary">
-        비밀번호를 잊으셨다면 운영자에게 문의해 주세요.
+        비밀번호를 잊으셨다면 고요에 문의해 주세요.
       </Text>
       <LegalLinks />
     </VStack>
