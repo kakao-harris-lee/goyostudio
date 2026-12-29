@@ -61,7 +61,12 @@ export function Home({ takeDirectVisit, onCreate, onLogin }: Props) {
         if (takeDirectVisit() && studio) navigate({ studio: studio.code, mode: 'admin' }, true);
         else setOwn(studio);
       },
-      () => !stale && setOwn(null),
+      () => {
+        if (stale) return;
+        // 확인에 실패한 방문도 써 버려야 로그인한 뒤 로고로 돌아온 홈이 관리 화면으로 튀지 않는다
+        takeDirectVisit();
+        setOwn(null);
+      },
     );
     return () => {
       stale = true;
