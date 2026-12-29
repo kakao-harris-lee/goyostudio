@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
@@ -42,12 +41,26 @@ export function CareCard({ dashboard, member: m, tone, reload, onExtend }: Props
   return (
     <Card variant={m.contacted_today ? 'muted' : 'default'}>
       <VStack gap={2}>
-        <HStack gap={2} justify="between" align="start" wrap="wrap">
-          <DetailTip
-            label={m.name}
-            lines={[`만료 ${dateText(m.status.end_date)}`, `잔여 ${m.status.remain_text}`]}>
-            <Text weight="bold">{`${m.name} (${m.phone_last4})`}</Text>
-          </DetailTip>
+        <HStack gap={2} justify="between" align="center" wrap="wrap">
+          <HStack gap={1} align="center">
+            <DetailTip
+              label={m.name}
+              lines={[`만료 ${dateText(m.status.end_date)}`, `잔여 ${m.status.remain_text}`]}>
+              <Text weight="bold">{`${m.name} (${m.phone_last4})`}</Text>
+            </DetailTip>
+            <MoreMenu
+              label={`${m.name} 메뉴`}
+              size="sm"
+              items={[
+                { label: '문자로 안내', onClick: () => contact('SMS') },
+                { label: '카톡 등으로 안내', onClick: () => contact('SHARE') },
+                { label: '안내 문구 복사', onClick: () => contact('COPY') },
+                { label: open ? '안내 문구 닫기' : '안내 문구 미리보기', onClick: () => setOpen(!open) },
+                { type: 'divider' },
+                { label: '수강권 연장', onClick: onExtend },
+              ]}
+            />
+          </HStack>
           <HStack gap={2} align="center">
             {m.contacted_today && (
               <Text type="supporting" weight="bold">
@@ -58,22 +71,6 @@ export function CareCard({ dashboard, member: m, tone, reload, onExtend }: Props
           </HStack>
         </HStack>
         {open && <MessageBox message={message} />}
-        <HStack gap={2} wrap="wrap">
-          <Button label={`${m.name} 문자`} variant={m.contacted_today ? 'secondary' : 'primary'} onClick={() => contact('SMS')}>
-            문자
-          </Button>
-          <Button label={`${m.name} 연장`} variant="ghost" onClick={onExtend}>
-            연장
-          </Button>
-          <MoreMenu
-            label={`${m.name} 더보기`}
-            items={[
-              { label: '카톡 공유', onClick: () => contact('SHARE') },
-              { label: '복사', onClick: () => contact('COPY') },
-              { label: open ? '문구 접기' : '문구 보기', onClick: () => setOpen(!open) },
-            ]}
-          />
-        </HStack>
       </VStack>
     </Card>
   );
