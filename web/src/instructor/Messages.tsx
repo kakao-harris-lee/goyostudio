@@ -284,14 +284,14 @@ function Preview({ code, row, message, isSent, onSent, reload }: PreviewProps) {
       <MessageBox message={message} />
       {missing.length > 0 && <Banner status="warning" title={`채워지지 않은 항목: ${missing.join(' ')}`} />}
       <HStack gap={2} wrap="wrap">
-        <Button label={`${row.name} 문자`} variant="primary" isDisabled={busy} onClick={() => deliver('SMS')}>
-          문자
+        <Button label={`${row.name} 문자로 안내`} variant="primary" isDisabled={busy} onClick={() => deliver('SMS')}>
+          문자로 안내
         </Button>
-        <Button label={`${row.name} 카톡 공유`} isDisabled={busy} onClick={() => deliver('SHARE')}>
-          카톡 공유
+        <Button label={`${row.name} 카톡 등으로 안내`} isDisabled={busy} onClick={() => deliver('SHARE')}>
+          카톡 등으로 안내
         </Button>
-        <Button label={`${row.name} 복사`} variant="ghost" isDisabled={busy} onClick={() => deliver('COPY')}>
-          복사
+        <Button label={`${row.name} 문구 복사`} variant="ghost" isDisabled={busy} onClick={() => deliver('COPY')}>
+          문구 복사
         </Button>
       </HStack>
     </VStack>

@@ -22,9 +22,9 @@ export function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () 
         </HStack>
         <MessageBox message={msg} />
         <HStack gap={2} wrap="wrap">
-          <Button label="안내 문자" variant="primary" onClick={() => send('SMS', msg, { phone })} />
-          <Button label="카톡 공유" onClick={() => send('SHARE', msg, { phone })} />
-          <Button label="복사" variant="ghost" onClick={() => copy(msg)} />
+          <Button label="문자로 안내" variant="primary" onClick={() => send('SMS', msg, { phone })} />
+          <Button label="카톡 등으로 안내" onClick={() => send('SHARE', msg, { phone })} />
+          <Button label="문구 복사" variant="ghost" onClick={() => copy(msg)} />
         </HStack>
       </VStack>
     </Card>

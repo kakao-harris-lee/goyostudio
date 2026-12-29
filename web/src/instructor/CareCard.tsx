@@ -67,7 +67,8 @@ export function CareCard({ dashboard, member: m, tone, reload, onExtend }: Props
                 오늘 안내함
               </Text>
             )}
-            <Token label={m.status.label} color={m.status.state === 'OVERDUE' ? 'red' : 'yellow'} />
+            {/* 잔여 횟수는 ⓘ에 있다. 배지까지 길면 좁은 폭에서 카드가 두 줄이 된다 */}
+            <Token label={m.status.label.replace(/ \(잔여.*\)$/, '')} color={m.status.state === 'OVERDUE' ? 'red' : 'yellow'} />
           </HStack>
         </HStack>
         {open && <MessageBox message={message} />}

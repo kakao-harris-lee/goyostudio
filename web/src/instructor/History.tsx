@@ -65,7 +65,7 @@ const TRIAL_PAY_LABELS = {
   REFUNDED: '환불 완료',
 };
 const CASH_RECEIPT_LABELS: Record<string, string> = { NEEDED: '현금영수증 발급 필요', ISSUED: '현금영수증 발급 완료' };
-const CHANNEL_LABELS: Record<string, string> = { SMS: '문자', SHARE: '카톡 공유', COPY: '복사' };
+const CHANNEL_LABELS: Record<string, string> = { SMS: '문자', SHARE: '카톡 등', COPY: '복사' };
 // 회원에게 보낸 연락의 사유는 보낼 당시 회원 상태 코드로 저장된다
 const REASON_LABELS: Record<string, string> = {
   ...Object.fromEntries(MEMBER_FILTERS),
