@@ -3,7 +3,6 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
-import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
@@ -39,7 +38,6 @@ type Props = {
 };
 
 export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reload, onTab }: Props) {
-  const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, counts, care_list, pending_list, paused_visits, renewal_requests, cash_receipts } = dashboard;
   const [showQr, setShowQr] = useState(false);
   const classWizard = useClassWizard(dashboard, reload);
@@ -55,9 +53,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
   const section = (title: string, cards: ReactNode) => (
     <VStack gap={3}>
       <Heading level={2}>{title}</Heading>
-      <Grid columns={isWide ? 2 : 1} gap={3} align="start">
-        {cards}
-      </Grid>
+      {cards}
     </VStack>
   );
 
