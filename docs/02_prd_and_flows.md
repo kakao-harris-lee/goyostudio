@@ -68,7 +68,7 @@
 - 강사가 `[입금 확인 · 연장 승인]` 클릭 시:
   - 만료 전 연장: 기존 `end_date` 기준 `+add_days`
   - 만료 후 연장: 오늘 날짜 기준 `+add_days`
-  - `payment_method`가 `TRANSFER`/`CASH`이고 `amount >= 100000`이면 응답에 `cash_receipt_notice: true` 반환 및 UI에 **"10만 원 이상 → 5일 이내 현금영수증 발급 확인"** 배지 표시.
+  - `payment_method`가 `TRANSFER`/`CASH`이고 `amount >= 100000`이면 응답에 `cash_receipt_notice: true` 반환 및 UI에 **`현금영수증 대상`** 배지 표시(5일 이내 발급 안내는 ⓘ). 승인하면 `할 일` 탭의 현금영수증 카드에 발급 기한이 나온다.
 
 ## 7. 상황별 안내 문구 템플릿 (`message_templates`)
 - 기본 내장 10종 (`soft` / `plain` 각 2종):

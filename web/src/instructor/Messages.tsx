@@ -19,6 +19,7 @@ import { dateText, fmtPhone } from '../lib/format';
 import { fillTpl } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { DetailTip } from './DetailTip';
 import { keep, readKept, useKept } from './kept';
 import { MessageBox } from './MessageBox';
 import { TemplateManager, ToneToggle, VarChips } from './TemplateManager';
@@ -125,9 +126,11 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
                   />
                 ))}
             </HStack>
-            <Text type="supporting" color="secondary">
-              보낼 내용 (이번 발송에만 적용돼요)
-            </Text>
+            <DetailTip label="보낼 내용" lines={['여기서 고친 내용은 이번 발송에만 적용돼요.']}>
+              <Text type="supporting" color="secondary">
+                보낼 내용
+              </Text>
+            </DetailTip>
             <VarChips textarea={textarea} onInsert={write} />
             <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
           </VStack>
@@ -240,7 +243,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
           )}
         </VStack>
       </Card>
-      <TemplateManager dashboard={dashboard} tone={tone} onTone={setTone} reload={reload} />
+      <TemplateManager dashboard={dashboard} tone={tone} reload={reload} />
     </VStack>
   );
 }

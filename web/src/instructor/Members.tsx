@@ -22,6 +22,7 @@ import type { Dashboard, InstructorMember } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { PassStatusToken } from '../shared/PassStatus';
 import { CancelPassDialog } from './CancelPassDialog';
+import { DetailTip } from './DetailTip';
 import { useKept } from './kept';
 import { MEMBER_FILTERS, memberGroup, type MemberFilter } from './memberGroups';
 import { useMemberWizard } from './MemberWizard';
@@ -171,10 +172,10 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
   const who = `${m.name} (${fmtPhone(m.phone)})`;
 
   const info = isPending
-    ? `희망: ${m.preferred_pass || '-'} · 카드 제출됨`
+    ? `희망: ${m.preferred_pass || '-'}`
     : isCancelled
-      ? `${m.pass!.title} · ${dateText(m.pass!.cancelled_at!)} 취소`
-      : `${m.pass?.title || '-'} · 만료 ${dateText(m.status.end_date)} · ${m.status.remain_text}${m.status.paused_at ? ` · 홀딩 시작 ${dateText(m.status.paused_at)}` : ''}`;
+      ? `${dateText(m.pass!.cancelled_at!)} 취소`
+      : `만료 ${dateText(m.status.end_date)} · ${m.status.remain_text}`;
 
   const toggleHold = () =>
     runHold(async () => {
@@ -215,12 +216,19 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
       <ListItem
         label={
           <HStack gap={2} justify="between" align="start" wrap="wrap">
-            <HStack gap={2} align="center" wrap="wrap">
-              <Text weight="bold">{m.name}</Text>
-              <Text type="supporting" color="secondary" hasTabularNumbers>
-                {fmtPhone(m.phone)}
-              </Text>
-            </HStack>
+            <DetailTip
+              label={m.name}
+              lines={[
+                fmtPhone(m.phone),
+                !isPending && m.pass?.title,
+                m.status.paused_at && `홀딩 시작 ${dateText(m.status.paused_at)}`,
+                m.last_renewal &&
+                  `최근 재등록 ${dateText(m.last_renewal.confirmed_at ?? '')} (${m.last_renewal.pass_title})`,
+                m.emergency_contact &&
+                  `비상 연락처 ${[m.emergency_relation, fmtPhone(m.emergency_contact)].filter(Boolean).join(' ')}`,
+              ]}>
+              <Text weight="bold">{`${m.name} (${m.phone_last4})`}</Text>
+            </DetailTip>
             {m.status.dormant ? <Token label="휴면" color="gray" /> : <PassStatusToken status={m.status} />}
           </HStack>
         }
@@ -230,19 +238,9 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
               <Text type="supporting" color="secondary">
                 {info}
               </Text>
-              {m.last_renewal && (
-                <Text type="supporting" color="secondary">
-                  {`최근 재등록: ${dateText(m.last_renewal.confirmed_at ?? '')} (${m.last_renewal.pass_title})`}
-                </Text>
-              )}
               {m.memo && (
                 <Text type="supporting" color="accent">
                   {m.memo}
-                </Text>
-              )}
-              {m.emergency_contact && (
-                <Text type="supporting">
-                  {`비상 연락처 ${[m.emergency_relation, fmtPhone(m.emergency_contact)].filter(Boolean).join(' ')}`}
                 </Text>
               )}
               {isPending &&

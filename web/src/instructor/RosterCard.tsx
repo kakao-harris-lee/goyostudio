@@ -64,10 +64,12 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
   const target = roster.classes.find((c) => c.id === adding);
 
   return (
-    <Card>
+    <Card id="care-roster">
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="center">
-          <Heading level={2}>{isToday ? '오늘 수업' : '지난 수업'}</Heading>
+          <Heading level={2} tabIndex={-1}>
+            {isToday ? '오늘 수업' : '지난 수업'}
+          </Heading>
           <HStack gap={1} align="center">
             <IconButton
               label="이전 날"

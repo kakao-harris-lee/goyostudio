@@ -20,6 +20,7 @@ import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { LegalLinks } from '../shared/LegalLinks';
 import { AboutSettings } from './AboutSettings';
+import { DetailTip } from './DetailTip';
 import { shownValue } from './flow';
 import { QrCode, QrPoster } from './QrPoster';
 import { productSummary, STUDIO_STEPS } from './settingsFlow';
@@ -50,23 +51,17 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
       <AboutSettings dashboard={dashboard} visit={visit} onEdit={(key) => wizard.open(`settingsEdit:${key}`)} />
       <Card variant="muted">
         <HStack gap={2} justify="between" align="center" wrap="wrap">
-          <VStack gap={1}>
+          <DetailTip label="처음부터 다시 설정" lines={['기본 정보·송금 계좌·안내 기준을 차례로 점검해요.']}>
             <Text weight="bold" color="accent">
               처음부터 다시 설정
             </Text>
-            <Text type="supporting" color="secondary">
-              기본 정보·송금 계좌·안내 기준을 차례로 점검해요.
-            </Text>
-          </VStack>
+          </DetailTip>
           <Button label="다시 설정하기" variant="primary" onClick={() => wizard.open('settings')} />
         </HStack>
       </Card>
       <Card>
         <VStack gap={2}>
           <Text weight="bold">스튜디오 정보 · 송금 연결 · 규칙</Text>
-          <Text type="supporting" color="secondary">
-            항목을 누르면 그 항목만 고칠 수 있어요.
-          </Text>
           <List hasDividers>
             <SummaryRow label="스튜디오 코드" value={studio.code} />
             {STUDIO_STEPS.map((s) => (
@@ -82,10 +77,9 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
       </Card>
       <Card>
         <VStack gap={2}>
-          <Text weight="bold">수강권과 가격</Text>
-          <Text type="supporting" color="secondary">
-            항목을 누르면 고칠 수 있어요. 숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.
-          </Text>
+          <DetailTip label="수강권과 가격" lines={['숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.']}>
+            <Text weight="bold">수강권과 가격</Text>
+          </DetailTip>
           <List hasDividers>
             {products.map((p) => (
               <ListItem
@@ -110,14 +104,9 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
       </Card>
       <Card variant="muted">
         <HStack gap={2} justify="between" align="center" wrap="wrap">
-          <VStack gap={1}>
-            <Text weight="bold" color="accent">
-              안내 문구
-            </Text>
-            <Text type="supporting" color="secondary">
-              안내 문구는 [메시지] 탭에서 관리해요.
-            </Text>
-          </VStack>
+          <Text weight="bold" color="accent">
+            안내 문구
+          </Text>
           <Button label="메시지 탭 열기" variant="primary" onClick={() => onTab('message')} />
         </HStack>
       </Card>
@@ -151,17 +140,16 @@ function CheckinQr({ dashboard }: { dashboard: Dashboard }) {
   return (
     <Card variant="muted">
       <VStack gap={2}>
-        <Text weight="bold" color="accent">
-          입구 QR 출석 링크
-        </Text>
+        <DetailTip label="입구 QR 출석 링크" lines={[link]}>
+          <Text weight="bold" color="accent">
+            입구 QR 출석 링크
+          </Text>
+        </DetailTip>
         <VStack hAlign="center">
           <VStack width="calc(var(--spacing-12) * 4)">
             <QrCode link={link} label="QR 출석" />
           </VStack>
         </VStack>
-        <Text type="supporting" color="secondary" wordBreak="break-all">
-          {link}
-        </Text>
         <HStack gap={2} wrap="wrap">
           <Button label="크게 보기" variant="primary" onClick={() => openPoster(false)} />
           <Button label="인쇄" onClick={() => openPoster(true)} />

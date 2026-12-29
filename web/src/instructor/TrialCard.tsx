@@ -13,6 +13,7 @@ import { readRoute } from '../lib/route';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardTrial } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { DetailTip } from './DetailTip';
 import type { Notice } from './NoticeBanner';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
@@ -83,6 +84,7 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
   const [rejectReason, setRejectReason] = useState<string>();
   const [confirming, setConfirming] = useState(false);
 
+  const isOtherDepositor = !!t.depositor_name && t.depositor_name !== t.name;
   const ended = ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(t.status);
   const preview = renderTpl(
     dashboard,
@@ -138,14 +140,13 @@ export function TrialCard({ dashboard, trial: t, reload, onNotice, onConvert }: 
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="start">
           <VStack gap={1}>
-            <Text weight="bold">{`체험 · ${t.name}`}</Text>
-            <Text type="supporting" color="secondary" hasTabularNumbers>
-              {fmtPhone(t.phone)}
-            </Text>
+            <DetailTip
+              label={t.name}
+              lines={[fmtPhone(t.phone), !!t.depositor_name && !isOtherDepositor && `입금자 ${t.depositor_name}`]}>
+              <Text weight="bold">{t.name}</Text>
+            </DetailTip>
             <Text type="supporting">{`${dateText(t.target_date)} ${t.start_time} ${t.class_title} · ${won(t.price)}`}</Text>
-            {t.depositor_name && (
-              <Text type="supporting" color="secondary">{`입금자명: ${t.depositor_name}`}</Text>
-            )}
+            {isOtherDepositor && <Text type="supporting">{`입금자 ${t.depositor_name}`}</Text>}
             {t.memo && (
               <Text type="supporting" color="accent">
                 {t.memo}

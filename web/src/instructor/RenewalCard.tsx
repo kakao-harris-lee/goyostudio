@@ -1,4 +1,3 @@
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
@@ -16,9 +15,11 @@ import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardRenewal, Member } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { errorStatus } from '../student/formParts';
+import { DetailTip } from './DetailTip';
 import type { Notice } from './NoticeBanner';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
+import { useLeave } from './useLeave';
 
 const CUSTOM = '직접 입력';
 const REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아요', '수강권을 다시 골라 주세요', CUSTOM];
@@ -33,24 +34,27 @@ type Props = {
 export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) {
   const { notify, showError } = useInstructorToast();
   const attempt = useAction();
+  const { ref, leave } = useLeave(reload);
   const { code } = dashboard.studio;
   const [approving, runApprove] = useBusy(`renewal-approve:${code}:${r.id}`);
   const [rejecting, runReject] = useBusy(`renewal-reject:${code}:${r.id}`);
   const [refunding, runRefund] = useBusy(`renewal-refund:${code}:${r.id}`);
   const [form, setForm] = useState<{ reason: string; note: string; refund: boolean; error: string }>();
   const pay = PAY_LABELS[r.payment_method] || r.payment_method;
+  const depositor = `입금자 ${r.depositor_name || r.member_name}`;
+  const isOtherDepositor = !!r.depositor_name && r.depositor_name !== r.member_name;
 
   if (r.status === 'REJECTED') {
     return (
-      <Card variant="yellow">
+      <Card ref={ref} variant="yellow">
         <VStack gap={2}>
           <HStack gap={2} justify="between" align="start">
             <VStack gap={1}>
-              <Text weight="bold">{`재등록 반려 · ${r.member_name}`}</Text>
-              <Text type="supporting">{`${r.pass_title} · ${won(r.amount)} · ${pay}`}</Text>
-              <Text type="supporting" color="secondary">
-                {`입금자: ${r.depositor_name || r.member_name} · 사유: ${r.decision_note}`}
-              </Text>
+              <DetailTip label={r.member_name} lines={[r.pass_title, pay, !isOtherDepositor && depositor]}>
+                <Text weight="bold">{r.member_name}</Text>
+              </DetailTip>
+              <Text type="supporting">{`${won(r.amount)} · 반려 사유: ${r.decision_note}`}</Text>
+              {isOtherDepositor && <Text type="supporting">{depositor}</Text>}
             </VStack>
             <Token label="환불 필요" color="red" />
           </HStack>
@@ -64,7 +68,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
                   await attempt(async () => {
                     await api(`/api/renewals/${r.id}/refunded`, { method: 'POST' });
                     notify('환불 완료로 처리했어요.');
-                    await reload();
+                    await leave();
                   });
                 })
               }>
@@ -91,7 +95,7 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
           }),
         });
         notify(`${r.member_name}님 연장을 승인했어요.`);
-        await reload();
+        await leave();
       });
     });
 
@@ -125,24 +129,31 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
   const approveLabel = `${r.payment_method === 'CARD' ? '결제' : '입금'} 확인 · 연장 승인`;
   const isCashOver = (r.payment_method === 'TRANSFER' || r.payment_method === 'CASH') && r.amount >= 100000;
   return (
-    <Card variant="muted">
+    <Card ref={ref} variant="muted">
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="start">
           <VStack gap={1}>
-            <Text weight="bold" color="accent">{`재등록 요청 · ${r.member_name}`}</Text>
-            <Text type="supporting">{`${r.pass_title} (+${r.add_days}일) · ${won(r.amount)} · ${pay}`}</Text>
-            <Text type="supporting" color="secondary">
-              {`입금자: ${r.depositor_name || r.member_name} · ${timeText(r.requested_at)}`}
-            </Text>
+            <DetailTip
+              label={r.member_name}
+              lines={[
+                `+${r.add_days}일`,
+                pay,
+                !isOtherDepositor && depositor,
+                `${timeText(r.requested_at)} 요청`,
+                isCashOver && '승인하고 5일 안에 현금영수증을 발급해 주세요.',
+              ]}>
+              <Text weight="bold" color="accent">
+                {r.member_name}
+              </Text>
+            </DetailTip>
+            <Text type="supporting">{`${r.pass_title} · ${won(r.amount)}`}</Text>
+            {isOtherDepositor && <Text type="supporting">{depositor}</Text>}
           </VStack>
-          <Token label="확인 대기" color="yellow" />
+          <VStack gap={1} align="end">
+            <Token label="확인 대기" color="yellow" />
+            {isCashOver && <Token label="현금영수증 대상" color="blue" />}
+          </VStack>
         </HStack>
-        {isCashOver && (
-          <Banner
-            status="warning"
-            title={`10만 원 이상 ${pay} 결제예요. 승인하고 5일 안에 현금영수증을 발급해 주세요.`}
-          />
-        )}
         {form ? (
           <VStack gap={2}>
             <Text type="supporting" color="secondary">
