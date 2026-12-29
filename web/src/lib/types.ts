@@ -32,6 +32,7 @@ export type Member = {
     remain: number | null;
     remain_text: string;
     end_date: string;
+    days_left?: number;
     carry_until?: string;
     paused_at?: string;
   };

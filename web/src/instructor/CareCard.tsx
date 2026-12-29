@@ -31,6 +31,10 @@ export function CareCard({ dashboard, member: m, tone, reload, onExtend }: Props
     status_label: m.status.label,
     remain: m.status.remain_text,
   });
+  // 기간은 넉넉한데 횟수가 적어 오른 회원은 「만료 임박 (D-20)」으로는 이유를 알 수 없다
+  const isLowCount = m.status.state === 'EXPIRING' && m.status.days_left! > dashboard.studio.remind_days;
+  // 배지가 길면 좁은 폭에서 카드가 두 줄이 된다. 만료 뒤의 잔여 횟수는 ⓘ에 있다
+  const badge = isLowCount ? `잔여 ${m.status.remain_text}` : m.status.label.replace(/ \(잔여.*\)$/, '');
   const contact = (channel: 'SMS' | 'SHARE' | 'COPY') =>
     run(async () => {
       // 공유 창을 닫아도 연락 기록은 남았으므로 결과와 상관없이 다시 읽는다
@@ -67,8 +71,7 @@ export function CareCard({ dashboard, member: m, tone, reload, onExtend }: Props
                 오늘 안내함
               </Text>
             )}
-            {/* 잔여 횟수는 ⓘ에 있다. 배지까지 길면 좁은 폭에서 카드가 두 줄이 된다 */}
-            <Token label={m.status.label.replace(/ \(잔여.*\)$/, '')} color={m.status.state === 'OVERDUE' ? 'red' : 'yellow'} />
+            <Token label={badge} color={m.status.state === 'OVERDUE' ? 'red' : 'yellow'} />
           </HStack>
         </HStack>
         {open && <MessageBox message={message} />}
