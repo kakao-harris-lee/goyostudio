@@ -164,6 +164,7 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
   const [holdBusy, runHold] = useBusy(`hold:${key}`);
   const [restoreBusy, runRestore] = useBusy(`restore:${key}`);
   const [deleteBusy, runDelete] = useBusy(`member-delete:${key}`);
+  const busy = holdBusy || restoreBusy || deleteBusy;
   const [confirming, setConfirming] = useState<'restore' | 'delete'>();
   const isPending = m.status.state === 'PENDING';
   const isCancelled = m.status.state === 'CANCELLED';
@@ -215,20 +216,38 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
     <>
       <ListItem
         label={
-          <HStack gap={2} justify="between" align="start" wrap="wrap">
-            <DetailTip
-              label={m.name}
-              lines={[
-                fmtPhone(m.phone),
-                !isPending && m.pass?.title,
-                m.status.paused_at && `홀딩 시작 ${dateText(m.status.paused_at)}`,
-                m.last_renewal &&
-                  `최근 재등록 ${dateText(m.last_renewal.confirmed_at ?? '')} (${m.last_renewal.pass_title})`,
-                m.emergency_contact &&
-                  `비상 연락처 ${[m.emergency_relation, fmtPhone(m.emergency_contact)].filter(Boolean).join(' ')}`,
-              ]}>
-              <Text weight="bold">{`${m.name} (${m.phone_last4})`}</Text>
-            </DetailTip>
+          <HStack gap={2} justify="between" align="center" wrap="wrap">
+            <HStack gap={1} align="center">
+              <DetailTip
+                label={m.name}
+                lines={[
+                  fmtPhone(m.phone),
+                  !isPending && m.pass?.title,
+                  m.status.paused_at && `홀딩 시작 ${dateText(m.status.paused_at)}`,
+                  m.last_renewal &&
+                    `최근 재등록 ${dateText(m.last_renewal.confirmed_at ?? '')} (${m.last_renewal.pass_title})`,
+                  m.emergency_contact &&
+                    `비상 연락처 ${[m.emergency_relation, fmtPhone(m.emergency_contact)].filter(Boolean).join(' ')}`,
+                ]}>
+                <Text weight="bold">{`${m.name} (${m.phone_last4})`}</Text>
+              </DetailTip>
+              <MoreMenu
+                label={`${m.name} 메뉴`}
+                size="sm"
+                isDisabled={busy}
+                icon={busy ? <Spinner size="sm" /> : undefined}
+                items={[
+                  ...(isCancelled ? [{ label: '수강권 복원', onClick: () => setConfirming('restore') }] : []),
+                  ...(isPending ? [] : [{ label: '수강권 연장', onClick: () => onPass('EXTEND') }]),
+                  ...(isPending || isCancelled ? [] : [{ label: paused ? '홀딩 해제' : '홀딩', onClick: toggleHold }]),
+                  { label: '메시지 보내기', onClick: onMessage },
+                  { type: 'divider' },
+                  { label: '정보 수정', onClick: onEdit },
+                  ...(isPending || isCancelled ? [] : [{ label: '수강권 취소', onClick: onCancel }]),
+                  { label: '회원 삭제', onClick: () => setConfirming('delete') },
+                ]}
+              />
+            </HStack>
             {m.status.dormant ? <Token label="휴면" color="gray" /> : <PassStatusToken status={m.status} />}
           </HStack>
         }
@@ -256,52 +275,13 @@ function MemberRow({ dashboard, member: m, reload, onPass, onCancel, onEdit, onM
                   )
                 ))}
             </VStack>
-            <HStack gap={1} wrap="wrap">
-              {/* 복원 뒤 「연장」이 「복원」의 DOM 버튼을 이어받아야 포커스가 남는다 */}
-              {isPending ? (
+            {isPending && (
+              <HStack>
                 <Button label={`${m.name} 승인`} variant="primary" onClick={() => onPass('REGISTER')}>
                   승인
                 </Button>
-              ) : isCancelled ? (
-                <>
-                  <Button
-                    label={`${m.name} 복원`}
-                    variant="primary"
-                    isLoading={restoreBusy}
-                    onClick={() => setConfirming('restore')}>
-                    복원
-                  </Button>
-                  <Button label={`${m.name} 연장`} onClick={() => onPass('EXTEND')}>
-                    연장
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button label={`${m.name} 연장`} onClick={() => onPass('EXTEND')}>
-                    연장
-                  </Button>
-                  <Button label={`${m.name} ${paused ? '홀딩 해제' : '홀딩'}`} isLoading={holdBusy} onClick={toggleHold}>
-                    {paused ? '홀딩 해제' : '홀딩'}
-                  </Button>
-                </>
-              )}
-              {/* 좁은 폭에서 더보기만 다음 줄에 남지 않게 메시지와 함께 넘긴다 */}
-              <HStack gap={1}>
-                <Button label={`${m.name} 메시지`} variant="ghost" onClick={onMessage}>
-                  메시지
-                </Button>
-                <MoreMenu
-                  label={`${m.name} 더보기`}
-                  isDisabled={deleteBusy}
-                  icon={deleteBusy ? <Spinner size="sm" /> : undefined}
-                  items={[
-                    { label: '수정', onClick: onEdit },
-                    ...(isPending || isCancelled ? [] : [{ label: '수강권 취소', onClick: onCancel }]),
-                    { label: '삭제', onClick: () => setConfirming('delete') },
-                  ]}
-                />
               </HStack>
-            </HStack>
+            )}
           </VStack>
         }
       />
