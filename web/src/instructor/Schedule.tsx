@@ -23,6 +23,7 @@ import { renderTpl, studioLink } from '../lib/templates';
 import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useClassWizard } from './ClassWizard';
+import { DetailTip } from './DetailTip';
 import { QrPoster } from './QrPoster';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
@@ -145,10 +146,9 @@ function TrialShare({ studio, onQr }: { studio: Dashboard['studio']; onQr: () =>
   return (
     <Card variant="muted">
       <VStack gap={2}>
-        <Text weight="bold">1회 체험 신청 링크 공유</Text>
-        <Text type="supporting" color="secondary">
-          인스타 프로필·네이버 플레이스·카톡에 그대로 걸어 두세요.
-        </Text>
+        <DetailTip label="1회 체험 신청 링크 공유" lines={['인스타 프로필·네이버 플레이스·카톡에 그대로 걸어 두세요.']}>
+          <Text weight="bold">1회 체험 신청 링크 공유</Text>
+        </DetailTip>
         <HStack gap={2} wrap="wrap">
           <Button label="공유" onClick={() => send('SHARE', message)} />
           <Button label="문자" onClick={() => send('SMS', message)} />
@@ -222,10 +222,9 @@ function StudioClosed({ dashboard, reload }: { dashboard: Dashboard; reload: () 
   return (
     <Card>
       <VStack gap={2}>
-        <Text weight="bold">스튜디오 휴무일</Text>
-        <Text type="supporting" color="secondary">
-          이 날은 모든 수업이 쉬어요.
-        </Text>
+        <DetailTip label="스튜디오 휴무일" lines={['이 날은 모든 수업이 쉬어요.']}>
+          <Text weight="bold">스튜디오 휴무일</Text>
+        </DetailTip>
         <DateAdder
           label="휴무일"
           button="휴무 추가"
@@ -294,12 +293,20 @@ function ClassCard({ dashboard, row: c, reload, onEdit }: CardProps) {
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="start">
           <VStack gap={1}>
-            <Text weight="bold">{`${c.start_time} ${c.title}`}</Text>
+            <DetailTip
+              label={`${c.start_time} ${c.title}`}
+              lines={[
+                `${c.duration_min}분`,
+                !!c.allow_trial && `체험 자리 ${c.capacity}명`,
+                !!c.allow_trial && `체험비 ${won(c.trial_price)}`,
+              ]}>
+              <Text weight="bold">{`${c.start_time} ${c.title}`}</Text>
+            </DetailTip>
             <Text type="supporting" color="secondary">
-              {`${c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)} · ${c.duration_min}분${c.allow_trial ? ` · 체험 자리 ${c.capacity}명 · 체험비 ${won(c.trial_price)}` : ''}`}
+              {c.one_off_date ? oneOffText(c.one_off_date) : wdText(c.weekdays)}
             </Text>
           </VStack>
-          <Token label={c.is_active ? '운영 중' : '중지'} color={c.is_active ? 'green' : 'gray'} />
+          {!c.is_active && <Token label="중지" color="gray" />}
         </HStack>
         <HStack gap={2} wrap="wrap">
           <Button

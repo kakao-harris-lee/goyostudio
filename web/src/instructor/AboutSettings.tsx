@@ -14,6 +14,7 @@ import { navigate, readRoute } from '../lib/route';
 import { studioLink } from '../lib/templates';
 import type { About, Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { DetailTip } from './DetailTip';
 import { shownValue } from './flow';
 import { QrPoster } from './QrPoster';
 import { INTRO_STEPS } from './settingsFlow';
@@ -87,12 +88,11 @@ export function AboutSettings({ dashboard, visit, onEdit }: Props) {
     <>
       <Card variant="muted">
         <VStack gap={2}>
-          <Text weight="bold" color="accent">
-            소개 페이지 링크
-          </Text>
-          <Text type="supporting" color="secondary" wordBreak="break-all">
-            {link}
-          </Text>
+          <DetailTip label="소개 페이지 링크" lines={[link]}>
+            <Text weight="bold" color="accent">
+              소개 페이지 링크
+            </Text>
+          </DetailTip>
           <HStack gap={2} wrap="wrap">
             <Button label="QR 보기" variant="primary" onClick={() => setShowQr(true)} />
             <Button label="미리보기" onClick={() => navigate({ mode: 'about' })} />
@@ -104,9 +104,11 @@ export function AboutSettings({ dashboard, visit, onEdit }: Props) {
       <Card>
         <VStack gap={2}>
           <Text weight="bold">소개 페이지</Text>
-          <Text type="supporting" color="secondary">
-            {`${empty ? '아직 소개글이 없어요. ' : ''}항목을 누르면 그 항목만 고칠 수 있어요.`}
-          </Text>
+          {empty && (
+            <Text type="supporting" color="secondary">
+              아직 소개글이 없어요.
+            </Text>
+          )}
           <List hasDividers>
             {items.map((s) => (
               <SummaryRow

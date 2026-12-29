@@ -85,23 +85,24 @@ web/
 
 옮기면서 바뀌면 안 되는 동작이다. 화면마다 리뷰에서 확인한다.
 
-1. **주소:** `mode` 값 `qr|trial|register|about|pass|admin`, 모르는 값은 `qr`. `tab` 값 `care|schedule|members|message|history|settings`. `studio`가 없으면 마지막 스튜디오로, 그것도 없으면 홈. `/terms`·`/privacy`·`/support`(이용약관·개인정보 처리방침·문의)는 스튜디오 코드 없이 열리고 앱의 화면 전환 밖에서 그린다. 대문자나 끝 슬래시가 붙은 주소는 `/terms`·`/privacy`·`/support`로 301. 화면 안의 약관 링크는 새 탭으로 연다.
+1. **주소:** `mode` 값 `qr|trial|register|about|pass|admin`, 모르는 값은 `qr`. `tab` 값 `care|schedule|members|message|history|settings`. `studio`가 없으면 홈(로그인한 운영자가 직접 열면 관리 화면). `/terms`·`/privacy`·`/support`(이용약관·개인정보 처리방침·문의)는 스튜디오 코드 없이 열리고 앱의 화면 전환 밖에서 그린다. 대문자나 끝 슬래시가 붙은 주소는 `/terms`·`/privacy`·`/support`로 301. 화면 안의 약관 링크는 새 탭으로 연다.
 2. **요청:** 스튜디오가 정해지면 모든 API 요청에 `X-Studio-Code`를 붙인다. `401 AUTH_REQUIRED`면 로그인 화면으로 간다. 400은 해당 입력 아래에, 그 밖의 오류는 토스트로 보인다.
-3. **저장 키:** `goyo_last_studio`, `goyo_recent_studios`, `goyo_trial:<코드>`, `goyo_register:<코드>`, `goyo_last_member:<코드>`, `goyo_qr_opened:<코드>`. 이름과 값의 모양을 바꾸지 않는다. 소셜 계정 연결 중에는 `sessionStorage`에 `goyo_social_linking`(제공자 이름)을 잠깐 둔다. 이미 방문한 수강생의 상태가 이어져야 한다.
+3. **저장 키:** `goyo_recent_studios`, `goyo_trial:<코드>`, `goyo_register:<코드>`, `goyo_last_member:<코드>`, `goyo_qr_opened:<코드>`. 이름과 값의 모양을 바꾸지 않는다. 소셜 계정 연결 중에는 `sessionStorage`에 `goyo_social_linking`(제공자 이름)을 잠깐 둔다. 이미 방문한 수강생의 상태가 이어져야 한다.
 4. **데모:** `goyo-jeju`는 강사 인증 없이 들어가고, 배너를 띄우고, 출석 요청에 `debug_time`을 붙일 수 있다.
 5. **입력 검사:** 위저드 단계마다 있던 검사(이메일, 스튜디오 코드, 휴대폰 번호, 숫자 범위)를 그대로 옮긴다. 서버 검사가 기준이고 프런트 검사는 그보다 느슨해지지 않는다.
 6. **중복 방지:** 승인·출석·환불 같은 버튼은 응답이 올 때까지 다시 눌리지 않는다.
 7. **밖으로 나가는 링크:** `sms:`, `tel:`, `supertoss://send`, 카카오페이 주소, Web Share, 클립보드 복사, 인쇄(`window.print()`).
 8. **사진:** 올리기 전에 브라우저에서 줄인다(긴 변 1280px JPEG). 서버 본문 제한은 2MB다.
 9. **이스케이프:** 지금은 `esc()`가 한다. React에서는 JSX가 하므로 `dangerouslySetInnerHTML`을 쓰지 않는다. QR SVG만 예외이고, 그 입력은 우리가 만든 링크뿐이다.
+10. **부가 정보 숨기기:** 운영자 화면의 부가 정보와 설명은 이름이나 제목 옆 ⓘ(`web/src/instructor/DetailTip.tsx`)에 둔다. 버튼을 누르기 전에 봐야 하는 금액, 회원과 다른 입금자명, 기한, 상태, 통증·주의 메모, 되돌리기 어려운 결과는 숨기지 않는다.
 
-옛 키 정리: 옛 `init()`은 스튜디오 코드 없는 키(`goyo_last_member`, `goyo_trial`)를 지웠다. 멀티 스튜디오(v4.1) 이전 형식의 키이고 이름과 전화 뒤 4자리가 남아 있을 수 있어, 새 앱도 시작할 때 이 두 키를 지운다(`web/src/main.tsx`). 이 두 키는 지금 `…:<코드>` 형식으로만 쓴다(`goyo_last_studio`, `goyo_recent_studios`는 원래 코드가 붙지 않으며 지우지 않는다).
+옛 키 정리: 옛 `init()`은 스튜디오 코드 없는 키(`goyo_last_member`, `goyo_trial`)를 지웠다. 멀티 스튜디오(v4.1) 이전 형식의 키이고 이름과 전화 뒤 4자리가 남아 있을 수 있어, 새 앱도 시작할 때 이 두 키를 지운다(`web/src/main.tsx`). 이 두 키는 지금 `…:<코드>` 형식으로만 쓴다(`goyo_recent_studios`는 원래 코드가 붙지 않으며 지우지 않는다). 홈이 운영자의 입구가 되면서(2026-12-29) 마지막 스튜디오로 가는 자동 이동을 없앴고, 쓰지 않는 `goyo_last_studio`도 함께 지운다.
 
 ## 4. 화면 대응
 
 | 옮기기 전 (`frontend/app.js`) | 새 화면 | 주로 쓰는 Astryx 부품 |
 |---|---|---|
-| `renderHomeView` | 홈: 스튜디오 찾기 | `TextInput`, `List`/`Item`, `Button`, `EmptyState` |
+| `renderHomeView` | 홈: 운영자의 입구(개설·로그인·데모), 수강생용 스튜디오 찾기 대화상자 | `Button`, `List`/`Item`, `Dialog`, `TextInput` |
 | `renderLoginView` | 강사 로그인 | `FormLayout`, `TextInput`, `Button` |
 | `renderQrView` | 출석 | 숫자 키패드(`Button` 격자), `SelectableCard`, `Banner` |
 | `renderPassView`, `renderRenewalSection` | 내 수강권, 재등록 | `Card`, `ProgressBar`, `Token`, `RadioList` |
@@ -145,7 +146,6 @@ M0의 틀에는 아직 없고, 해당 화면을 만드는 단계에서 넣는다
 |---|---|
 | M2 | 스튜디오를 고를 때 소개글이 없으면 출석 화면으로 보내는 분기 |
 | M2 | 데모 배너 |
-| M2 | 뒤로 가기로 홈에 돌아왔을 때 `goyo_last_studio`를 지울지 정하기(지금은 남아서 새로고침하면 그 스튜디오가 다시 열린다) |
 | M2 | 스튜디오 조회에 실패했을 때 방문 기록에 홈이 두 번 쌓이는 것 |
 | M3 | 401 `AUTH_REQUIRED`를 받으면 로그인 화면으로 이동 |
 | M3 | 홈의 "스튜디오 만들기", "강사 로그인" |

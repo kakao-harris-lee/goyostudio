@@ -193,7 +193,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 `jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
-- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
+- 첫 화면(운영자의 입구: 개설·로그인·데모, 로그인한 운영자는 관리 화면으로): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
 - 수강생 QR 출석: `http://localhost:8000/<스튜디오 코드>/`
 - **1회 체험 신청:** `http://localhost:8000/<스튜디오 코드>/trial`
 - 신규 회원 등록 카드: `http://localhost:8000/<스튜디오 코드>/register`
@@ -327,7 +327,7 @@ cd backend && python smoke.py
 
 | 영역 | Method & Path | 설명 |
 | :--- | :--- | :--- |
-| 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
+| 스튜디오·인증 | `POST /api/studios`, `GET /api/studios/search?q=`, `GET /api/public/studio`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/session`(세션의 스튜디오 코드·이름, 로그인하지 않았으면 `null`), `POST /api/auth/password`, `POST /api/public/report` | 개설·검색·수강생용 공개 정보·로그인(세션 쿠키)·비밀번호 변경·스튜디오 신고 |
 | 소셜 로그인 | `GET /api/auth/social`, `GET /api/auth/social/<provider>/start?intent=login\|link`, `GET /api/auth/social/<provider>/callback`, `POST /api/auth/social/<provider>/link`, `DELETE /api/auth/social/<provider>`, `GET/DELETE /api/auth/social/pending` | `provider`는 `kakao`·`naver`·`google`. 연결(`link`, 본문 `password`)·끊기는 강사 전용(데모 403)이고 연결 허가와 개설 대기 신원은 10분입니다. 제공자의 고유 ID로만 로그인시키며 이메일로 연결하지 않습니다. `POST /api/studios`에 `"social": true`를 보내면 대기 신원을 새 스튜디오에 연결합니다(비밀번호는 필수). `social`은 불리언만 받고(아니면 400), 대기 신원이 만료됐으면 400 `SOCIAL_EXPIRED`, 그 계정이 다른 스튜디오에 연결돼 있으면 409 `SOCIAL_TAKEN`입니다. 진행 중인 흐름은 브라우저마다 하나라 나중에 시작한 것만 이어집니다. 비밀번호를 바꾸거나 재설정하면 연결이 모두 끊깁니다. `callback`은 `?social=linked\|taken\|signup\|cancelled\|failed`가 붙은 화면이나 강사 화면으로 넘깁니다 |
 | 기본/설정 | `GET/POST /api/studio`, `GET /api/dashboard`, `POST /api/reset` | 스튜디오 설정(`phone_public` 연락처 공개, `hold_guide` 홀딩 규칙 300자 포함, 입력 규칙은 아래)·온보딩·대시보드 집계(강사 전용), 데모 초기화(데모 한정) |
 | 출석 | `POST /api/checkin`, `POST /api/attendance/<id>/class`, `POST /api/attendance/<id>/makeup`, `GET /api/attendance/roster?date=`, `POST /api/attendance/manual`, `DELETE /api/attendance/<id>`, `GET /api/history?month=&kind=`(`kind`는 `attendance`(기본)·`payments`·`trials`·`contacts`·`cancellations`이고 나머지는 `{month, kind, items}`로 주며 모르는 값은 400, 체험 줄에는 연락처·메모·입금자명·거절 사유를 싣지 않음) | 슬롯 매칭(±30분)·중복 방지·수업 변경·월별 기록. 이미 인정한 출석의 보강 인정은 409. 출석은 `member_id`+`phone_last4`가 맞을 때만 받고(`member_id` 없으면 400, 불일치 404), 같은 뒤 4자리 회원은 `/api/pass/lookup` 후보에서 고릅니다(출석 화면은 `include_trials: true`로 불러 오늘 확정된 체험자도 `kind: "trial"` 후보로 받고, 그 후보는 `POST /api/checkin/trial`(`trial_id`+`phone_last4`)로 출석합니다. 오늘 날짜의 `CONFIRMED` 신청만 `ATTENDED`로 바뀌고 이미 출석했으면 200, 확정 전이면 409, 그 밖은 404이며 회원 수강권·출석 기록은 건드리지 않습니다). 수업별 명단·강사 수동 출석·출석 취소(강사 로그인, 오늘 포함 최근 7일만, 취소하면 차감 복원) |

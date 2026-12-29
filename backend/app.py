@@ -283,7 +283,7 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
-LEGAL_VERSION = "2026-12-26-1"
+LEGAL_VERSION = "2026-12-29-1"
 HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
 LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침", "support": "문의"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
@@ -298,7 +298,7 @@ STUDIO_CODE_RE = re.compile(r"^[a-z0-9-]{3,30}$")
 RESERVED_CODES = {"admin", "api", "demo", "goyo-jeju", "login", "logout", "auth", "public", "static", "studio", "studios", "root",
                   "assets", "about", "trial", "register", "pass", "qr", "terms", "privacy", "manifest", "www", "help", "support", "new"}
 SITE_NAME = "고요 스튜디오"
-SITE_DESCRIPTION = "요가·필라테스 스튜디오의 출석, 수업, 수강권을 휴대폰으로 확인해요."
+SITE_DESCRIPTION = "요가·필라테스 1인 스튜디오의 출석, 수업, 수강권을 한곳에서 관리해요. 수강생은 앱 설치 없이 QR로 출석해요."
 OG_DESCRIPTION_MAX = 100
 PAGE_META = {
     "qr": ("출석 체크", "QR로 출석하고 남은 횟수와 만료일을 확인해요."),
@@ -1391,6 +1391,14 @@ def auth_password():
 def session_studio(conn):
     studio = conn.execute("SELECT * FROM studios WHERE id=?", (session.get("studio_id"),)).fetchone()
     return studio if studio and is_logged_in(studio) else None
+
+
+@app.route("/api/auth/session")
+def auth_session():
+    conn = get_conn()
+    studio = session_studio(conn)
+    conn.close()
+    return jsonify({"studio": {"code": studio["code"], "name": studio["name"]} if studio else None})
 
 
 def social_link_owner(conn, provider, uid):

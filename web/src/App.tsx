@@ -3,8 +3,9 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { api, ApiError, onAuthRequired } from './lib/api';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Home } from './Home';
+import { api, onAuthRequired } from './lib/api';
 import {
   leaveFailedStudio,
   navigate,
@@ -15,13 +16,12 @@ import {
   useRoute,
 } from './lib/route';
 import type { PendingSocial } from './lib/social';
-import { LAST_STUDIO_KEY, RECENT_STUDIOS_KEY, recentStudios, storeSet } from './lib/storage';
+import { RECENT_STUDIOS_KEY, recentStudios, storeSet } from './lib/storage';
 import type { DashboardStudio, Product, Studio } from './lib/types';
 import { useErrorToast } from './lib/useErrorToast';
 import { BrandButton } from './shared/BrandButton';
 import { insecureBanner } from './shared/InsecureBanner';
 import { lazyScreen, LoadBoundary, loading } from './shared/LoadBoundary';
-import { Home } from './student/Home';
 import { StudentFrame } from './student/StudentFrame';
 import { StudentScreens } from './student/StudentScreens';
 
@@ -32,7 +32,7 @@ const CreateStudio = lazyScreen(() => import('./instructor/CreateStudio').then((
 const SITE_NAME = '고요 스튜디오';
 const PAGE_TITLES: Record<string, string> = { qr: '출석 체크', trial: '체험 신청', register: '수강 등록', about: '소개', pass: '내 수강권' };
 
-export function App() {
+export function App({ directVisit }: { directVisit: boolean }) {
   const { mode, studio: code, tab } = useRoute();
   const showError = useErrorToast();
   const [loaded, setLoaded] = useState<{ studio: Studio; products: Product[]; isInstructor: boolean } | null>(null);
@@ -101,13 +101,12 @@ export function App() {
         );
         if (stale) return;
         const { name } = found;
-        storeSet(LAST_STUDIO_KEY, code);
         storeSet(RECENT_STUDIOS_KEY, [{ code, name }, ...recentStudios().filter((r) => r.code !== code)].slice(0, 5));
         setLoaded({ studio: found, products, isInstructor });
       } catch (e) {
         if (stale) return;
         showError((e as Error).message, 'studio-load');
-        leaveFailedStudio(e instanceof ApiError && e.status === 404);
+        leaveFailedStudio();
       }
     })();
     return () => {
@@ -132,6 +131,13 @@ export function App() {
       setCheckingAuth(false);
     };
   }, [mode, code]); // current가 바뀔 때는 방금 확인한 값이라 다시 묻지 않는다
+
+  const isDirectVisit = useRef(directVisit);
+  const takeDirectVisit = useCallback(() => {
+    const direct = isDirectVisit.current;
+    isDirectVisit.current = false;
+    return direct;
+  }, []);
 
   const enterAsInstructor = (next: Studio) => {
     setInstructor(next.code, true);
@@ -160,7 +166,13 @@ export function App() {
       <>
         {createWizard}
         <StudentFrame mode={mode}>
-          {loginOpened ? login : <Home onCreate={(social) => setCreating({ social })} onLogin={openLogin} />}
+          {loginOpened ? login : (
+            <Home
+              takeDirectVisit={takeDirectVisit}
+              onCreate={(social) => setCreating({ social })}
+              onLogin={openLogin}
+            />
+          )}
         </StudentFrame>
       </>
     );
@@ -202,7 +214,6 @@ export function App() {
             onStudio={applyStudio}
             onLoggedOut={(target) => setInstructor(target, false)}
             onCreate={() => {
-              // 데모로 돌아올 수 있게 마지막 스튜디오는 지우지 않는다
               navigate({ studio: '' });
               setCreating({});
             }}

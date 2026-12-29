@@ -5,11 +5,11 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useRef, useState, type RefObject } from 'react';
@@ -63,31 +63,35 @@ export function VarChips({ textarea, hasReason, onInsert }: ChipProps) {
   );
 }
 
+const TONES = [
+  ['soft', '부드럽게'],
+  ['plain', '담백하게'],
+];
+
 export function ToneToggle({ tone, onTone }: { tone: string; onTone: (tone: string) => void }) {
   return (
-    <HStack gap={2}>
-      <ToggleButton label="부드럽게" isPressed={tone === 'soft'} onPressedChange={() => onTone('soft')} />
-      <ToggleButton label="담백하게" isPressed={tone === 'plain'} onPressedChange={() => onTone('plain')} />
-    </HStack>
+    <SegmentedControl label="말투" value={tone} onChange={onTone}>
+      {TONES.map(([value, label]) => (
+        <SegmentedControlItem key={value} value={value} label={label} />
+      ))}
+    </SegmentedControl>
   );
 }
 
 type Props = {
   dashboard: Dashboard;
   tone: string;
-  onTone: (tone: string) => void;
   reload: () => Promise<void>;
 };
 
-export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
+export function TemplateManager({ dashboard, tone, reload }: Props) {
   const [editing, setEditing] = useState<number>();
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
   const { code } = dashboard.studio;
 
   return (
     <VStack gap={3}>
-      <Heading level={2}>자주 쓰는 안내 문구</Heading>
-      <ToneToggle tone={tone} onTone={onTone} />
+      <Heading level={2}>{`자주 쓰는 안내 문구 · ${TONES.find(([value]) => value === tone)![1]}`}</Heading>
       <Grid columns={columns} gap={3} align="start">
         {dashboard.templates
           .filter((t) => t.tone === tone)

@@ -1,4 +1,3 @@
-export const LAST_STUDIO_KEY = 'goyo_last_studio';
 export const RECENT_STUDIOS_KEY = 'goyo_recent_studios';
 
 export type RecentStudio = { code: string; name: string };

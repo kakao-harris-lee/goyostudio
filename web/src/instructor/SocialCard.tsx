@@ -15,6 +15,7 @@ import {
   type SocialStatus,
 } from '../lib/social';
 import { useBusy } from '../lib/useBusy';
+import { DetailTip } from './DetailTip';
 import { patched, startProgress, type Flow, type Progress } from './flow';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
@@ -86,10 +87,9 @@ export function SocialCard({ code, status, reload }: Props) {
   return (
     <Card>
       <VStack gap={2}>
-        <Text weight="bold">소셜 로그인</Text>
-        <Text type="supporting" color="secondary">
-          연결하면 비밀번호 없이 로그인할 수 있어요.
-        </Text>
+        <DetailTip label="소셜 로그인" lines={['연결하면 비밀번호 없이 로그인할 수 있어요.']}>
+          <Text weight="bold">소셜 로그인</Text>
+        </DetailTip>
         <List hasDividers>
           {shown.map((provider) => {
             const linked = status.linked?.find((l) => l.provider === provider);

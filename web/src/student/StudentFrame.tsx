@@ -1,12 +1,14 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
+import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
 import { navigate, type Mode } from '../lib/route';
-import { BrandButton, Wordmark } from '../shared/BrandButton';
+import { Wordmark } from '../shared/BrandButton';
 import { insecureBanner } from '../shared/InsecureBanner';
+import { Logo } from '../shared/Logo';
 
 type Props = {
   hasStudio?: boolean;
@@ -26,9 +28,9 @@ export function StudentFrame({ hasStudio, studioName, mode, isInstructor, childr
         header={
           <LayoutHeader hasDivider>
             <VStack gap={2}>
-              {hasStudio ? (
+              {hasStudio && studioName ? (
                 <HStack>
-                  <BrandButton studioName={studioName} />
+                  <Button variant="ghost" icon={<Logo />} label={studioName} onClick={() => navigate({ mode: 'qr' })} />
                 </HStack>
               ) : (
                 <HStack align="center" height="var(--size-element-md)">
