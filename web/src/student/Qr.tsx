@@ -12,7 +12,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { api, ApiError } from '../lib/api';
-import { navigate, openLogin, showHome } from '../lib/route';
+import { navigate, openLogin } from '../lib/route';
 import { storeGet, storeSet, studioKey } from '../lib/storage';
 import type { Candidate, CheckinResult, ClassSelection, ClassSlot, Product, Studio, TrialCheckin } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -490,7 +490,6 @@ export function Qr({ studio, products, isInstructor, state, setState }: Props) {
           <HStack gap={2} wrap="wrap" justify="center">
             <Button label="1회 체험 신청" onClick={() => navigate({ mode: 'trial' })} />
             <Button label="등록 카드 작성" onClick={() => navigate({ mode: 'register' })} />
-            <Button label="다른 스튜디오 선택" variant="ghost" onClick={showHome} />
             <Button label="시간표 · 소개" variant="ghost" onClick={() => navigate({ mode: 'about' })} />
             <Button label="내 수강권" variant="ghost" onClick={() => navigate({ mode: 'pass' })} />
             {!isInstructor && (

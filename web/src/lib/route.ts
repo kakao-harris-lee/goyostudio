@@ -1,5 +1,4 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { LAST_STUDIO_KEY, storeSet } from './storage';
 
 const MODES = ['qr', 'trial', 'register', 'about', 'pass', 'admin'] as const;
 const ADMIN_TABS = ['care', 'schedule', 'members', 'message', 'history', 'settings'] as const;
@@ -70,24 +69,18 @@ export const openLoginToLink = (provider: string) => pushLogin(provider);
 
 export const useLoginOpened = () => useSyncExternalStore(subscribe, () => !!history.state?.login);
 
-export function showHome() {
-  storeSet(LAST_STUDIO_KEY, null);
-  navigate({ studio: '' });
-}
+export const showHome = () => navigate({ studio: '' });
 
-export function leaveFailedStudio(forgetLast: boolean) {
-  if (forgetLast) storeSet(LAST_STUDIO_KEY, null);
+export function leaveFailedStudio() {
   // 홈에서 고른 스튜디오면 되돌아가야 방문 기록에 홈이 두 번 쌓이지 않는다
   if (history.state?.fromHome) history.back();
   else navigate({ studio: '' }, true);
 }
 
-// navigate가 직접 쏘는 popstate(isTrusted=false)와 달리 뒤로 가기로 온 홈은 새로고침 때 자동 진입하지 않아야 한다
-addEventListener('popstate', (e) => {
+addEventListener('popstate', () => {
   introCheck = false;
   const route = readRoute();
   if (route.mode === 'admin') lastTab = route.tab;
-  if (e.isTrusted && !route.studio) storeSet(LAST_STUDIO_KEY, null);
 });
 
 function subscribe(onChange: () => void) {

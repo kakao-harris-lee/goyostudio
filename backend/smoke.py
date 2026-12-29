@@ -3032,10 +3032,14 @@ def main():
     by_code = call(c2, "POST", "/api/auth/login", body={"code": "studio-a", "password": "pass-1234-ok"})[0]
     ok_status, _ = call(c2, "POST", "/api/auth/login", body={"email": "Studio-A@Example.COM", "password": "pass-1234-ok"})
     me1 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
+    own1 = call(c2, "GET", "/api/auth/session")[1]
     call(c2, "POST", "/api/auth/logout")
     me2 = call(c2, "GET", "/api/auth/me", "studio-a")[1]
+    own2 = [call(c, "GET", "/api/auth/session")[1] for c in (c2, new_client())]
     demo_me = call(new_client(), "GET", "/api/auth/me", DEMO)[1]
     check("이메일(대소문자 무관)로 로그인 → me 인증됨 → 로그아웃 → 미인증, 스튜디오 코드로는 로그인 불가, 데모는 항상 인증", by_code == 401 and ok_status == 200 and me1["authenticated"] and not me2["authenticated"] and demo_me == {"authenticated": True, "is_demo": True}, (by_code, me1, me2, demo_me))
+    check("코드 없이 세션의 스튜디오를 알려 주고(코드·이름만), 로그아웃했거나 처음 온 브라우저에는 null",
+          own1["studio"].keys() == {"code", "name"} and own1["studio"]["code"] == "studio-a" and own2 == [{"studio": None}] * 2, (own1, own2))
 
     pw_wrong = call(ca, "POST", "/api/auth/password", "studio-a", {"current_password": "nope", "new_password": "brand-new-pass"})[0]
     other = new_client()

@@ -193,7 +193,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 `jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
-- 첫 화면(스튜디오 검색·개설·로그인): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
+- 첫 화면(운영자의 입구: 개설·로그인·데모, 로그인한 운영자는 관리 화면으로): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
 - 수강생 QR 출석: `http://localhost:8000/<스튜디오 코드>/`
 - **1회 체험 신청:** `http://localhost:8000/<스튜디오 코드>/trial`
 - 신규 회원 등록 카드: `http://localhost:8000/<스튜디오 코드>/register`
