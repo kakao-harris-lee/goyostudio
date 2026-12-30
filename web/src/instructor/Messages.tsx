@@ -23,7 +23,7 @@ import { DetailTip } from './DetailTip';
 import { keep, readKept, useKept } from './kept';
 import { MessageBox } from './MessageBox';
 import { Sections } from './Sections';
-import { TemplateManager, ToneToggle, VarChips } from './TemplateManager';
+import { TemplateManager, ToneToggle, useTemplateDrafts, VarChips } from './TemplateManager';
 import { isActiveTrial, trialVars } from './TrialCard';
 import { useShare } from './useShare';
 
@@ -76,6 +76,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
   const [section, setSection] = useKept('message:section', 'send');
   // "보냄"은 다른 탭에 다녀오면 지워져야 해서 kept에 두지 않는다
   const [sent, setSent] = useState<string[]>([]);
+  const drafts = useTemplateDrafts();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
 
@@ -276,7 +277,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
           {
             key: 'templates',
             label: '문구 관리',
-            content: <TemplateManager dashboard={dashboard} tone={tone} onTone={setTone} reload={reload} />,
+            content: <TemplateManager dashboard={dashboard} drafts={drafts} tone={tone} onTone={setTone} reload={reload} />,
           },
         ]}
       />

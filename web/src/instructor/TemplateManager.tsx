@@ -17,7 +17,6 @@ import { flushSync } from 'react-dom';
 import { api } from '../lib/api';
 import type { Dashboard, MessageTemplate } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { keep, readKept, useKept } from './kept';
 import { MessageBox } from './MessageBox';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
@@ -79,23 +78,25 @@ export function ToneToggle({ tone, onTone }: { tone: string; onTone: (tone: stri
   );
 }
 
+type Draft = { title: string; body: string };
+
+// 구역을 옮겨도 쓰던 문구가 남고, 그 사이에 끝난 저장도 편집을 닫을 수 있게 메시지 화면이 들고 있는다
+export function useTemplateDrafts() {
+  const [editing, setEditing] = useState<Draft & { id: number }>();
+  const [added, setAdded] = useState<Draft>({ title: '', body: '' });
+  return { editing, setEditing, added, setAdded };
+}
+
 type Props = {
   dashboard: Dashboard;
+  drafts: ReturnType<typeof useTemplateDrafts>;
   tone: string;
   onTone: (tone: string) => void;
   reload: () => Promise<void>;
 };
 
-export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
-  const [editing, setEditing] = useKept<number | undefined>('template:editing', undefined);
-  // 저장이 끝났을 때 이미 다른 문구를 열었으면 그 편집은 닫지 않는다
-  const edit = (id: number, on: boolean) => {
-    const now = readKept<number>('template:editing');
-    if (!on && now !== id) return;
-    keep(`template:${now}:title`, undefined);
-    keep(`template:${now}:body`, undefined);
-    setEditing(on ? id : undefined);
-  };
+export function TemplateManager({ dashboard, drafts, tone, onTone, reload }: Props) {
+  const { editing, setEditing, added, setAdded } = drafts;
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
   const { code } = dashboard.studio;
 
@@ -112,12 +113,15 @@ export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
               key={t.id}
               code={code}
               template={t}
-              isEditing={editing === t.id}
-              onEdit={(on) => edit(t.id, on)}
+              draft={editing?.id === t.id ? editing : undefined}
+              onEdit={(on) =>
+                setEditing((cur) => (on ? { id: t.id, title: t.title, body: t.body } : cur?.id === t.id ? undefined : cur))
+              }
+              onDraft={(patch) => setEditing((cur) => (cur?.id === t.id ? { ...cur, ...patch } : cur))}
               reload={reload}
             />
           ))}
-        <NewTemplate code={code} tone={tone} reload={reload} />
+        <NewTemplate code={code} tone={tone} draft={added} onDraft={setAdded} reload={reload} />
       </Grid>
     </>
   );
@@ -126,12 +130,14 @@ export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
 type CardProps = {
   code: string;
   template: MessageTemplate;
-  isEditing: boolean;
+  draft?: Draft;
   onEdit: (on: boolean) => void;
+  onDraft: (patch: Partial<Draft>) => void;
   reload: () => Promise<void>;
 };
 
-function TemplateCard({ code, template: t, isEditing, onEdit, reload }: CardProps) {
+function TemplateCard({ code, template: t, draft, onEdit, onDraft, reload }: CardProps) {
+  const isEditing = !!draft;
   const { copy } = useShare();
   return (
     <Card padding={3}>
@@ -152,8 +158,8 @@ function TemplateCard({ code, template: t, isEditing, onEdit, reload }: CardProp
             </Button>
           </HStack>
         </HStack>
-        {isEditing ? (
-          <TemplateEditor code={code} template={t} onClose={() => onEdit(false)} reload={reload} />
+        {draft ? (
+          <TemplateEditor code={code} template={t} draft={draft} onDraft={onDraft} onClose={() => onEdit(false)} reload={reload} />
         ) : (
           <MessageBox message={t.body} />
         )}
@@ -162,14 +168,20 @@ function TemplateCard({ code, template: t, isEditing, onEdit, reload }: CardProp
   );
 }
 
-type EditorProps = { code: string; template: MessageTemplate; onClose: () => void; reload: () => Promise<void> };
+type EditorProps = {
+  code: string;
+  template: MessageTemplate;
+  draft: Draft;
+  onDraft: (patch: Partial<Draft>) => void;
+  onClose: () => void;
+  reload: () => Promise<void>;
+};
 
-function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
+function TemplateEditor({ code, template: t, draft: { title, body }, onDraft, onClose, reload }: EditorProps) {
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`template:${code}:${t.id}`);
-  const [title, setTitle] = useKept(`template:${t.id}:title`, t.title);
-  const [body, setBody] = useKept(`template:${t.id}:body`, t.body);
+  const setBody = (next: string) => onDraft({ body: next });
   const [confirming, setConfirming] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
@@ -185,7 +197,7 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
 
   return (
     <VStack gap={2}>
-      <TextInput label="문구 이름" value={title} onChange={(value) => setTitle(value.slice(0, 40))} />
+      <TextInput label="문구 이름" value={title} onChange={(value) => onDraft({ title: value.slice(0, 40) })} />
       <Text type="supporting" color="secondary">
         넣을 수 있는 항목 (누르면 문구에 들어가요)
       </Text>
@@ -232,12 +244,19 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
   );
 }
 
-function NewTemplate({ code, tone, reload }: { code: string; tone: string; reload: () => Promise<void> }) {
+type NewProps = {
+  code: string;
+  tone: string;
+  draft: Draft;
+  onDraft: (draft: Draft) => void;
+  reload: () => Promise<void>;
+};
+
+function NewTemplate({ code, tone, draft, onDraft, reload }: NewProps) {
+  const { title, body } = draft;
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`template-new:${code}`);
-  const [title, setTitle] = useKept('template-new:title', '');
-  const [body, setBody] = useKept('template-new:body', '');
   const add = () =>
     run(async () => {
       await attempt(async () => {
@@ -245,8 +264,7 @@ function NewTemplate({ code, tone, reload }: { code: string; tone: string; reloa
           method: 'POST',
           body: JSON.stringify({ title: title.trim(), body: body.trim(), tone }),
         });
-        setTitle('');
-        setBody('');
+        onDraft({ title: '', body: '' });
         notify('새 안내 문구를 추가했어요.');
         await reload();
       });
@@ -259,9 +277,9 @@ function NewTemplate({ code, tone, reload }: { code: string; tone: string; reloa
           label="문구 이름"
           placeholder="예: 1:1 개인레슨 안내"
           value={title}
-          onChange={(value) => setTitle(value.slice(0, 40))}
+          onChange={(value) => onDraft({ title: value.slice(0, 40), body })}
         />
-        <TextArea label="내용" rows={2} htmlMaxLength={1000} placeholder="{name}님, ..." value={body} onChange={setBody} />
+        <TextArea label="내용" rows={2} htmlMaxLength={1000} placeholder="{name}님, ..." value={body} onChange={(value) => onDraft({ title, body: value })} />
         <Button label="문구 추가" isLoading={busy} onClick={add} />
       </VStack>
     </Card>
