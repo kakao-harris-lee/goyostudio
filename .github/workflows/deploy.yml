@@ -1,0 +1,103 @@
+name: 배포
+
+# 사람이 Actions 화면에서 직접 실행할 때만 돈다. 준비와 되돌리기는 README 「GitHub Actions로 배포하기」
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 배포할 커밋. main이나 main에 들어간 커밋의 SHA(되돌릴 때는 이전 커밋의 SHA)
+        required: true
+        default: main
+      confirm:
+        description: 확인용으로 goyostudio.kr을 그대로 적어요
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://goyostudio.kr
+    steps:
+      - name: 입력 확인
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$CONFIRM" = goyostudio.kr ] || { echo "::error::확인 칸에 goyostudio.kr을 적어야 배포해요"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::워크플로는 main에서만 실행해요(Use workflow from: main)"; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: main에 들어간 커밋인지
+        id: commit
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::main에 머지된 커밋만 배포해요"; exit 1; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "image=goyostudio-app:$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: 이미지 빌드
+        run: docker build -t "${{ steps.commit.outputs.image }}" .
+      - name: 만든 이미지가 뜨는지
+        env:
+          GOYO_IMAGE: ${{ steps.commit.outputs.image }}
+        run: |
+          docker compose up -d --no-build --wait
+          curl -fsS http://127.0.0.1:8000/api/health
+          curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          docker compose down -v
+      - name: SSH 준비
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER DEPLOY_PATH; do
+            [ -n "${!name}" ] || { echo "::error::production 환경에 $name Secret이 없어요"; exit 1; }
+          done
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            Port ${DEPLOY_PORT:-22}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+      - name: 이미지를 서버에 싣기
+        run: docker save "${{ steps.commit.outputs.image }}" | gzip -c | ssh deploy docker load
+      - name: 서버에서 바꿔 띄우기
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          PROFILE: ${{ vars.DEPLOY_PROFILE || 'jobs' }}
+        # 옛 커밋으로 되돌릴 때도 스크립트는 워크플로를 실행한 main의 것을 쓴다
+        run: |
+          git show "$GITHUB_SHA:ops/deploy.sh" | ssh deploy "bash -s -- $(printf '%q ' "$DEPLOY_PATH" "${{ steps.commit.outputs.image }}" "${{ steps.commit.outputs.sha }}" "$PROFILE")"
+      - name: goyostudio.kr 응답 확인
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -D headers.txt -o /dev/null https://goyostudio.kr/api/health
+          grep -qi '^strict-transport-security:' headers.txt
+          echo "\`${{ steps.commit.outputs.image }}\`(${{ steps.commit.outputs.sha }})를 배포했어요." >> "$GITHUB_STEP_SUMMARY"
+      - name: 키 지우기
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
