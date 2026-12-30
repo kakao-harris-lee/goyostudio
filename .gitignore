@@ -11,3 +11,5 @@ goyo-backups/
 backups/
 daily-first-run
 daily-success
+.omc/
+.claude/worktrees/
