@@ -27,7 +27,7 @@
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
-- **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.30(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`/<코드>/<화면>?tab=…`, 옛 `?mode=…&studio=…`도 읽음), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
+- **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.36(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`/<코드>/<화면>?tab=…`, 옛 `?mode=…&studio=…`도 읽음), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
 - **DB:** `db/schema_sqlite.sql` (15개 테이블) + `db/migrations/`(번호 붙은 마이그레이션, `PRAGMA user_version`)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
 - **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 백업·정리(`jobs`)를 함께 띄운다. 80·443을 이미 다른 웹 서버가 쓰는 서버에서는 `--profile jobs`로 앱과 매일 작업만 띄우고 그 서버의 Apache가 넘긴다(서버에서 빌드하지 않고 만든 이미지를 보낸다. `ops/apache/goyostudio.kr.conf`, 절차는 `README.md`의 배포). 로컬 개발은 `python app.py` 그대로.
@@ -89,7 +89,7 @@ docker compose up -d --build
 - CI(문법 검증과 스모크)가 통과하지 않은 PR은 리뷰 판정이 있어도 머지하지 않는다.
 
 <!-- ASTRYX:START -->
-Astryx v0.7.30 · 180 components
+Astryx v0.7.36 · 180 components
 CLI: run every command as `npx astryx <cmd>` (shown below as `astryx ...`).
 
 SETUP (once, in app entry e.g. main.tsx) — without these, components render unstyled:
