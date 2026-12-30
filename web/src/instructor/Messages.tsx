@@ -117,6 +117,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
     <VStack gap={4}>
       <Heading level={1}>메시지</Heading>
       <Sections
+        label="메시지 구역"
         value={section}
         onChange={setSection}
         sections={[

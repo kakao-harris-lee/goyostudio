@@ -17,6 +17,7 @@ import { flushSync } from 'react-dom';
 import { api } from '../lib/api';
 import type { Dashboard, MessageTemplate } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { keep, readKept, useKept } from './kept';
 import { MessageBox } from './MessageBox';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
@@ -86,7 +87,15 @@ type Props = {
 };
 
 export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
-  const [editing, setEditing] = useState<number>();
+  const [editing, setEditing] = useKept<number | undefined>('template:editing', undefined);
+  // 저장이 끝났을 때 이미 다른 문구를 열었으면 그 편집은 닫지 않는다
+  const edit = (id: number, on: boolean) => {
+    const now = readKept<number>('template:editing');
+    if (!on && now !== id) return;
+    keep(`template:${now}:title`, undefined);
+    keep(`template:${now}:body`, undefined);
+    setEditing(on ? id : undefined);
+  };
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
   const { code } = dashboard.studio;
 
@@ -104,7 +113,7 @@ export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
               code={code}
               template={t}
               isEditing={editing === t.id}
-              onEdit={(on) => setEditing((cur) => (on ? t.id : cur === t.id ? undefined : cur))}
+              onEdit={(on) => edit(t.id, on)}
               reload={reload}
             />
           ))}
@@ -159,8 +168,8 @@ function TemplateEditor({ code, template: t, onClose, reload }: EditorProps) {
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`template:${code}:${t.id}`);
-  const [title, setTitle] = useState(t.title);
-  const [body, setBody] = useState(t.body);
+  const [title, setTitle] = useKept(`template:${t.id}:title`, t.title);
+  const [body, setBody] = useKept(`template:${t.id}:body`, t.body);
   const [confirming, setConfirming] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
@@ -227,8 +236,8 @@ function NewTemplate({ code, tone, reload }: { code: string; tone: string; reloa
   const { notify } = useInstructorToast();
   const attempt = useAction();
   const [busy, run] = useBusy(`template-new:${code}`);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+  const [title, setTitle] = useKept('template-new:title', '');
+  const [body, setBody] = useKept('template-new:body', '');
   const add = () =>
     run(async () => {
       await attempt(async () => {

@@ -82,6 +82,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
     <VStack gap={4}>
       <Heading level={1}>시간표</Heading>
       <Sections
+        label="시간표 구역"
         value={section}
         onChange={setSection}
         sections={[

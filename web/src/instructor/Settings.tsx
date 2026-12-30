@@ -48,13 +48,14 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
   // 계정 연결을 마치고 돌아온 결과는 계정 구역의 소셜 로그인 카드가 알린다
   const [section, setSection] = useKept('settings:section', 'qr');
   useLayoutEffect(() => {
-    if (peekSocialResult()) setSection('account');
+    if (!studio.is_demo && peekSocialResult()) setSection('account');
   }, []);
 
   return (
     <VStack gap={4}>
       <Heading level={1}>설정</Heading>
       <Sections
+        label="설정 구역"
         value={section}
         onChange={setSection}
         sections={[

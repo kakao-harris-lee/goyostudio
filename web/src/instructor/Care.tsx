@@ -63,15 +63,20 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
     setShowQr(true);
   };
   const sections: Section<CareSection>[] = [
-    ...(roster
-      ? [
-          {
-            key: 'today' as const,
-            label: '오늘 수업',
-            content: <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />,
-          },
-        ]
-      : []),
+    {
+      key: 'today',
+      label: '오늘 수업',
+      content: roster ? (
+        <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />
+      ) : (
+        <Card>
+          <HStack gap={2} justify="between" align="center">
+            <Text color="secondary">명단을 불러오지 못했어요.</Text>
+            <Button label="다시 시도" onClick={() => reload()} />
+          </HStack>
+        </Card>
+      ),
+    },
     {
       key: 'register',
       label: '등록',
@@ -162,7 +167,7 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
   const openSection = (key: CareSection) => {
     setSection(key);
     // 지난 날짜를 보던 명단이 「오늘 수업」에 남으면 안 된다
-    if (key === 'today' && roster?.date !== dashboard.today) onTodayRoster();
+    if (key === 'today' && roster && roster.date !== dashboard.today) onTodayRoster();
   };
 
   return (
@@ -179,7 +184,7 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
         onMembers={() => onTab('members')}
       />
       {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
-      <Sections sections={sections} value={section} onChange={openSection} />
+      <Sections label="할 일 구역" sections={sections} value={section} onChange={openSection} />
       {counts.dormant > 0 && (
         <Text type="supporting" color="secondary">
           {`휴면 회원 ${counts.dormant}명은 회원 탭에서 볼 수 있어요.`}
