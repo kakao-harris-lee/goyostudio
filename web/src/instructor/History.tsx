@@ -21,7 +21,6 @@ import { dateText, monthText, PAY_LABELS, shiftedMonth, thisMonth, timeText, won
 import { readRoute, type AdminTab } from '../lib/route';
 import type { AttendanceHistory, Dashboard, ItemHistory, PaySummary } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
-import { Count } from './Care';
 import { useKept } from './kept';
 import { MEMBER_FILTERS } from './memberGroups';
 import { PAID_KIND_LABELS, PaySummaryCard } from './PaySummaryCard';
@@ -331,6 +330,21 @@ function RowTitle({ name, when }: { name: string; when: string }) {
         {when}
       </Text>
     </HStack>
+  );
+}
+
+function Count({ value, label }: { value: number; label: string }) {
+  return (
+    <Card padding={1}>
+      <VStack gap={0} align="center">
+        <Text size="lg" weight="bold" hasTabularNumbers>
+          {value}
+        </Text>
+        <Text type="supporting" color="secondary">
+          {label}
+        </Text>
+      </VStack>
+    </Card>
   );
 }
 

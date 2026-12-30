@@ -61,15 +61,17 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
     list.map((x) => (
       <AttendeeRow key={x.log_id} dashboard={dashboard} attendee={x} date={roster.date} reload={reload} />
     ));
+  const total = roster.classes.reduce((sum, k) => sum + k.attendees.length, roster.others.length);
   const target = roster.classes.find((c) => c.id === adding);
 
   return (
-    <Card id="care-roster">
+    <Card>
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="center">
-          <Heading level={2} tabIndex={-1}>
-            {isToday ? '오늘 수업' : '지난 수업'}
-          </Heading>
+          <HStack gap={2} align="center" wrap="wrap">
+            <Heading level={2}>{isToday ? '오늘 수업' : '지난 수업'}</Heading>
+            <Text type="supporting" color="secondary">{`출석 ${total}명`}</Text>
+          </HStack>
           <HStack gap={1} align="center">
             <IconButton
               label="이전 날"

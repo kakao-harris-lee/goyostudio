@@ -24,7 +24,9 @@ import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useClassWizard } from './ClassWizard';
 import { DetailTip } from './DetailTip';
+import { useKept } from './kept';
 import { QrPoster } from './QrPoster';
+import { Sections } from './Sections';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 import { useShare } from './useShare';
@@ -65,6 +67,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
   const { studio, today } = dashboard;
   const classWizard = useClassWizard(dashboard, reload);
   const [showQr, setShowQr] = useState(false);
+  const [section, setSection] = useKept('schedule:section', 'classes');
   const [showPast, setShowPast] = useState(false);
 
   const isPast = (c: ClassRow) => !!c.one_off_date && c.one_off_date < today;
@@ -78,62 +81,79 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
   return (
     <VStack gap={4}>
       <Heading level={1}>시간표</Heading>
-      <Grid columns={columns} gap={3} align="start">
-        <TrialShare studio={studio} onQr={() => setShowQr(true)} />
-        <StudioClosed dashboard={dashboard} reload={reload} />
-      </Grid>
-      <Button label="＋ 수업 개설" variant="primary" size="lg" onClick={() => classWizard.open()} />
-      <Heading level={2}>{`개설된 수업 (${classes.length}개)`}</Heading>
-      <Grid columns={columns} gap={3} align="start">
-        {classes.map(card)}
-      </Grid>
-      {/* Collapsible은 공용 motion 코드를 첫 묶음으로 끌어올려 출석 화면이 받는 JS가 늘어난다 */}
-      {past.length > 0 && (
-        <VStack gap={3}>
-          <Button
-            label={`지난 하루 수업 ${past.length}개`}
-            variant="ghost"
-            aria-expanded={showPast}
-            onClick={() => setShowPast(!showPast)}
-          />
-          {showPast && past.map(card)}
-        </VStack>
-      )}
-      <Card>
-        <VStack gap={2}>
-          <HStack gap={2} align="center" justify="between">
-            <IconButton label="이전 달" icon={<Icon icon="chevronLeft" />} onClick={() => onShiftMonth(-1)} />
-            <Heading level={4} accessibilityLevel={2}>
-              {`${monthText(schedule.month)} 수업 미리보기`}
-            </Heading>
-            <IconButton label="다음 달" icon={<Icon icon="chevronRight" />} onClick={() => onShiftMonth(1)} />
-          </HStack>
-          {!schedule.sessions ? (
-            <Text color="secondary">{schedule.failed ? '불러오지 못했어요.' : '불러오는 중...'}</Text>
-          ) : schedule.sessions.length === 0 ? (
-            <Text color="secondary">이 달에는 수업이 없어요.</Text>
-          ) : (
-            <List
-              hasDividers
-              density="compact"
-              header={
-                <Text type="supporting" color="secondary">
-                  {schedule.sessions.length > 18
-                    ? `이 달 수업 ${schedule.sessions.length}번 중 앞의 18번을 보여 드려요`
-                    : `이 달 수업 ${schedule.sessions.length}번`}
-                </Text>
-              }>
-              {schedule.sessions.slice(0, 18).map((s) => (
-                <ListItem
-                  key={`${s.date}-${s.class_id}`}
-                  label={`${monthDay(s.date)}(${WEEKDAYS[s.weekday]}) ${s.start_time} ${s.title}`}
-                  endContent={<Token label={`${s.booked}/${s.capacity}`} color={s.remaining > 0 ? 'green' : 'red'} />}
-                />
-              ))}
-            </List>
-          )}
-        </VStack>
-      </Card>
+      <Sections
+        value={section}
+        onChange={setSection}
+        sections={[
+          {
+            key: 'classes',
+            label: `수업 ${classes.length}`,
+            content: (
+              <>
+                <Button label="＋ 수업 개설" variant="primary" size="lg" onClick={() => classWizard.open()} />
+                <Grid columns={columns} gap={3} align="start" data-reveal>
+                  {classes.map(card)}
+                </Grid>
+                {/* Collapsible은 공용 motion 코드를 첫 묶음으로 끌어올려 출석 화면이 받는 JS가 늘어난다 */}
+                {past.length > 0 && (
+                  <VStack gap={3}>
+                    <Button
+                      label={`지난 하루 수업 ${past.length}개`}
+                      variant="ghost"
+                      aria-expanded={showPast}
+                      onClick={() => setShowPast(!showPast)}
+                    />
+                    {showPast && past.map(card)}
+                  </VStack>
+                )}
+              </>
+            ),
+          },
+          {
+            key: 'month',
+            label: '월별 일정',
+            content: (
+              <Card>
+                <VStack gap={2}>
+                  <HStack gap={2} align="center" justify="between">
+                    <IconButton label="이전 달" icon={<Icon icon="chevronLeft" />} onClick={() => onShiftMonth(-1)} />
+                    <Heading level={4} accessibilityLevel={2}>
+                      {`${monthText(schedule.month)} 수업 미리보기`}
+                    </Heading>
+                    <IconButton label="다음 달" icon={<Icon icon="chevronRight" />} onClick={() => onShiftMonth(1)} />
+                  </HStack>
+                  {!schedule.sessions ? (
+                    <Text color="secondary">{schedule.failed ? '불러오지 못했어요.' : '불러오는 중...'}</Text>
+                  ) : schedule.sessions.length === 0 ? (
+                    <Text color="secondary">이 달에는 수업이 없어요.</Text>
+                  ) : (
+                    <List
+                      hasDividers
+                      density="compact"
+                      header={
+                        <Text type="supporting" color="secondary">
+                          {schedule.sessions.length > 18
+                            ? `이 달 수업 ${schedule.sessions.length}번 중 앞의 18번을 보여 드려요`
+                            : `이 달 수업 ${schedule.sessions.length}번`}
+                        </Text>
+                      }>
+                      {schedule.sessions.slice(0, 18).map((s) => (
+                        <ListItem
+                          key={`${s.date}-${s.class_id}`}
+                          label={`${monthDay(s.date)}(${WEEKDAYS[s.weekday]}) ${s.start_time} ${s.title}`}
+                          endContent={<Token label={`${s.booked}/${s.capacity}`} color={s.remaining > 0 ? 'green' : 'red'} />}
+                        />
+                      ))}
+                    </List>
+                  )}
+                </VStack>
+              </Card>
+            ),
+          },
+          { key: 'closed', label: '휴무일', content: <StudioClosed dashboard={dashboard} reload={reload} /> },
+          { key: 'trial', label: '체험 링크', content: <TrialShare studio={studio} onQr={() => setShowQr(true)} /> },
+        ]}
+      />
       {showQr && <QrPoster studio={studio} mode="trial" onClose={() => setShowQr(false)} />}
       {classWizard.element}
     </VStack>

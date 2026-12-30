@@ -31,6 +31,7 @@ import { usePassModal } from './PassModal';
 import { QrPoster } from './QrPoster';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
+import { useReveal } from './useReveal';
 import { useShare } from './useShare';
 
 type Props = {
@@ -50,6 +51,8 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
   const [showQr, setShowQr] = useState(false);
   const [cancelling, setCancelling] = useState<InstructorMember>();
   const memberWizard = useMemberWizard(dashboard, reload);
+  const cards = useReveal<HTMLDivElement>({ once: true });
+  const rows = useReveal<HTMLUListElement>({ once: true });
   const passModal = usePassModal({ dashboard, reload, onNotice });
 
   const registerMessage = renderTpl(dashboard, 'REGISTER_LINK', 'soft', {});
@@ -117,7 +120,7 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
         </HStack>
       </VStack>
       {isWide ? (
-        <Grid columns={2} gap={3} align="start">
+        <Grid ref={cards} columns={2} gap={3} align="start">
           {list.map((m) => (
             <Card key={m.id} padding={1}>
               <List>{row(m)}</List>
@@ -127,7 +130,7 @@ export function Members({ dashboard, notice, onNotice, reload, onMessage }: Prop
       ) : (
         list.length > 0 && (
           <Card padding={1}>
-            <List hasDividers>{list.map(row)}</List>
+            <List ref={rows} hasDividers>{list.map(row)}</List>
           </Card>
         )
       )}

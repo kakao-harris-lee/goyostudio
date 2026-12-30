@@ -10,11 +10,11 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useContext, useState } from 'react';
+import { useContext, useLayoutEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { navigate, type AdminTab } from '../lib/route';
 import { storeSet, studioKey } from '../lib/storage';
-import { useSocialStatus } from '../lib/social';
+import { peekSocialResult, useSocialStatus } from '../lib/social';
 import { studioLink } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
@@ -22,7 +22,9 @@ import { LegalLinks } from '../shared/LegalLinks';
 import { AboutSettings } from './AboutSettings';
 import { DetailTip } from './DetailTip';
 import { shownValue } from './flow';
+import { keep, useKept } from './kept';
 import { QrCode, QrPoster } from './QrPoster';
+import { Sections } from './Sections';
 import { productSummary, STUDIO_STEPS } from './settingsFlow';
 import { useSettingsWizard } from './SettingsWizard';
 import { SocialCard } from './SocialCard';
@@ -43,85 +45,127 @@ export function Settings({ dashboard, visit, reload, onTab }: Props) {
   const wizard = useSettingsWizard(dashboard, reload);
   const values = studio as unknown as Record<string, unknown>;
   const [social, reloadSocial] = useSocialStatus();
+  // 계정 연결을 마치고 돌아온 결과는 계정 구역의 소셜 로그인 카드가 알린다
+  const [section, setSection] = useKept('settings:section', 'qr');
+  useLayoutEffect(() => {
+    if (peekSocialResult()) setSection('account');
+  }, []);
 
   return (
     <VStack gap={4}>
       <Heading level={1}>설정</Heading>
-      <CheckinQr dashboard={dashboard} />
-      <AboutSettings dashboard={dashboard} visit={visit} onEdit={(key) => wizard.open(`settingsEdit:${key}`)} />
-      <Card variant="muted">
-        <HStack gap={2} justify="between" align="center" wrap="wrap">
-          <DetailTip label="처음부터 다시 설정" lines={['기본 정보·송금 계좌·안내 기준을 차례로 점검해요.']}>
-            <Text weight="bold" color="accent">
-              처음부터 다시 설정
-            </Text>
-          </DetailTip>
-          <Button label="다시 설정하기" variant="primary" onClick={() => wizard.open('settings')} />
-        </HStack>
-      </Card>
-      <Card>
-        <VStack gap={2}>
-          <Text weight="bold">스튜디오 정보 · 송금 연결 · 규칙</Text>
-          <List hasDividers>
-            <SummaryRow label="스튜디오 코드" value={studio.code} />
-            {STUDIO_STEPS.map((s) => (
-              <SummaryRow
-                key={s.key}
-                label={s.label!}
-                value={shownValue(s, values[s.key])}
-                onClick={() => wizard.open(`settingsEdit:${s.key}`)}
-              />
-            ))}
-          </List>
-        </VStack>
-      </Card>
-      <Card>
-        <VStack gap={2}>
-          <DetailTip label="수강권과 가격" lines={['숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.']}>
-            <Text weight="bold">수강권과 가격</Text>
-          </DetailTip>
-          <List hasDividers>
-            {products.map((p) => (
-              <ListItem
-                key={p.id}
-                label={
-                  <HStack gap={2} align="center" wrap="wrap">
-                    <Text>{p.title}</Text>
-                    {!p.is_active && <Token label="숨김" color="gray" />}
+      <Sections
+        value={section}
+        onChange={setSection}
+        sections={[
+          { key: 'qr', label: '출석 QR', content: <CheckinQr dashboard={dashboard} /> },
+          {
+            key: 'about',
+            label: '소개',
+            content: (
+              <AboutSettings dashboard={dashboard} visit={visit} onEdit={(key) => wizard.open(`settingsEdit:${key}`)} />
+            ),
+          },
+          {
+            key: 'info',
+            label: '기본 정보',
+            content: (
+              <>
+                <Card variant="muted">
+                  <HStack gap={2} justify="between" align="center" wrap="wrap">
+                    <DetailTip label="처음부터 다시 설정" lines={['기본 정보·송금 계좌·안내 기준을 차례로 점검해요.']}>
+                      <Text weight="bold" color="accent">
+                        처음부터 다시 설정
+                      </Text>
+                    </DetailTip>
+                    <Button label="다시 설정하기" variant="primary" onClick={() => wizard.open('settings')} />
                   </HStack>
-                }
-                description={
-                  <Text type="supporting" color="secondary" hasTabularNumbers>
-                    {productSummary(p)}
-                  </Text>
-                }
-                onClick={() => wizard.open(`product:${p.id}`)}
-              />
-            ))}
-          </List>
-          <Button label="＋ 수강권 추가" variant="primary" size="lg" onClick={() => wizard.open('product')} />
-        </VStack>
-      </Card>
-      <Card variant="muted">
-        <HStack gap={2} justify="between" align="center" wrap="wrap">
-          <Text weight="bold" color="accent">
-            안내 문구
-          </Text>
-          <Button label="메시지 탭 열기" variant="primary" onClick={() => onTab('message')} />
-        </HStack>
-      </Card>
-      {!studio.is_demo && social && (social.providers.length > 0 || !!social.linked?.length) && (
-        <SocialCard code={studio.code} status={social} reload={reloadSocial} />
-      )}
-      {!studio.is_demo && (
-        <PasswordCard
-          code={studio.code}
-          email={studio.owner_email}
-          hasSocialLink={!!social?.linked?.length}
-          onChanged={reloadSocial}
-        />
-      )}
-      <DataCard dashboard={dashboard} reload={reload} />
+                </Card>
+                <Card>
+                  <VStack gap={2}>
+                    <Text weight="bold">스튜디오 정보 · 송금 연결 · 규칙</Text>
+                    <List hasDividers>
+                      <SummaryRow label="스튜디오 코드" value={studio.code} />
+                      {STUDIO_STEPS.map((s) => (
+                        <SummaryRow
+                          key={s.key}
+                          label={s.label!}
+                          value={shownValue(s, values[s.key])}
+                          onClick={() => wizard.open(`settingsEdit:${s.key}`)}
+                        />
+                      ))}
+                    </List>
+                  </VStack>
+                </Card>
+                <Card variant="muted">
+                  <HStack gap={2} justify="between" align="center" wrap="wrap">
+                    <Text weight="bold" color="accent">
+                      안내 문구
+                    </Text>
+                    <Button label="메시지 탭 열기" variant="primary" onClick={() => {
+                      keep('message:section', 'templates');
+                      onTab('message');
+                    }} />
+                  </HStack>
+                </Card>
+              </>
+            ),
+          },
+          {
+            key: 'products',
+            label: '수강권',
+            content: (
+              <Card>
+                <VStack gap={2}>
+                  <DetailTip label="수강권과 가격" lines={['숨긴 수강권은 수강생 화면과 승인 버튼에 나오지 않아요.']}>
+                    <Text weight="bold">수강권과 가격</Text>
+                  </DetailTip>
+                  <List hasDividers>
+                    {products.map((p) => (
+                      <ListItem
+                        key={p.id}
+                        label={
+                          <HStack gap={2} align="center" wrap="wrap">
+                            <Text>{p.title}</Text>
+                            {!p.is_active && <Token label="숨김" color="gray" />}
+                          </HStack>
+                        }
+                        description={
+                          <Text type="supporting" color="secondary" hasTabularNumbers>
+                            {productSummary(p)}
+                          </Text>
+                        }
+                        onClick={() => wizard.open(`product:${p.id}`)}
+                      />
+                    ))}
+                  </List>
+                  <Button label="＋ 수강권 추가" variant="primary" size="lg" onClick={() => wizard.open('product')} />
+                </VStack>
+              </Card>
+            ),
+          },
+          {
+            key: 'account',
+            label: '계정',
+            content: (
+              <>
+                {!studio.is_demo && social && (social.providers.length > 0 || !!social.linked?.length) && (
+                  <SocialCard code={studio.code} status={social} reload={reloadSocial} />
+                )}
+                {!studio.is_demo && (
+                  <PasswordCard
+                    code={studio.code}
+                    email={studio.owner_email}
+                    hasSocialLink={!!social?.linked?.length}
+                    onChanged={reloadSocial}
+                  />
+                )}
+                <DataCard dashboard={dashboard} reload={reload} />
+              </>
+            ),
+          },
+        ]}
+      />
       <LegalLinks />
       {wizard.element}
     </VStack>

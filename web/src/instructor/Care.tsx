@@ -1,15 +1,13 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { ClickableCard } from '@astryxdesign/core/ClickableCard';
-import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { api } from '../lib/api';
 import { dateText, isoDate, monthDay, PAY_LABELS, won } from '../lib/format';
 import type { AdminTab } from '../lib/route';
@@ -26,6 +24,7 @@ import { usePassModal } from './PassModal';
 import { QrPoster } from './QrPoster';
 import { RenewalCard } from './RenewalCard';
 import { RosterCard } from './RosterCard';
+import { Sections, type Section } from './Sections';
 import { ToneToggle } from './TemplateManager';
 import { useInstructorToast } from './toasts';
 import { isActiveTrial, TrialCard } from './TrialCard';
@@ -34,18 +33,13 @@ import { useLeave, type Reload } from './useLeave';
 
 const CARE_FOLD = 5;
 
-function jump(id: string) {
-  const target = document.getElementById(id)!;
-  const isReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({ behavior: isReduced ? 'auto' : 'smooth', block: 'start' });
-  target.querySelector('h2')!.focus({ preventScroll: true });
-}
+type CareSection = 'today' | 'register' | 'paused' | 'renewals' | 'receipts' | 'trials' | 'expiry';
 
 type Props = {
   dashboard: Dashboard;
   roster: Roster | null;
   onShiftRoster: (step: number) => void;
-  onTodayRoster: () => Promise<boolean>;
+  onTodayRoster: () => void;
   notice: Notice | null;
   onNotice: (notice: Notice | null) => void;
   reload: Reload;
@@ -56,6 +50,7 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
   const { studio, counts, care_list, pending_list, paused_visits, renewal_requests, cash_receipts } = dashboard;
   const [showQr, setShowQr] = useState(false);
   const [tone, setTone] = useKept('message:tone', 'soft');
+  const [section, setSection] = useKept<CareSection>('care:section', 'today');
   const [showAll, setShowAll] = useState(false);
   const classWizard = useClassWizard(dashboard, reload);
   const memberWizard = useMemberWizard(dashboard, reload);
@@ -63,55 +58,25 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
 
   const trials = dashboard.trial_bookings.filter(isActiveTrial);
   const paidPending = pending_list.filter((m) => m.register_paid_at).length;
-  // 지난 날짜를 보던 명단은 오늘 명단이 화면에 온 뒤에 이동해야 제목이 「오늘 수업」으로 읽힌다
-  const jumpToRoster = useRef(false);
-  useEffect(() => {
-    if (jumpToRoster.current && roster?.date === dashboard.today) jump('care-roster');
-    jumpToRoster.current = false;
-  }, [roster]);
-  const openTodayRoster = async (shown: Roster) => {
-    if (shown.date === dashboard.today) return jump('care-roster');
-    jumpToRoster.current = true;
-    if (!(await onTodayRoster())) jumpToRoster.current = false;
-  };
   const openQr = () => {
     storeSet(studioKey('goyo_qr_opened', studio.code), true);
     setShowQr(true);
   };
-  const section = (id: string, title: string, cards: ReactNode, aside?: ReactNode) => (
-    <VStack id={id} gap={3}>
-      <HStack gap={2} justify="between" align="center" wrap="wrap">
-        <Heading level={2} tabIndex={-1}>
-          {title}
-        </Heading>
-        {aside}
-      </HStack>
-      {cards}
-    </VStack>
-  );
-
-  return (
-    <VStack gap={4}>
-      <HStack gap={2} justify="between" align="center">
-        <Heading level={1}>할 일</Heading>
-        <Button label="출석 QR" onClick={openQr} />
-      </HStack>
-      <StarterChecklist
-        dashboard={dashboard}
-        onClass={() => classWizard.open()}
-        onQr={openQr}
-        onMember={() => memberWizard.open()}
-        onMembers={() => onTab('members')}
-      />
-      {roster && <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />}
-      {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
-      <Grid columns={4} gap={2}>
-        <Count value={counts.renewals || 0} label="재등록" onJump={() => jump('care-renewals')} />
-        <Count value={counts.trials_pending || 0} label="체험 대기" onJump={() => jump('care-trials')} />
-        <Count value={counts.overdue} label="만료 후" onJump={() => jump('care-expiry')} />
-        <Count value={counts.today_checkins} label="오늘 출석" onJump={roster ? () => openTodayRoster(roster) : undefined} />
-      </Grid>
-      {pending_list.length > 0 && (
+  const sections: Section<CareSection>[] = [
+    ...(roster
+      ? [
+          {
+            key: 'today' as const,
+            label: '오늘 수업',
+            content: <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />,
+          },
+        ]
+      : []),
+    {
+      key: 'register',
+      label: '등록',
+      count: pending_list.length,
+      content: (
         <Card variant="muted">
           <HStack gap={2} justify="between" align="center">
             <VStack gap={1}>
@@ -127,74 +92,94 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
             </StackItem>
           </HStack>
         </Card>
-      )}
-      {paused_visits.length > 0 &&
-        section(
-          'care-paused',
-          '홀딩 중 방문',
-          paused_visits.map((m) => <PausedCard key={m.id} dashboard={dashboard} member={m} reload={reload} />),
-        )}
-      {renewal_requests.length > 0 &&
-        section(
-          'care-renewals',
-          '재등록 확인',
-          renewal_requests.map((r) => (
-            <RenewalCard key={r.id} dashboard={dashboard} request={r} reload={reload} onNotice={onNotice} />
-          )),
-        )}
-      {cash_receipts.length > 0 &&
-        section(
-          'care-receipts',
-          '현금영수증 발급',
-          cash_receipts.map((c) => <ReceiptCard key={c.id} dashboard={dashboard} receipt={c} reload={reload} />),
-        )}
-      {trials.length > 0 &&
-        section(
-          'care-trials',
-          '1회 체험 신청 · 진행',
-          trials.map((t) => (
-            <TrialCard
-              key={t.id}
+      ),
+    },
+    {
+      key: 'paused',
+      label: '홀딩 방문',
+      count: paused_visits.length,
+      content: paused_visits.map((m) => <PausedCard key={m.id} dashboard={dashboard} member={m} reload={reload} />),
+    },
+    {
+      key: 'renewals',
+      label: '재등록',
+      count: renewal_requests.length,
+      content: renewal_requests.map((r) => (
+        <RenewalCard key={r.id} dashboard={dashboard} request={r} reload={reload} onNotice={onNotice} />
+      )),
+    },
+    {
+      key: 'receipts',
+      label: '영수증',
+      count: cash_receipts.length,
+      content: cash_receipts.map((c) => <ReceiptCard key={c.id} dashboard={dashboard} receipt={c} reload={reload} />),
+    },
+    {
+      key: 'trials',
+      label: '체험',
+      count: trials.length,
+      content: trials.map((t) => (
+        <TrialCard
+          key={t.id}
+          dashboard={dashboard}
+          trial={t}
+          reload={reload}
+          onNotice={onNotice}
+          onConvert={() => passModal.open({ kind: 'TRIAL', trial: t })}
+        />
+      )),
+    },
+    {
+      key: 'expiry',
+      label: '만료',
+      count: care_list.length,
+      content: (
+        <>
+          <HStack justify="end">
+            <ToneToggle tone={tone} onTone={setTone} />
+          </HStack>
+          {(showAll ? care_list : care_list.slice(0, CARE_FOLD)).map((m) => (
+            <CareCard
+              key={m.id}
               dashboard={dashboard}
-              trial={t}
+              member={m}
+              tone={tone}
               reload={reload}
-              onNotice={onNotice}
-              onConvert={() => passModal.open({ kind: 'TRIAL', trial: t })}
+              onExtend={() => passModal.open({ kind: 'EXTEND', member: m })}
             />
-          )),
-        )}
-      {section(
-        'care-expiry',
-        '만료 임박 · 만료 후 케어',
-        care_list.length ? (
-          <>
-            {(showAll ? care_list : care_list.slice(0, CARE_FOLD)).map((m) => (
-              <CareCard
-                key={m.id}
-                dashboard={dashboard}
-                member={m}
-                tone={tone}
-                reload={reload}
-                onExtend={() => passModal.open({ kind: 'EXTEND', member: m })}
-              />
-            ))}
-            {care_list.length > CARE_FOLD && (
-              <Button
-                label={showAll ? '접기' : `${care_list.length - CARE_FOLD}명 더 보기`}
-                aria-expanded={showAll}
-                onClick={() => setShowAll(!showAll)}
-              />
-            )}
-          </>
-        ) : (
-          <Card>
-            <Text color="secondary" display="block" justify="center">
-              오늘 챙길 만료 회원이 없어요 :)
-            </Text>
-          </Card>
-        ),
-        care_list.length > 0 && <ToneToggle tone={tone} onTone={setTone} />,
-      )}
+          ))}
+          {care_list.length > CARE_FOLD && (
+            <Button
+              label={showAll ? '접기' : `${care_list.length - CARE_FOLD}명 더 보기`}
+              aria-expanded={showAll}
+              onClick={() => setShowAll(!showAll)}
+            />
+          )}
+        </>
+      ),
+    },
+  ];
+  const openSection = (key: CareSection) => {
+    setSection(key);
+    // 지난 날짜를 보던 명단이 「오늘 수업」에 남으면 안 된다
+    if (key === 'today' && roster?.date !== dashboard.today) onTodayRoster();
+  };
+
+  return (
+    <VStack gap={4}>
+      <HStack gap={2} justify="between" align="center">
+        <Heading level={1}>할 일</Heading>
+        <Button label="출석 QR" onClick={openQr} />
+      </HStack>
+      <StarterChecklist
+        dashboard={dashboard}
+        onClass={() => classWizard.open()}
+        onQr={openQr}
+        onMember={() => memberWizard.open()}
+        onMembers={() => onTab('members')}
+      />
+      {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
+      <Sections sections={sections} value={section} onChange={openSection} />
       {counts.dormant > 0 && (
         <Text type="supporting" color="secondary">
           {`휴면 회원 ${counts.dormant}명은 회원 탭에서 볼 수 있어요.`}
@@ -205,25 +190,6 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
       {memberWizard.element}
       {passModal.element}
     </VStack>
-  );
-}
-
-export function Count({ value, label, onJump }: { value: number; label: string; onJump?: () => void }) {
-  const content = (
-    <VStack gap={0} align="center">
-      <Text size="lg" weight="bold" color={onJump && !value ? 'secondary' : 'primary'} hasTabularNumbers>
-        {value}
-      </Text>
-      <Text type="supporting" color="secondary">
-        {label}
-      </Text>
-    </VStack>
-  );
-  if (!onJump || !value) return <Card padding={1}>{content}</Card>;
-  return (
-    <ClickableCard label={`${label} ${value}, 바로 가기`} padding={1} onClick={onJump}>
-      {content}
-    </ClickableCard>
   );
 }
 

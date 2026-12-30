@@ -81,18 +81,21 @@ export function ToneToggle({ tone, onTone }: { tone: string; onTone: (tone: stri
 type Props = {
   dashboard: Dashboard;
   tone: string;
+  onTone: (tone: string) => void;
   reload: () => Promise<void>;
 };
 
-export function TemplateManager({ dashboard, tone, reload }: Props) {
+export function TemplateManager({ dashboard, tone, onTone, reload }: Props) {
   const [editing, setEditing] = useState<number>();
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
   const { code } = dashboard.studio;
 
   return (
-    <VStack gap={3}>
-      <Heading level={2}>{`자주 쓰는 안내 문구 · ${TONES.find(([value]) => value === tone)![1]}`}</Heading>
-      <Grid columns={columns} gap={3} align="start">
+    <>
+      <HStack>
+        <ToneToggle tone={tone} onTone={onTone} />
+      </HStack>
+      <Grid columns={columns} gap={3} align="start" data-reveal>
         {dashboard.templates
           .filter((t) => t.tone === tone)
           .map((t) => (
@@ -107,7 +110,7 @@ export function TemplateManager({ dashboard, tone, reload }: Props) {
           ))}
         <NewTemplate code={code} tone={tone} reload={reload} />
       </Grid>
-    </VStack>
+    </>
   );
 }
 
