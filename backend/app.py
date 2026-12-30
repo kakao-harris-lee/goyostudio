@@ -1583,8 +1583,8 @@ def social_unlink(provider):
 
 def photo_ids(conn, studio_id):
     rows = conn.execute("SELECT id, kind FROM studio_photos WHERE studio_id=? ORDER BY id ASC", (studio_id,)).fetchall()
-    profile = [r["id"] for r in rows if r["kind"] == "PROFILE"]
-    return {"profile": profile[-1] if profile else None, "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"]}
+    last = {r["kind"]: r["id"] for r in rows}
+    return {"profile": last.get("PROFILE"), "logo": last.get("LOGO"), "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"]}
 
 
 @app.route("/api/public/about")
@@ -1641,7 +1641,7 @@ def upload_studio_photo():
     if s["is_demo"]:
         return error_response("데모 스튜디오에서는 사진을 올릴 수 없어요.", 403)
     kind = request.form.get("kind", "")
-    if kind not in ("PROFILE", "STUDIO"):
+    if kind not in ("PROFILE", "LOGO", "STUDIO"):
         return error_response("사진 종류를 선택해 주세요.", 400)
     upload = request.files.get("file")
     if not upload:
@@ -1649,16 +1649,18 @@ def upload_studio_photo():
     data = upload.read(PHOTO_MAX_BYTES + 1)
     if len(data) > PHOTO_MAX_BYTES:
         return error_response("사진은 600KB 이하만 올릴 수 있어요.", 413)
-    if data[:3] != b"\xff\xd8\xff":
-        return error_response("JPEG 사진만 올릴 수 있어요.", 400)
+    # 로고는 투명 배경을 살리려고 PNG도 받는다
+    mime = "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if kind == "LOGO" and data[:8] == b"\x89PNG\r\n\x1a\n" else None
+    if not mime:
+        return error_response("로고는 JPEG나 PNG만 올릴 수 있어요." if kind == "LOGO" else "JPEG 사진만 올릴 수 있어요.", 400)
 
     conn = get_conn()
-    if kind == "PROFILE":
-        conn.execute("DELETE FROM studio_photos WHERE studio_id=? AND kind='PROFILE'", (s["id"],))
+    if kind != "STUDIO":
+        conn.execute("DELETE FROM studio_photos WHERE studio_id=? AND kind=?", (s["id"], kind))
     elif len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX:
         conn.close()
         return error_response(f"스튜디오 사진은 {STUDIO_PHOTO_MAX}장까지 올릴 수 있어요.", 400)
-    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (?, ?, 'image/jpeg', ?)", (s["id"], kind, data))
+    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (?, ?, ?, ?)", (s["id"], kind, mime, data))
     conn.commit()
     photos = photo_ids(conn, s["id"])
     conn.close()

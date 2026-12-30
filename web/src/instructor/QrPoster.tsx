@@ -2,12 +2,14 @@ import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
 import { qrPath } from '../lib/qr';
 import { studioLink } from '../lib/templates';
-import type { Studio } from '../lib/types';
+import type { About, Studio } from '../lib/types';
 
 const QR_TEXT = {
   qr: ['QR 출석', '카메라로 QR을 찍고 휴대폰 뒤 4자리로 출석하세요'],
@@ -33,12 +35,28 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
   const isWide = useMediaQuery('(min-width: 768px)');
   const link = studioLink(mode, studio.code);
   const [title, guide] = QR_TEXT[mode];
+  // undefined는 아직 모름, null은 로고가 없거나 불러오지 못함
+  const [logo, setLogo] = useState<number | null>();
+  const [logoLoaded, setLogoLoaded] = useState(false);
+  const ready = logo === null || logoLoaded;
 
   useEffect(() => {
-    if (!print) return;
+    let stale = false;
+    api<About>('/api/public/about').then(
+      (about) => !stale && setLogo(about.photos.logo),
+      () => !stale && setLogo(null),
+    );
+    return () => {
+      stale = true;
+    };
+  }, []);
+
+  // 로고가 뜨기 전에 인쇄 창을 열면 로고 없이 인쇄된다
+  useEffect(() => {
+    if (!print || !ready) return;
     const timer = setTimeout(() => window.print());
     return () => clearTimeout(timer);
-  }, [print]);
+  }, [print, ready]);
 
   return (
     <Dialog
@@ -48,19 +66,39 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
       padding={4}
       className="qr-poster"
     >
+      {/* 포스터가 열려 있는 동안만 종이를 A4 한 장으로 잡고, 브라우저가 붙이는 머리글과 주소를 뺀다 */}
+      <style>{'@page { size: A4 portrait; margin: 0; }'}</style>
       <VStack gap={4} align="center" className="qr-poster-sheet">
-        <Text weight="bold" color="accent">
-          {studio.name}
-        </Text>
-        <Heading level={2}>{title}</Heading>
-        <VStack width="100%" maxWidth={isWide ? '60vmin' : 320}>
+        <VStack gap={2} align="center" className="qr-poster-brand">
+          {logo && (
+            <img
+              className="qr-poster-logo"
+              src={`/api/public/photos/${logo}?studio=${encodeURIComponent(studio.code)}`}
+              alt=""
+              onLoad={() => setLogoLoaded(true)}
+              onError={() => setLogo(null)}
+            />
+          )}
+          <Text weight="bold" color="accent" className="qr-poster-name">
+            {studio.name}
+          </Text>
+        </VStack>
+        <Heading level={2} className="qr-poster-title">
+          {title}
+        </Heading>
+        <VStack width="100%" maxWidth={isWide ? '60vmin' : 320} className="qr-poster-code">
           <QrCode link={link} label={title} />
         </VStack>
-        <Text justify="center">{guide}</Text>
-        <Text type="supporting" color="secondary" wordBreak="break-all" justify="center">
+        <Text justify="center" className="qr-poster-guide">
+          {guide}
+        </Text>
+        <Text type="supporting" color="secondary" wordBreak="break-all" justify="center" className="qr-poster-link">
           {link}
         </Text>
-        <Button label="닫기" size="lg" onClick={onClose} />
+        <HStack gap={2} className="qr-poster-actions">
+          <Button label="인쇄" size="lg" isDisabled={!ready} onClick={() => window.print()} />
+          <Button label="닫기" size="lg" onClick={onClose} />
+        </HStack>
       </VStack>
     </Dialog>
   );

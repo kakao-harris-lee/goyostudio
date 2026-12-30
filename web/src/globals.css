@@ -24,6 +24,18 @@ body:has(.pinned-action) {
   padding-bottom: calc(var(--size-element-lg) + var(--spacing-6));
 }
 
+/* 로고는 가로로 길거나 정사각형이거나 해서 자르지 않고 비율을 지킨다 */
+.logo-thumbnail img {
+  object-fit: contain;
+}
+
+.about-logo,
+.qr-poster-logo {
+  max-width: min(70%, calc(var(--spacing-12) * 5));
+  max-height: calc(var(--spacing-12) * 2);
+  object-fit: contain;
+}
+
 /* 대화상자를 열어도 뒤의 화면이 문서에 남아 있어, 인쇄에서는 QR 포스터만 남긴다 */
 @media print {
   body:has(.qr-poster) * {
@@ -45,7 +57,66 @@ body:has(.pinned-action) {
     transform: none !important;
   }
 
-  .qr-poster button {
+  .qr-poster-actions {
     display: none;
+  }
+
+  /* 종이 한 장을 채운다. 스튜디오 이름은 위, 주소는 아래에 붙이고 QR은 가운데에 크게 둔다 */
+  body .qr-poster {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    border: 0;
+    outline: 0;
+    box-shadow: none;
+    background: white;
+  }
+
+  .qr-poster > * {
+    height: 100%;
+    padding: 0;
+  }
+
+  .qr-poster .qr-poster-sheet {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 16mm;
+    gap: 8mm;
+    justify-content: center;
+  }
+
+  .qr-poster .qr-poster-brand {
+    gap: 5mm;
+    margin-bottom: auto;
+  }
+
+  .qr-poster .qr-poster-logo {
+    max-width: 110mm;
+    max-height: 34mm;
+  }
+
+  .qr-poster .qr-poster-name {
+    font-size: 18pt;
+  }
+
+  .qr-poster .qr-poster-title {
+    font-size: 34pt;
+  }
+
+  .qr-poster .qr-poster-code {
+    width: 110mm !important;
+    max-width: none !important;
+  }
+
+  .qr-poster .qr-poster-guide {
+    font-size: 15pt;
+  }
+
+  .qr-poster .qr-poster-link {
+    margin-top: auto;
+    font-size: 10pt;
   }
 }

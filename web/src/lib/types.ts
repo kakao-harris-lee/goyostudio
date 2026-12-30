@@ -73,7 +73,7 @@ export type About = {
   link_instagram: string;
   link_kakao: string;
   link_map: string;
-  photos: { profile: number | null; studio: number[] };
+  photos: { profile: number | null; logo: number | null; studio: number[] };
   classes: AboutClass[];
   products: AboutProduct[];
 };
