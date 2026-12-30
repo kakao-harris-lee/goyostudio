@@ -19,6 +19,10 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -37,6 +41,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
+          persist-credentials: false
       - name: main에 들어간 커밋인지
         id: commit
         run: |
@@ -85,8 +90,9 @@ jobs:
         env:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           PROFILE: ${{ vars.DEPLOY_PROFILE || 'jobs' }}
+        # 옛 커밋으로 되돌릴 때도 스크립트는 워크플로를 실행한 main의 것을 쓴다
         run: |
-          ssh deploy "bash -s -- $(printf '%q ' "$DEPLOY_PATH" "${{ steps.commit.outputs.image }}" "${{ steps.commit.outputs.sha }}" "$PROFILE")" < ops/deploy.sh
+          git show "$GITHUB_SHA:ops/deploy.sh" | ssh deploy "bash -s -- $(printf '%q ' "$DEPLOY_PATH" "${{ steps.commit.outputs.image }}" "${{ steps.commit.outputs.sha }}" "$PROFILE")"
       - name: goyostudio.kr 응답 확인
         run: |
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -D headers.txt -o /dev/null https://goyostudio.kr/api/health

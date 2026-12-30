@@ -197,12 +197,12 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 | :--- | :--- |
 | `DEPLOY_SSH_KEY` | 배포 전용으로 새로 만든 개인키 전체(`ssh-keygen -t ed25519 -N '' -f goyo-deploy`의 `goyo-deploy` 내용). 평소 쓰는 키를 넣지 않습니다 |
 | `DEPLOY_KNOWN_HOSTS` | 서버의 호스트 키. `ssh-keyscan -p <포트> <서버>`의 출력을, 서버에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 본 지문과 맞춰 본 뒤 넣습니다 |
-| `DEPLOY_HOST` | 서버 주소 |
+| `DEPLOY_HOST` | 서버 주소. `ssh-keyscan`에 적은 것과 글자 그대로 같아야 합니다(포트가 22가 아니면 `ssh-keyscan` 출력의 첫 칸이 `[주소]:포트` 꼴인 것이 정상입니다) |
 | `DEPLOY_USER` | 배포 계정 이름 |
 | `DEPLOY_PATH` | 서버의 저장소 폴더 절대 경로(`.env`가 있는, 지금 서비스를 띄운 그 폴더) |
 | `DEPLOY_PORT` | 선택. SSH 포트(비우면 22) |
 
-`deploy` 프로필(Caddy)로 띄운 서버라면 환경 변수(Variables)에 `DEPLOY_PROFILE=deploy`를 넣습니다. 비우면 `jobs`(Apache 뒤)입니다.
+`deploy` 프로필(Caddy)로 띄운 서버라면 환경 변수(Variables)에 `DEPLOY_PROFILE=deploy`를 넣습니다. 비우면 `jobs`(Apache 뒤)입니다. 서버와 다른 프로필을 넣으면 Caddy가 내려가지는 않지만(`up`은 다른 서비스를 지우지 않습니다) `deploy`를 Apache 서버에 넣으면 `proxy`가 80·443을 열지 못해 실패로 끝납니다.
 
 **서버에 필요한 것.**
 - 배포 계정: `docker` 그룹에 속하고(사실상 root 권한이므로 이 용도로만 씁니다) `DEPLOY_PATH` 폴더와 `.env`를 쓸 수 있어야 합니다. `~/.ssh/authorized_keys`에 위 키의 공개키(`goyo-deploy.pub`)를 넣습니다.
@@ -213,8 +213,10 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 **실행.** Actions > 배포 > Run workflow에서 브랜치는 `main` 그대로 두고, 배포할 커밋(`main`이나 SHA)과 확인 칸에 `goyostudio.kr`을 적습니다. `main`에 머지된 커밋만 받습니다.
 
 **되돌리기.**
-- 새 이미지가 뜨지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다.
-- 뜬 뒤에 되돌리려면 같은 워크플로를 이전 커밋의 SHA로 다시 실행합니다. 서버에는 직전 이미지 하나가 남아 있으므로, GitHub를 쓸 수 없을 때는 서버에서 `git checkout --detach <이전 커밋>` 뒤 `.env`의 `GOYO_IMAGE`를 이전 태그로 바꾸고 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다.
+- 새 `app`이 3분 안에 healthy가 되지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다. 이번 배포에 `db/migrations` 변경이 있으면 되돌리지 않고 멈춥니다(아래).
+- `app`은 새 이미지로 떴는데 `jobs`가 healthy가 아니면(「매일 작업」의 unhealthy) 되돌리지 않고 실패로만 끝납니다. 서버에서 `jobs`를 고칩니다.
+- 실행을 중간에 취소하거나 시간이 넘으면 서버의 `.env`와 커밋이 바뀐 채 남을 수 있습니다. 서버에서 `docker compose --profile <프로필> ps`로 상태를 보고 다시 실행합니다.
+- 뜬 뒤에 되돌리려면 같은 워크플로를 이전 커밋의 SHA로 다시 실행합니다. 서버에는 배포 직전까지 돌던 이미지 하나가 남아 있으므로, GitHub를 쓸 수 없을 때는 서버에서 `git checkout --detach <이전 커밋>` 뒤 `.env`의 `GOYO_IMAGE`를 이전 태그로 바꾸고 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다.
 - 그 사이에 스키마가 올라갔으면(`db/migrations`에 새 번호) 옛 이미지는 뜨지 않습니다. 이때는 「스키마를 바꿀 때」의 복원 절차를 서버에서 직접 따릅니다. 워크플로는 DB를 복원하지 않습니다.
 - 이 배포 자체를 끄려면 `production` 환경의 Secret을 지우고 서버의 `authorized_keys`에서 공개키를 뺍니다.
 

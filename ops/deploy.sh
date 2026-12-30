@@ -22,41 +22,52 @@ set_image() {
   if grep -q '^GOYO_IMAGE=' .env; then
     sed -i "s|^GOYO_IMAGE=.*|GOYO_IMAGE=$1|" .env
   else
+    [ -z "$(tail -c1 .env)" ] || echo >> .env
     printf 'GOYO_IMAGE=%s\n' "$1" >> .env
   fi
 }
+app_state() { docker inspect --format "$1" "$(compose ps -aq app)"; }
+# 공개 저장소의 Actions 로그에 남으므로 폴더 이름과 컨테이너 로그는 싣지 않는다
+status() { compose ps -a --format '{{.Service}} {{.Image}} {{.Status}}' || true; }
 
 previous=$(sed -n 's/^GOYO_IMAGE=//p' .env | tail -1)
+was_running=$(app_state '{{.Config.Image}}')
 old_head=$(git rev-parse HEAD)
 
 git fetch --quiet origin "$sha"
 git checkout --quiet --detach "$sha"
 set_image "$image"
 
-if ! compose up -d --no-build --wait; then
-  compose ps || true
-  compose logs --tail 40 app jobs || true
-  if [ "$previous" != "$image" ]; then
+if ! compose up -d --no-build --wait --wait-timeout 180; then
+  status
+  echo "자세한 로그는 서버에서 docker compose --profile $profile logs로 보세요" >&2
+  if [ "$(app_state '{{.Config.Image}} {{.State.Health.Status}}')" = "$image healthy" ]; then
+    echo "app은 새 이미지로 떴어요. 다른 서비스(jobs 등)가 healthy가 아니라 실패로 끝내고, 되돌리지 않아요" >&2
+  elif ! git diff --quiet "$old_head" "$sha" -- db/migrations; then
+    # 스키마가 이미 올라갔을 수 있고, 그러면 옛 이미지는 뜨지 않는다
+    echo "이번 배포에 스키마 변경이 있어 자동으로 되돌리지 않아요. README 「스키마를 바꿀 때」의 되돌리기를 서버에서 따르세요" >&2
+  elif [ "$previous" != "$image" ]; then
     echo "새 이미지가 뜨지 않아 이전 상태(${previous:-서버에서 빌드한 이미지}, ${old_head:0:7})로 되돌려요" >&2
     git checkout --quiet --detach "$old_head"
     set_image "$previous"
-    # 새 이미지가 스키마를 이미 올렸으면 옛 이미지는 뜨지 않는다. README 「스키마를 바꿀 때」의 복원 절차를 따른다
-    compose up -d --no-build --wait || echo "이전 이미지도 뜨지 않았어요. README 「스키마를 바꿀 때」의 되돌리기를 보세요" >&2
-    compose ps || true
+    compose up -d --no-build --wait --wait-timeout 180 || echo "이전 이미지도 뜨지 않았어요" >&2
+    status
   fi
   exit 1
 fi
 
-running=$(docker inspect --format '{{.Config.Image}}' "$(compose ps -q app)")
+running=$(app_state '{{.Config.Image}}')
 [ "$running" = "$image" ] || { echo "app이 $image가 아니라 $running으로 떠 있어요" >&2; exit 1; }
 
 if [ "$profile" = deploy ] && ! git diff --quiet "$old_head" "$sha" -- Caddyfile; then
   compose restart proxy
 fi
 
-# 되돌릴 때 쓸 직전 이미지 하나만 남기고 그 전 것은 지운다
-docker image ls --format '{{.Repository}}:{{.Tag}}' "${image%%:*}" \
-  | grep -vxF -e "$image" -e "$previous" | xargs -r docker image rm || true
+# 되돌릴 때 쓸, 방금까지 돌던 이미지 하나만 남기고 그 전 것은 지운다. 같은 이미지를 다시 배포했으면 지우지 않는다
+if [ -n "$was_running" ] && [ "$was_running" != "$image" ]; then
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "${image%%:*}" \
+    | grep -vxF -e "$image" -e "$was_running" | xargs -r docker image rm || true
+fi
 
-compose ps
-echo "배포했어요: $image (이전: ${previous:-서버에서 빌드한 이미지})"
+status
+echo "배포했어요: $image (이전: ${was_running:-없음})"
