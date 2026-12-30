@@ -22,7 +22,8 @@ import { useBusy } from '../lib/useBusy';
 import { DetailTip } from './DetailTip';
 import { keep, readKept, useKept } from './kept';
 import { MessageBox } from './MessageBox';
-import { TemplateManager, ToneToggle, VarChips } from './TemplateManager';
+import { Sections } from './Sections';
+import { TemplateManager, ToneToggle, useTemplateDrafts, VarChips } from './TemplateManager';
 import { isActiveTrial, trialVars } from './TrialCard';
 import { useShare } from './useShare';
 
@@ -72,8 +73,10 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
   const [filter, setFilter] = useKept<Filter>('message:filter', 'ALL');
   const [query, setQuery] = useKept('message:query', '');
   const [selected, setSelected] = useKept<string[]>('message:selected', []);
+  const [section, setSection] = useKept('message:section', 'send');
   // "보냄"은 다른 탭에 다녀오면 지워져야 해서 kept에 두지 않는다
   const [sent, setSent] = useState<string[]>([]);
+  const drafts = useTemplateDrafts();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
 
@@ -81,6 +84,7 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
     const to = readKept<number>('message:to');
     if (to === undefined) return;
     keep('message:to', undefined);
+    setSection('send');
     setSelected([`m_${to}`]);
     setFilter('ALL');
     setQuery('');
@@ -112,152 +116,171 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
 
   return (
     <VStack gap={4}>
-      <Heading level={1}>메시지 보내기</Heading>
-      <Grid columns={columns} gap={3} align="start">
-        <Card>
-          <VStack gap={2}>
-            <Heading level={4} accessibilityLevel={2} weight="bold">
-              ① 문구 고르기
-            </Heading>
-            <ToneToggle tone={tone} onTone={setTone} />
-            <HStack gap={2} wrap="wrap">
-              {dashboard.templates
-                .filter((t) => t.tone === tone && t.code !== 'RENEWAL_REJECT')
-                .map((t) => (
-                  <ToggleButton
-                    key={t.id}
-                    label={t.title}
-                    isPressed={templateId === t.id}
-                    onPressedChange={() => {
-                      setTemplateId(t.id);
-                      write(t.body);
-                    }}
-                  />
-                ))}
-            </HStack>
-            <DetailTip label="보낼 내용" lines={['여기서 고친 내용은 이번 발송에만 적용돼요.']}>
-              <Text type="supporting" color="secondary">
-                보낼 내용
-              </Text>
-            </DetailTip>
-            {picked && picked.tone !== tone && body.trim() && (
-              <Text type="supporting" color="secondary">
-                {`쓰던 내용은 그대로 뒀어요.${pair ? ' 문구를 다시 고르면 바꾼 말투로 채워져요.' : ''}`}
-              </Text>
-            )}
-            <VarChips textarea={textarea} onInsert={write} />
-            <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
-          </VStack>
-        </Card>
-        <Card>
-          <VStack gap={2}>
-            <Heading level={4} accessibilityLevel={2} weight="bold">
-              ② 받는 사람 고르기
-            </Heading>
-            <TextInput
-              label="받는 사람 검색"
-              isLabelHidden
-              size="lg"
-              placeholder="이름 또는 번호 뒤 4자리 검색"
-              value={query}
-              onChange={setQuery}
-            />
-            <HStack gap={2} wrap="wrap">
-              {FILTERS.map(([value, label]) => (
-                <ToggleButton
-                  key={value}
-                  label={label}
-                  isPressed={filter === value}
-                  onPressedChange={() => setFilter(value)}
-                />
-              ))}
-            </HStack>
-            <HStack gap={2} justify="between" align="center" wrap="wrap">
-              <Text type="supporting" color="secondary">{`${chosen.length}명 선택`}</Text>
-              <HStack gap={1}>
-                <Button
-                  label="전체 선택"
-                  size="sm"
-                  onClick={() =>
-                    select(
-                      visible.map((r) => r.key),
-                      true,
-                    )
-                  }
-                />
-                <Button
-                  label="선택 해제"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    select(
-                      visible.map((r) => r.key),
-                      false,
-                    )
-                  }
-                />
-              </HStack>
-            </HStack>
-            {visible.length === 0 ? (
-              <Text color="secondary">해당하는 사람이 없어요.</Text>
-            ) : (
-              // key가 바뀌면 다시 만들어져, 거르는 조건을 바꾼 목록이 처음부터 보인다
-              <VStack key={`${filter}:${q}`} isScrollable style={{ maxHeight: 'calc(var(--spacing-12) * 6)' }}>
-                <List hasDividers density="compact">
-                  {visible.map((r) => (
-                    <CheckboxListItem
-                      key={r.key}
-                      label={
-                        <HStack gap={2} align="center" wrap="wrap">
-                          <Text weight="bold">{r.name}</Text>
-                          <Text type="supporting" color="secondary" hasTabularNumbers>
-                            {fmtPhone(r.phone)}
-                          </Text>
-                        </HStack>
-                      }
-                      aria-label={`${r.name} ${fmtPhone(r.phone)}`}
-                      description={
+      <Heading level={1}>메시지</Heading>
+      <Sections
+        label="메시지 구역"
+        value={section}
+        onChange={setSection}
+        sections={[
+          {
+            key: 'send',
+            label: '보내기',
+            content: (
+              <>
+                <Grid columns={columns} gap={3} align="start" data-reveal>
+                  <Card>
+                    <VStack gap={2}>
+                      <Heading level={4} accessibilityLevel={2} weight="bold">
+                        ① 문구 고르기
+                      </Heading>
+                      <ToneToggle tone={tone} onTone={setTone} />
+                      <HStack gap={2} wrap="wrap">
+                        {dashboard.templates
+                          .filter((t) => t.tone === tone && t.code !== 'RENEWAL_REJECT')
+                          .map((t) => (
+                            <ToggleButton
+                              key={t.id}
+                              label={t.title}
+                              isPressed={templateId === t.id}
+                              onPressedChange={() => {
+                                setTemplateId(t.id);
+                                write(t.body);
+                              }}
+                            />
+                          ))}
+                      </HStack>
+                      <DetailTip label="보낼 내용" lines={['여기서 고친 내용은 이번 발송에만 적용돼요.']}>
                         <Text type="supporting" color="secondary">
-                          {r.sub}
+                          보낼 내용
                         </Text>
-                      }
-                      isChecked={selected.includes(r.key)}
-                      onCheck={(on) => select([r.key], on)}
-                    />
-                  ))}
-                </List>
-              </VStack>
-            )}
-          </VStack>
-        </Card>
-      </Grid>
-      <Card>
-        <VStack gap={3}>
-          <Heading level={4} accessibilityLevel={2} weight="bold">
-            ③ 보내기
-          </Heading>
-          {!body.trim() || !chosen.length ? (
-            <Text type="supporting" color="secondary">
-              문구를 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
-            </Text>
-          ) : (
-            <Grid columns={columns} gap={6} align="start">
-              {chosen.map((r) => (
-                <Preview
-                  key={r.key}
-                  code={dashboard.studio.code}
-                  row={r}
-                  message={fillTpl(dashboard, body, r.vars)}
-                  isSent={sent.includes(`${r.key}:${body}`)}
-                  onSent={() => setSent((now) => [...now, `${r.key}:${body}`])}
-                  reload={reload}
-                />
-              ))}
-            </Grid>
-          )}
-        </VStack>
-      </Card>
-      <TemplateManager dashboard={dashboard} tone={tone} reload={reload} />
+                      </DetailTip>
+                      {picked && picked.tone !== tone && body.trim() && (
+                        <Text type="supporting" color="secondary">
+                          {`쓰던 내용은 그대로 뒀어요.${pair ? ' 문구를 다시 고르면 바꾼 말투로 채워져요.' : ''}`}
+                        </Text>
+                      )}
+                      <VarChips textarea={textarea} onInsert={write} />
+                      <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
+                    </VStack>
+                  </Card>
+                  <Card>
+                    <VStack gap={2}>
+                      <Heading level={4} accessibilityLevel={2} weight="bold">
+                        ② 받는 사람 고르기
+                      </Heading>
+                      <TextInput
+                        label="받는 사람 검색"
+                        isLabelHidden
+                        size="lg"
+                        placeholder="이름 또는 번호 뒤 4자리 검색"
+                        value={query}
+                        onChange={setQuery}
+                      />
+                      <HStack gap={2} wrap="wrap">
+                        {FILTERS.map(([value, label]) => (
+                          <ToggleButton
+                            key={value}
+                            label={label}
+                            isPressed={filter === value}
+                            onPressedChange={() => setFilter(value)}
+                          />
+                        ))}
+                      </HStack>
+                      <HStack gap={2} justify="between" align="center" wrap="wrap">
+                        <Text type="supporting" color="secondary">{`${chosen.length}명 선택`}</Text>
+                        <HStack gap={1}>
+                          <Button
+                            label="전체 선택"
+                            size="sm"
+                            onClick={() =>
+                              select(
+                                visible.map((r) => r.key),
+                                true,
+                              )
+                            }
+                          />
+                          <Button
+                            label="선택 해제"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              select(
+                                visible.map((r) => r.key),
+                                false,
+                              )
+                            }
+                          />
+                        </HStack>
+                      </HStack>
+                      {visible.length === 0 ? (
+                        <Text color="secondary">해당하는 사람이 없어요.</Text>
+                      ) : (
+                        // key가 바뀌면 다시 만들어져, 거르는 조건을 바꾼 목록이 처음부터 보인다
+                        <VStack key={`${filter}:${q}`} isScrollable style={{ maxHeight: 'calc(var(--spacing-12) * 6)' }}>
+                          <List hasDividers density="compact">
+                            {visible.map((r) => (
+                              <CheckboxListItem
+                                key={r.key}
+                                label={
+                                  <HStack gap={2} align="center" wrap="wrap">
+                                    <Text weight="bold">{r.name}</Text>
+                                    <Text type="supporting" color="secondary" hasTabularNumbers>
+                                      {fmtPhone(r.phone)}
+                                    </Text>
+                                  </HStack>
+                                }
+                                aria-label={`${r.name} ${fmtPhone(r.phone)}`}
+                                description={
+                                  <Text type="supporting" color="secondary">
+                                    {r.sub}
+                                  </Text>
+                                }
+                                isChecked={selected.includes(r.key)}
+                                onCheck={(on) => select([r.key], on)}
+                              />
+                            ))}
+                          </List>
+                        </VStack>
+                      )}
+                    </VStack>
+                  </Card>
+                </Grid>
+                <Card>
+                  <VStack gap={3}>
+                    <Heading level={4} accessibilityLevel={2} weight="bold">
+                      ③ 보내기
+                    </Heading>
+                    {!body.trim() || !chosen.length ? (
+                      <Text type="supporting" color="secondary">
+                        문구를 고르고 받는 사람을 선택하면 사람별 미리보기가 여기에 나와요.
+                      </Text>
+                    ) : (
+                      <Grid columns={columns} gap={6} align="start">
+                        {chosen.map((r) => (
+                          <Preview
+                            key={r.key}
+                            code={dashboard.studio.code}
+                            row={r}
+                            message={fillTpl(dashboard, body, r.vars)}
+                            isSent={sent.includes(`${r.key}:${body}`)}
+                            onSent={() => setSent((now) => [...now, `${r.key}:${body}`])}
+                            reload={reload}
+                          />
+                        ))}
+                      </Grid>
+                    )}
+                  </VStack>
+                </Card>
+              </>
+            ),
+          },
+          {
+            key: 'templates',
+            label: '문구 관리',
+            content: <TemplateManager dashboard={dashboard} drafts={drafts} tone={tone} onTone={setTone} reload={reload} />,
+          },
+        ]}
+      />
     </VStack>
   );
 }

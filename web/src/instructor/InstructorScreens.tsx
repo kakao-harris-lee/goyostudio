@@ -177,11 +177,9 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
     careView.rosterBack = back;
     try {
       await loadRoster(today);
-      return true;
     } catch (e) {
       careView.rosterBack = shownBack.current;
       showError((e as Error).message);
-      return false;
     }
   };
 

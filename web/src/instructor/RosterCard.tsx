@@ -19,6 +19,7 @@ import { monthDay } from '../lib/format';
 import { readRoute } from '../lib/route';
 import type { Attendee, Dashboard, InstructorMember, Roster } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
+import { useKept } from './kept';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
 
@@ -39,7 +40,7 @@ type Props = {
 };
 
 export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
-  const [opened, setOpened] = useState<{ date: string; keys: (number | 'others')[] }>({ date: '', keys: [] });
+  const [opened, setOpened] = useKept<{ date: string; keys: (number | 'others')[] }>('care:roster', { date: '', keys: [] });
   const [adding, setAdding] = useState<number>();
   const back = Math.round((Date.parse(dashboard.today) - Date.parse(roster.date)) / 86400000);
   const isToday = back === 0;
@@ -61,15 +62,17 @@ export function RosterCard({ dashboard, roster, onShift, reload }: Props) {
     list.map((x) => (
       <AttendeeRow key={x.log_id} dashboard={dashboard} attendee={x} date={roster.date} reload={reload} />
     ));
+  const total = roster.classes.reduce((sum, k) => sum + k.attendees.length, roster.others.length);
   const target = roster.classes.find((c) => c.id === adding);
 
   return (
-    <Card id="care-roster">
+    <Card>
       <VStack gap={2}>
         <HStack gap={2} justify="between" align="center">
-          <Heading level={2} tabIndex={-1}>
-            {isToday ? '오늘 수업' : '지난 수업'}
-          </Heading>
+          <HStack gap={2} align="center" wrap="wrap">
+            <Heading level={2}>{isToday ? '오늘 수업' : '지난 수업'}</Heading>
+            <Text type="supporting" color="secondary">{`출석 ${total}명`}</Text>
+          </HStack>
           <HStack gap={1} align="center">
             <IconButton
               label="이전 날"
