@@ -91,8 +91,8 @@ function Flow({ onTab }: { onTab: (tab: AdminTab) => void }) {
         {lines.map(([who, text]) => (
           <HStack key={text} gap={2} align="start">
             {/* 이름표 글자 수가 달라도 설명이 같은 자리에서 시작한다 */}
-            <HStack width="calc(var(--spacing-12) + var(--spacing-1))" style={{ flexShrink: 0 }}>
-              <Token label={who} color={WHO_COLORS[who]} size="sm" />
+            <HStack width="calc(var(--spacing-12) + var(--spacing-3))" style={{ flexShrink: 0 }}>
+              <Token label={who} color={WHO_COLORS[who]} />
             </HStack>
             <StackItem size="fill">
               <Text>{text}</Text>
