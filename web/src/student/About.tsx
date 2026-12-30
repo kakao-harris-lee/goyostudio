@@ -10,7 +10,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { WEEKDAYS, won } from '../lib/format';
 import { isIntroCheckPending, navigate } from '../lib/route';
@@ -39,12 +39,15 @@ function classToken(c: AboutClass, weekday: number) {
   return c.allow_trial ? <Token label={`체험 가능 · ${won(c.trial_price)}`} color="green" /> : undefined;
 }
 
-function TextSection({ title, body }: { title: string; body: string }) {
-  if (!body) return null;
+function TextSection({ title, body, avatar }: { title: string; body: string; avatar?: ReactNode }) {
+  if (!body && !avatar) return null;
   return (
     <Card variant="transparent">
       <VStack gap={2}>
-        <Text weight="bold">{title}</Text>
+        <HStack gap={2} align="center">
+          {avatar}
+          <Text weight="bold">{title}</Text>
+        </HStack>
         <Text>
           {body.split('\n').map((line, i) => (
             <Fragment key={i}>
@@ -79,6 +82,7 @@ export function About({ studio }: { studio: Studio }) {
           data.link_kakao,
           data.link_map,
           data.photos.profile,
+          data.photos.logo,
           data.photos.studio.length,
           data.classes.length,
         ].some(Boolean);
@@ -125,6 +129,7 @@ export function About({ studio }: { studio: Studio }) {
   }
 
   const photoUrl = (id: number) => `/api/public/photos/${id}?studio=${encodeURIComponent(studio.code)}`;
+  const { profile } = about.photos;
   const days = [1, 2, 3, 4, 5, 6, 7]
     .map((d) => [d, about.classes.filter((c) => String(c.weekdays).split(',').includes(String(d)))] as const)
     .filter(([, list]) => list.length);
@@ -138,8 +143,10 @@ export function About({ studio }: { studio: Studio }) {
     <VStack gap={4}>
       <Card variant="transparent">
         <VStack gap={2} hAlign="center">
-          {about.photos.profile && (
-            <Avatar size={96} src={photoUrl(about.photos.profile)} alt={`${studio.name} 프로필 사진`} />
+          {about.photos.logo ? (
+            <img className="about-logo" src={photoUrl(about.photos.logo)} alt={`${studio.name} 로고`} />
+          ) : (
+            profile && <Avatar size={96} src={photoUrl(profile)} alt={`${studio.name} 프로필 사진`} />
           )}
           <Heading level={1}>{studio.name}</Heading>
           {about.intro_tagline && <Text>{about.intro_tagline}</Text>}
@@ -165,7 +172,14 @@ export function About({ studio }: { studio: Studio }) {
         </Carousel>
       )}
       <TextSection title="스튜디오 소개" body={about.intro_studio} />
-      <TextSection title={studio.instructor_name || '운영자 소개'} body={about.intro_instructor} />
+      {/* 로고가 맨 위를 차지하면 프로필 사진은 운영자 소개 옆으로 옮긴다 */}
+      <TextSection
+        title={studio.instructor_name || '운영자 소개'}
+        body={about.intro_instructor}
+        avatar={
+          about.photos.logo && profile && <Avatar size={48} src={photoUrl(profile)} alt={`${studio.name} 프로필 사진`} />
+        }
+      />
       {days.length > 0 && (
         <Card>
           <VStack gap={2}>

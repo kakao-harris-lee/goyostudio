@@ -2962,6 +2962,17 @@ def main():
     p2 = upload(ca, "studio-a", "PROFILE", jpeg)[1]
     studio_ids = [upload(ca, "studio-a", "STUDIO", jpeg)[1]["id"] for _ in range(5)]
     sixth = upload(ca, "studio-a", "STUDIO", jpeg)[0]
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+    logo1 = upload(ca, "studio-a", "LOGO", jpeg)[1]
+    logo2 = upload(ca, "studio-a", "LOGO", png)[1]
+    logo_served = new_client().get(f"/api/public/photos/{logo2['id']}?studio=studio-a")
+    logo_about = call(new_client(), "GET", "/api/public/about", "studio-a")[1]["photos"]
+    logo_gone = call(ca, "DELETE", f"/api/studio/photos/{logo2['id']}", "studio-a")[1]["photos"]
+    check("로고: PNG·JPEG만 받고 한 장만 남김, 공개 about에 실림, 프로필 사진은 그대로, 삭제하면 비움",
+          upload(ca, "studio-a", "LOGO", b"GIF89a" + b"0" * 100)[0] == 400 and logo2["photos"]["logo"] == logo2["id"] != logo1["id"]
+          and logo_served.mimetype == "image/png" and logo_about == {"profile": p2["id"], "logo": logo2["id"], "studio": studio_ids}
+          and logo_gone["logo"] is None and logo_gone["profile"] == p2["id"]
+          and new_client().get(f"/api/public/photos/{logo1['id']}?studio=studio-a").status_code == 404, (logo2, logo_about, logo_gone))
     served = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-a")
     cross = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-b").status_code
     cross_delete = call(cb, "DELETE", f"/api/studio/photos/{p2['id']}", "studio-b")[0]
