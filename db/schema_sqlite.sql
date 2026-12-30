@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS studios (
     verify_channel    TEXT NOT NULL DEFAULT '',       -- 스튜디오를 확인할 https:// 주소 0~6개, 줄바꿈 구분 (공개 안 함)
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
     terms_agreed_at   TEXT,                           -- 개설 때 약관에 동의한 시각 (데모·시드는 NULL)
-    legal_version     TEXT NOT NULL DEFAULT ''        -- 동의한 약관 판
+    legal_version     TEXT NOT NULL DEFAULT '',       -- 동의한 약관 판
+    cash_receipt_enabled INTEGER NOT NULL DEFAULT 1   -- 0이면 현금영수증 발급 할 일과 안내를 만들지 않는다
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_studios_owner_email ON studios(owner_email) WHERE owner_email <> '';

@@ -398,7 +398,8 @@ REFUND_MAX = 9_999_999
 
 
 def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
-    needs_receipt = kind != "REFUND_REVERSAL" and method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
+    enabled = conn.execute("SELECT cash_receipt_enabled FROM studios WHERE id = ?", (studio_id,)).fetchone()[0]
+    needs_receipt = enabled and kind != "REFUND_REVERSAL" and method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
     cur = conn.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
@@ -498,6 +499,7 @@ def studio_dict(studio):
     d = dict(studio)
     d.pop("password_hash", None)
     d["is_demo"] = bool(d["is_demo"])
+    d["cash_receipt_enabled"] = bool(d["cash_receipt_enabled"])
     return d
 
 
@@ -1717,6 +1719,9 @@ def studio_endpoint():
     toss_enabled = data.get("toss_link_enabled", bool(s["toss_link_enabled"]))
     if not isinstance(toss_enabled, bool):
         return error_response("토스 송금 버튼은 켜기 또는 끄기로 보내 주세요.", 400)
+    cash_receipt_enabled = data.get("cash_receipt_enabled", bool(s["cash_receipt_enabled"]))
+    if not isinstance(cash_receipt_enabled, bool):
+        return error_response("현금영수증 발급 관리는 사용 또는 미사용으로 보내 주세요.", 400)
 
     bank_name = text.get("bank_name", s["bank_name"])
     bank_holder = text.get("bank_holder", s["bank_holder"])
@@ -1781,7 +1786,7 @@ def studio_endpoint():
             intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
             grace_days=?, remind_days=?, remind_count=?,
             bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
-            renewal_guide=?, msg_soft=?, msg_plain=?, closed_dates=?
+            renewal_guide=?, msg_soft=?, msg_plain=?, closed_dates=?, cash_receipt_enabled=?
         WHERE id=?
         """,
         (
@@ -1799,6 +1804,7 @@ def studio_endpoint():
             text.get("msg_soft", s["msg_soft"]),
             text.get("msg_plain", s["msg_plain"]),
             closed_dates,
+            int(cash_receipt_enabled),
             sid,
         ),
     )
@@ -1884,7 +1890,7 @@ def dashboard():
     cash_receipt_rows = conn.execute(
         "SELECT id, member_name, product_title, kind, amount, payment_method, paid_at FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED' ORDER BY paid_at, id",
         (studio["id"],),
-    ).fetchall()
+    ).fetchall() if studio["cash_receipt_enabled"] else []
 
     today_checkins = conn.execute(
         "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
@@ -3606,7 +3612,7 @@ def payments_summary():
         """,
         (studio_id,),
     )]
-    cash_receipt_needed = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED'", (studio_id,)).fetchone()[0]
+    cash_receipt_needed = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED'", (studio_id,)).fetchone()[0] if g.studio["cash_receipt_enabled"] else 0
     conn.close()
     return jsonify({
         "month": month,

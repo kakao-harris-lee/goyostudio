@@ -154,7 +154,7 @@ function PassDialog({ dashboard, reload, onNotice, state, onPick, onClose, onDon
                   <RadioListItem key={value} value={value} label={label} />
                 ))}
               </RadioList>
-              {pay !== 'CARD' && picked && picked.price >= 100000 && <Banner status="warning" title={text.receiptNote} />}
+              {dashboard.studio.cash_receipt_enabled && pay !== 'CARD' && picked && picked.price >= 100000 && <Banner status="warning" title={text.receiptNote} />}
               {target.kind === 'EXTEND' && picked && (
                 <ExtendNotice dashboard={dashboard} member={target.member} product={picked} />
               )}

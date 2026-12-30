@@ -1,0 +1,1 @@
+ALTER TABLE studios ADD COLUMN cash_receipt_enabled INTEGER NOT NULL DEFAULT 1;

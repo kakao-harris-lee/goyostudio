@@ -127,7 +127,10 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
   };
 
   const approveLabel = `${r.payment_method === 'CARD' ? '결제' : '입금'} 확인 · 연장 승인`;
-  const isCashOver = (r.payment_method === 'TRANSFER' || r.payment_method === 'CASH') && r.amount >= 100000;
+  const isCashOver =
+    dashboard.studio.cash_receipt_enabled &&
+    (r.payment_method === 'TRANSFER' || r.payment_method === 'CASH') &&
+    r.amount >= 100000;
   return (
     <Card ref={ref} variant="muted">
       <VStack gap={2}>

@@ -144,6 +144,7 @@ export type Registration = {
 export type DashboardStudio = Studio & {
   status: 'PENDING' | 'VERIFIED' | 'SUSPENDED';
   phone_public: number;
+  cash_receipt_enabled: boolean;
   bank_holder: string;
   closed_dates: string;
   studio_guide: string;
