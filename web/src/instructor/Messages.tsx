@@ -14,7 +14,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { dateText, fmtPhone } from '../lib/format';
 import { fillTpl } from '../lib/templates';
 import type { Dashboard } from '../lib/types';
@@ -33,6 +33,8 @@ const FILTERS = [
   ['OVERDUE', '만료 후'],
   ['TRIAL', '체험 신청자'],
 ] as const;
+
+const LIST_HEIGHT = 'calc(var(--spacing-12) * 6)';
 
 type Filter = (typeof FILTERS)[number][0];
 
@@ -78,7 +80,17 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
   const [sent, setSent] = useState<string[]>([]);
   const drafts = useTemplateDrafts();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const columns = useMediaQuery('(min-width: 768px)') ? 2 : 1;
+  const isWide = useMediaQuery('(min-width: 768px)');
+  const columns = isWide ? 2 : 1;
+  const [top, setTop] = useState(0);
+  // 위쪽 안내 띠의 높이가 스튜디오와 폭마다 달라, 두 카드가 시작하는 자리를 재서 남은 화면을 채운다
+  const measureTop = useCallback((grid: HTMLDivElement | null) => {
+    if (!grid) return;
+    const observer = new ResizeObserver(() => setTop(grid.offsetTop));
+    setTop(grid.offsetTop);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     const to = readKept<number>('message:to');
@@ -127,9 +139,16 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
             label: '보내기',
             content: (
               <>
-                <Grid columns={columns} gap={3} align="start" data-reveal>
+                <Grid
+                  ref={measureTop}
+                  columns={columns}
+                  gap={3}
+                  // 빼는 간격은 비어 있는 ③ 카드와 그 위아래 여백이다
+                  minHeight={isWide ? `calc(100dvh - ${top}px - var(--spacing-12) * 2 - var(--spacing-4))` : undefined}
+                  data-reveal
+                >
                   <Card>
-                    <VStack gap={2}>
+                    <VStack gap={2} height="100%">
                       <Heading level={4} accessibilityLevel={2} weight="bold">
                         ① 문구 고르기
                       </Heading>
@@ -160,11 +179,20 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
                         </Text>
                       )}
                       <VarChips textarea={textarea} onInsert={write} />
-                      <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
+                      <TextArea
+                        ref={textarea}
+                        label="보낼 내용"
+                        isLabelHidden
+                        rows={5}
+                        value={body}
+                        onChange={write}
+                        containerStyle={{ display: 'grid', flexGrow: 1 }}
+                        controlStyle={{ display: 'grid', alignItems: 'stretch', flexGrow: 1 }}
+                      />
                     </VStack>
                   </Card>
                   <Card>
-                    <VStack gap={2}>
+                    <VStack gap={2} height="100%">
                       <Heading level={4} accessibilityLevel={2} weight="bold">
                         ② 받는 사람 고르기
                       </Heading>
@@ -216,7 +244,12 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
                         <Text color="secondary">해당하는 사람이 없어요.</Text>
                       ) : (
                         // key가 바뀌면 다시 만들어져, 거르는 조건을 바꾼 목록이 처음부터 보인다
-                        <VStack key={`${filter}:${q}`} isScrollable style={{ maxHeight: 'calc(var(--spacing-12) * 6)' }}>
+                        <VStack
+                          key={`${filter}:${q}`}
+                          isScrollable
+                          // 옆 카드가 있으면 명단 길이와 상관없이 카드에 남은 높이를 채운다
+                          style={isWide ? { flex: `1 0 ${LIST_HEIGHT}`, height: 0 } : { maxHeight: LIST_HEIGHT }}
+                        >
                           <List hasDividers density="compact">
                             {visible.map((r) => (
                               <CheckboxListItem
