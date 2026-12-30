@@ -86,6 +86,16 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
     setQuery('');
   }, []);
 
+  const picked = dashboard.templates.find((t) => t.id === templateId);
+  // 할 일 탭에서 바꾼 말투도 여기에 맞춘다. 직접 고친 내용은 지우지 않는다
+  useLayoutEffect(() => {
+    if (!picked || picked.tone === tone || body !== picked.body) return;
+    const other = dashboard.templates.find((t) => t.code === picked.code && t.tone === tone);
+    if (!other) return;
+    setTemplateId(other.id);
+    write(other.body);
+  }, [tone]);
+
   const rows = messageRows(dashboard);
   const q = query.trim().toLowerCase();
   const visible = rows.filter(
@@ -131,6 +141,11 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
                 보낼 내용
               </Text>
             </DetailTip>
+            {picked && picked.tone !== tone && body.trim() && (
+              <Text type="supporting" color="secondary">
+                쓰던 내용은 그대로 뒀어요. 문구를 다시 고르면 바꾼 말투로 채워져요.
+              </Text>
+            )}
             <VarChips textarea={textarea} onInsert={write} />
             <TextArea ref={textarea} label="보낼 내용" isLabelHidden rows={5} value={body} onChange={write} />
           </VStack>

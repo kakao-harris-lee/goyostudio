@@ -109,7 +109,7 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
   );
 
   // 뒤의 요청에 밀린 호출도 그 요청이 끝나야 끝난다. reload를 기다린 버튼이 옛 값으로 다시 저장하면 안 된다
-  const loadDashboard = useCallback(() => {
+  const loadDashboard = useCallback((beforeShow?: () => Promise<void>) => {
     const seq = latestDashboard.current.seq + 1;
     const request = async (): Promise<void> => {
       // 사라진 화면의 재조회는 401을 받아 수강생 화면에 로그인 안내를 띄운다
@@ -120,6 +120,10 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
         if (data.studio.code !== readRoute().studio) return;
         await loadRoster(data.today).catch(() => setRoster(null));
         if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
+        if (beforeShow) {
+          await beforeShow();
+          if (seq !== latestDashboard.current.seq) return latestDashboard.current.done;
+        }
         setDashboard(data);
         setLoadFailed(false);
         onStudio(data.studio);
@@ -171,13 +175,15 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
 
   const shiftRoster = async (today: string, step: number) => {
     const next = careView.rosterBack + step;
-    if (next < 0 || next > 6) return;
+    if (next < 0 || next > 6) return false;
     careView.rosterBack = next;
     try {
       await loadRoster(today);
+      return true;
     } catch (e) {
       careView.rosterBack = shownBack.current;
       showError((e as Error).message);
+      return false;
     }
   };
 
