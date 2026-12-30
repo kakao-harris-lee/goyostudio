@@ -122,6 +122,18 @@ export const STUDIO_STEPS: Step[] = [
         : 'https://qr.kakaopay.com/ 또는 https://link.kakaopay.com/ 으로 시작하는 주소를 입력해 주세요.',
   },
   {
+    key: 'cash_receipt_enabled',
+    label: '현금영수증 발급 관리',
+    title: '현금영수증 발급을 관리할까요?',
+    hint: '사용하면 10만 원 이상 계좌이체·현금 결제마다 할 일에 발급 카드가 남아요.',
+    kind: 'choice',
+    options: [
+      [true, '사용'],
+      [false, '미사용'],
+    ],
+    show: (v) => (v ? '사용' : '미사용'),
+  },
+  {
     key: 'grace_days',
     label: '재등록 유예 기간',
     title: '만료 후 며칠까지 남은 횟수를 이어 줄까요?',

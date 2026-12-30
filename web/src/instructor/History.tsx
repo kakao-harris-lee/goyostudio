@@ -185,15 +185,27 @@ export function History({ dashboard, visit, reload, onTab }: Props) {
           reload={reloadAll}
         />
       ) : (
-        <Items code={code} today={dashboard.today} history={loaded} reload={reloadAll} />
+        <Items
+          code={code}
+          today={dashboard.today}
+          hasReceipts={dashboard.studio.cash_receipt_enabled}
+          history={loaded}
+          reload={reloadAll}
+        />
       )}
     </VStack>
   );
 }
 
-type ItemsProps = { code: string; today: string; history: ItemHistory; reload: () => Promise<void> };
+type ItemsProps = {
+  code: string;
+  today: string;
+  hasReceipts: boolean;
+  history: ItemHistory;
+  reload: () => Promise<void>;
+};
 
-function Items({ code, today, history, reload }: ItemsProps) {
+function Items({ code, today, hasReceipts, history, reload }: ItemsProps) {
   const rows: { id?: number; name: string; when: string; detail: string; end?: ReactNode }[] =
     history.kind === 'payments'
       ? history.items.map((i) => ({
@@ -203,7 +215,7 @@ function Items({ code, today, history, reload }: ItemsProps) {
             PAID_KIND_LABELS[i.kind] || i.kind,
             i.product_title,
             PAY_LABELS[i.payment_method] || i.payment_method,
-            CASH_RECEIPT_LABELS[i.cash_receipt_status ?? ''],
+            hasReceipts && CASH_RECEIPT_LABELS[i.cash_receipt_status ?? ''],
           ]
             .filter(Boolean)
             .join(' · '),

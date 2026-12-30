@@ -40,6 +40,7 @@ MIGRATION_HASHES = {
     "0001_baseline.sql": "3166a281921ac4c05898d3d17a07b359160e470a9a890911f406804da0db754d",
     "0002_social_links.sql": "169bd4ebea6c2d48e23a7c7341dde96a7008764b9bb916520c5c3518e79d1c3f",
     "0003_consent.sql": "15b6f8b12b60a9eb6b1e03a097490411fbb15d27deb83f256daabc221d2292dc",
+    "0004_cash_receipt_enabled.sql": "5bd4dda31f5525e6d550284ecabf0c63935df1d3874bf584d76ac36b837a3b92",
 }
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"], "terms_agreed": True}
 
@@ -1076,6 +1077,23 @@ def payments_summary_check(ca, cb):
           snap(cb, "studio-b") == start_b and snap(ca, "studio-a")["month"] == today_kst().strftime("%Y-%m") and summary(ca, "studio-a", other_month)[1]["paid"]["total"] == 0
           and [summary(ca, "studio-a", m)[0] for m in ("2026-13", "x", "2026-1")] == [400] * 3 and summary(anon, "studio-a")[0] == 401, (snap(cb, "studio-b"), start_b))
 
+    def receipts():
+        return snap(ca, "studio-a")["cash_receipt_needed"], len(call(ca, "GET", "/api/dashboard", "studio-a")[1]["cash_receipts"])
+
+    was_on = receipts()
+    bad_flag = [call(ca, "POST", "/api/studio", "studio-a", {"cash_receipt_enabled": v})[0] for v in ("false", 0)]
+    off = call(ca, "POST", "/api/studio", "studio-a", {"cash_receipt_enabled": False})[1]["cash_receipt_enabled"]
+    call(anon, "POST", "/api/renewals", "studio-a", {"member_id": made[1], "phone_last4": "8402", "product_id": dear, "payment_method": "TRANSFER"})
+    off_request = next(r["id"] for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] == made[1])
+    call(ca, "POST", f"/api/renewals/{off_request}/approve", "studio-a")
+    while_off = receipts()
+    off_status = query("SELECT cash_receipt_status FROM payments WHERE renewal_request_id=?", off_request)
+    on = call(ca, "POST", "/api/studio", "studio-a", {"cash_receipt_enabled": True})[1]["cash_receipt_enabled"]
+    check("현금영수증 발급 관리: 기본은 사용이고, 미사용이면 할 일과 미발급 건수가 비며 그동안 받은 22만 원 이체는 발급 대상이 되지 않고, 다시 사용으로 바꾸면 전에 남은 건만 돌아온다(불리언이 아니면 400)",
+          call(cb, "GET", "/api/studio", "studio-b")[1]["cash_receipt_enabled"] is True and was_on[0] >= 1 and was_on[0] == was_on[1] and bad_flag == [400, 400]
+          and off is False and while_off == (0, 0) and off_status == [("NONE",)] and on is True and receipts() == was_on,
+          (was_on, bad_flag, off, while_off, off_status, on, receipts()))
+
     conn = database.get_conn()
     for mid in made:
         conn.execute("DELETE FROM payments WHERE member_id=?", (mid,))
@@ -1287,11 +1305,11 @@ def migration_checks():
         conn.commit()
         conn.close()
         database.init_db()
-        kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version FROM studios"),
+        kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version, cash_receipt_enabled FROM studios"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM members"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM trial_bookings"))
-        check("버전 2 DB는 3으로 올라가고 기존 행은 동의 기록 없이 남는다",
-              kept == ([(3,)], [("옛 스튜디오", None, "")], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
+        check("버전 2 DB는 4로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
+              kept == ([(4,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
 
         fake = os.path.join(TMP_DIR, "migrations")
         os.mkdir(fake)
