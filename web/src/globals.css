@@ -36,6 +36,13 @@ body:has(.pinned-action) {
   object-fit: contain;
 }
 
+/* 가로로 돌린 휴대폰처럼 낮은 화면에서는 포스터를 스크롤해 버튼에 닿는다 */
+@media screen {
+  .qr-poster > * {
+    overflow-y: auto;
+  }
+}
+
 /* 대화상자를 열어도 뒤의 화면이 문서에 남아 있어, 인쇄에서는 QR 포스터만 남긴다 */
 @media print {
   body:has(.qr-poster) * {

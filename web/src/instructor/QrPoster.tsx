@@ -86,10 +86,10 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
         <Heading level={2} className="qr-poster-title">
           {title}
         </Heading>
-        {/* 화면이 낮으면 QR을 줄여 인쇄와 닫기 버튼이 화면 밖으로 밀리지 않게 한다 */}
+        {/* 화면이 낮으면 QR을 줄여 인쇄와 닫기 버튼이 화면 밖으로 밀리지 않게 한다. 가로로 돌린 휴대폰에서는 더 줄이지 않고 스크롤한다 */}
         <VStack
           width="100%"
-          maxWidth={`min(${isWide ? '60vmin' : '320px'}, calc(100dvh - var(--spacing-12) * 8))`}
+          maxWidth={`max(calc(var(--spacing-12) * 4), min(${isWide ? '60vmin' : '320px'}, calc(100dvh - var(--spacing-12) * 8)))`}
           className="qr-poster-code"
         >
           <QrCode link={link} label={title} />
