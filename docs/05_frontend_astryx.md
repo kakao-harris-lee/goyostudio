@@ -11,7 +11,7 @@
 | 항목 | 결정 |
 |---|---|
 | 브랜드 방향 | 지금의 차분한 세이지 톤을 다듬는다. 새 색을 더하지 않는다. |
-| UI 라이브러리 | Astryx 0.7.30 (`@astryxdesign/core`, `theme-neutral`, `cli`). 세 패키지 버전을 똑같이 고정한다. |
+| UI 라이브러리 | Astryx 0.7.36 (`@astryxdesign/core`, `theme-neutral`, `cli`). 세 패키지 버전을 똑같이 고정한다. |
 | 앱 위치 | 저장소의 `web/` (Vite + React 19 + TypeScript). 의존성은 `web/package.json`에 두고 홈 폴더 설치본에 기대지 않는다. |
 | 스타일 | Astryx의 Plain CSS 경로. StyleX 컴파일러와 Tailwind는 쓰지 않는다. 모양은 `goyo` 테마에서 바꾸고 화면마다 덮어쓰지 않는다. |
 | 주소 | `/<코드>/<화면>`(화면: 없으면 출석, `trial`, `register`, `about`, `pass`, `admin`; 강사 탭은 `?tab=…`). 2026-12-23에 이 형태로 바꿨다(`docs/04_launch_readiness.md` 3.6). 옛 `/?mode=…&studio=…&tab=…`도 읽어서 새 주소로 바꿔 준다. |

@@ -307,6 +307,8 @@ function TrialForm({ studio, state, setState, slotsFailed, onBooked }: FormProps
                     padding={3}
                     isSelected={!!selected && sameSlot(selected, s)}
                     isDisabled={full}
+                    // 하나만 고르는 목록이라, Astryx 0.7.33부터 카드 앞에 그리는 체크박스는 끈다
+                    renderIndicator={() => null}
                     onChange={() => pick({ slot: s })}
                   >
                     <HStack justify="between" align="center" gap={2}>
