@@ -44,14 +44,15 @@ function jump(id: string) {
 type Props = {
   dashboard: Dashboard;
   roster: Roster | null;
-  onShiftRoster: (step: number) => Promise<boolean>;
+  onShiftRoster: (step: number) => void;
+  onTodayRoster: () => Promise<boolean>;
   notice: Notice | null;
   onNotice: (notice: Notice | null) => void;
   reload: Reload;
   onTab: (tab: AdminTab) => void;
 };
 
-export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reload, onTab }: Props) {
+export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, onNotice, reload, onTab }: Props) {
   const { studio, counts, care_list, pending_list, paused_visits, renewal_requests, cash_receipts } = dashboard;
   const [showQr, setShowQr] = useState(false);
   const [tone, setTone] = useKept('message:tone', 'soft');
@@ -71,8 +72,7 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
   const openTodayRoster = async (shown: Roster) => {
     if (shown.date === dashboard.today) return jump('care-roster');
     jumpToRoster.current = true;
-    const back = Math.round((Date.parse(dashboard.today) - Date.parse(shown.date)) / 86400000);
-    if (!(await onShiftRoster(-back))) jumpToRoster.current = false;
+    if (!(await onTodayRoster())) jumpToRoster.current = false;
   };
   const openQr = () => {
     storeSet(studioKey('goyo_qr_opened', studio.code), true);

@@ -173,10 +173,8 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
     loadSchedule();
   };
 
-  const shiftRoster = async (today: string, step: number) => {
-    const next = careView.rosterBack + step;
-    if (next < 0 || next > 6) return false;
-    careView.rosterBack = next;
+  const showRoster = async (today: string, back: number) => {
+    careView.rosterBack = back;
     try {
       await loadRoster(today);
       return true;
@@ -185,6 +183,11 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
       showError((e as Error).message);
       return false;
     }
+  };
+
+  const shiftRoster = (today: string, step: number) => {
+    const next = careView.rosterBack + step;
+    if (next >= 0 && next <= 6) showRoster(today, next);
   };
 
   const note = dashboard && STUDIO_STATUS_NOTES[dashboard.studio.status];
@@ -221,6 +224,7 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
                 dashboard={dashboard}
                 roster={roster}
                 onShiftRoster={(step) => shiftRoster(dashboard.today, step)}
+                onTodayRoster={() => showRoster(dashboard.today, 0)}
                 notice={notice}
                 onNotice={showNotice}
                 reload={loadDashboard}
