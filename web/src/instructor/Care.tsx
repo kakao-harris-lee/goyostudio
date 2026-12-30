@@ -9,7 +9,7 @@ import { StackItem } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { dateText, isoDate, monthDay, PAY_LABELS, won } from '../lib/format';
 import type { AdminTab } from '../lib/route';
@@ -30,7 +30,7 @@ import { ToneToggle } from './TemplateManager';
 import { useInstructorToast } from './toasts';
 import { isActiveTrial, TrialCard } from './TrialCard';
 import { useAction } from './useAction';
-import { useLeave } from './useLeave';
+import { useLeave, type Reload } from './useLeave';
 
 const CARE_FOLD = 5;
 
@@ -45,13 +45,14 @@ type Props = {
   dashboard: Dashboard;
   roster: Roster | null;
   onShiftRoster: (step: number) => void;
+  onTodayRoster: () => Promise<boolean>;
   notice: Notice | null;
   onNotice: (notice: Notice | null) => void;
-  reload: () => Promise<void>;
+  reload: Reload;
   onTab: (tab: AdminTab) => void;
 };
 
-export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reload, onTab }: Props) {
+export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, onNotice, reload, onTab }: Props) {
   const { studio, counts, care_list, pending_list, paused_visits, renewal_requests, cash_receipts } = dashboard;
   const [showQr, setShowQr] = useState(false);
   const [tone, setTone] = useKept('message:tone', 'soft');
@@ -62,6 +63,17 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
 
   const trials = dashboard.trial_bookings.filter(isActiveTrial);
   const paidPending = pending_list.filter((m) => m.register_paid_at).length;
+  // 지난 날짜를 보던 명단은 오늘 명단이 화면에 온 뒤에 이동해야 제목이 「오늘 수업」으로 읽힌다
+  const jumpToRoster = useRef(false);
+  useEffect(() => {
+    if (jumpToRoster.current && roster?.date === dashboard.today) jump('care-roster');
+    jumpToRoster.current = false;
+  }, [roster]);
+  const openTodayRoster = async (shown: Roster) => {
+    if (shown.date === dashboard.today) return jump('care-roster');
+    jumpToRoster.current = true;
+    if (!(await onTodayRoster())) jumpToRoster.current = false;
+  };
   const openQr = () => {
     storeSet(studioKey('goyo_qr_opened', studio.code), true);
     setShowQr(true);
@@ -94,10 +106,10 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
       {roster && <RosterCard dashboard={dashboard} roster={roster} onShift={onShiftRoster} reload={reload} />}
       {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
       <Grid columns={4} gap={2}>
-        <Count value={counts.renewals || 0} label="재등록" jumpTo="care-renewals" />
-        <Count value={counts.trials_pending || 0} label="체험 대기" jumpTo="care-trials" />
-        <Count value={counts.overdue} label="만료 후" jumpTo="care-expiry" />
-        <Count value={counts.today_checkins} label="오늘 출석" jumpTo={roster ? 'care-roster' : undefined} />
+        <Count value={counts.renewals || 0} label="재등록" onJump={() => jump('care-renewals')} />
+        <Count value={counts.trials_pending || 0} label="체험 대기" onJump={() => jump('care-trials')} />
+        <Count value={counts.overdue} label="만료 후" onJump={() => jump('care-expiry')} />
+        <Count value={counts.today_checkins} label="오늘 출석" onJump={roster ? () => openTodayRoster(roster) : undefined} />
       </Grid>
       {pending_list.length > 0 && (
         <Card variant="muted">
@@ -196,10 +208,10 @@ export function Care({ dashboard, roster, onShiftRoster, notice, onNotice, reloa
   );
 }
 
-export function Count({ value, label, jumpTo }: { value: number; label: string; jumpTo?: string }) {
+export function Count({ value, label, onJump }: { value: number; label: string; onJump?: () => void }) {
   const content = (
     <VStack gap={0} align="center">
-      <Text size="lg" weight="bold" color={jumpTo && !value ? 'secondary' : 'primary'} hasTabularNumbers>
+      <Text size="lg" weight="bold" color={onJump && !value ? 'secondary' : 'primary'} hasTabularNumbers>
         {value}
       </Text>
       <Text type="supporting" color="secondary">
@@ -207,9 +219,9 @@ export function Count({ value, label, jumpTo }: { value: number; label: string; 
       </Text>
     </VStack>
   );
-  if (!jumpTo || !value) return <Card padding={1}>{content}</Card>;
+  if (!onJump || !value) return <Card padding={1}>{content}</Card>;
   return (
-    <ClickableCard label={`${label} ${value}, 바로 가기`} padding={1} onClick={() => jump(jumpTo)}>
+    <ClickableCard label={`${label} ${value}, 바로 가기`} padding={1} onClick={onJump}>
       {content}
     </ClickableCard>
   );
@@ -266,7 +278,7 @@ function StarterChecklist({ dashboard, onClass, onQr, onMember, onMembers }: Che
   );
 }
 
-type PausedProps = { dashboard: Dashboard; member: InstructorMember; reload: () => Promise<void> };
+type PausedProps = { dashboard: Dashboard; member: InstructorMember; reload: Reload };
 
 function PausedCard({ dashboard, member: m, reload }: PausedProps) {
   const { notify } = useInstructorToast();
@@ -303,7 +315,7 @@ function PausedCard({ dashboard, member: m, reload }: PausedProps) {
   );
 }
 
-type ReceiptProps = { dashboard: Dashboard; receipt: CashReceipt; reload: () => Promise<void> };
+type ReceiptProps = { dashboard: Dashboard; receipt: CashReceipt; reload: Reload };
 
 function ReceiptCard({ dashboard, receipt: c, reload }: ReceiptProps) {
   const { notify } = useInstructorToast();

@@ -19,7 +19,7 @@ import { DetailTip } from './DetailTip';
 import type { Notice } from './NoticeBanner';
 import { useInstructorToast } from './toasts';
 import { useAction } from './useAction';
-import { useLeave } from './useLeave';
+import { useLeave, type Reload } from './useLeave';
 
 const CUSTOM = '직접 입력';
 const REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아요', '수강권을 다시 골라 주세요', CUSTOM];
@@ -27,7 +27,7 @@ const REASONS = ['입금이 확인되지 않았어요', '금액이 맞지 않아
 type Props = {
   dashboard: Dashboard;
   request: DashboardRenewal;
-  reload: () => Promise<void>;
+  reload: Reload;
   onNotice: (notice: Notice) => void;
 };
 
@@ -198,7 +198,11 @@ export function RenewalCard({ dashboard, request: r, reload, onNotice }: Props) 
             <Button label={`${r.member_name} ${approveLabel}`} variant="primary" isLoading={approving} onClick={approve}>
               {approveLabel}
             </Button>
-            <Button label={`${r.member_name} 반려`} onClick={() => setForm({ reason: REASONS[0], note: '', refund: false, error: '' })}>
+            <Button
+              label={`${r.member_name} 반려`}
+              isDisabled={approving}
+              onClick={() => setForm({ reason: REASONS[0], note: '', refund: false, error: '' })}
+            >
               반려
             </Button>
           </HStack>
