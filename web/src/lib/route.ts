@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 const MODES = ['qr', 'trial', 'register', 'about', 'pass', 'admin'] as const;
-const ADMIN_TABS = ['care', 'schedule', 'members', 'message', 'history', 'settings'] as const;
+const ADMIN_TABS = ['care', 'schedule', 'members', 'message', 'history', 'settings', 'help'] as const;
 
 export type Mode = (typeof MODES)[number];
 export type AdminTab = (typeof ADMIN_TABS)[number];
