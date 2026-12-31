@@ -12,6 +12,7 @@ import { useBusy } from '../lib/useBusy';
 import { LoadBoundary } from '../shared/LoadBoundary';
 import { Care } from './Care';
 import { forgetClassDraft } from './ClassWizard';
+import { Help } from './Help';
 import { History } from './History';
 import { forgetKept, keep } from './kept';
 import { Members } from './Members';
@@ -245,6 +246,8 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
               <Schedule dashboard={dashboard} schedule={schedule} onShiftMonth={shiftMonth} reload={reload} />
             ) : tab === 'message' ? (
               <Messages dashboard={dashboard} reload={loadDashboard} />
+            ) : tab === 'help' ? (
+              <Help onTab={onTab} />
             ) : (
               <Settings dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
             )}
