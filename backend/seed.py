@@ -47,6 +47,11 @@ DEFAULT_TEMPLATES = [
     ("CLASS_CLOSED", "휴강 · 시간 변경 공지", "plain",
      "[{studio}] {target_date} {class_title} 휴강 안내드립니다. 대체 일정 및 문의는 회신 부탁드립니다."),
 
+    ("CLASS_CLOSED_EXTENDED", "휴강 · 만료일 연장 안내", "soft",
+     "[{studio}] {name}님, {target_date} 수업은 스튜디오 사정으로 쉬어요. 대신 수강권 만료일을 하루 늘려 {end_date}까지 이용하실 수 있어요. 양해 부탁드려요 :)"),
+    ("CLASS_CLOSED_EXTENDED", "휴강 · 만료일 연장 안내", "plain",
+     "[{studio}] {name}님, {target_date} 휴강 안내드립니다. 수강권 만료일을 하루 연장해 {end_date}까지 이용하실 수 있습니다."),
+
     ("FAQ_INFO", "위치 · 주차 · 복장 FAQ", "soft",
      "[{studio}] 방문 전 안내드려요 :)\n{studio_guide}\n문의나 예약 변경은 언제든 답장 주세요!"),
     ("FAQ_INFO", "위치 · 주차 · 복장 FAQ", "plain",

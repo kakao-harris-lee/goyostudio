@@ -269,6 +269,8 @@ REMAINING_RANGE_MESSAGE = "잔여 횟수는 0회 이상 총 횟수 이하의 숫
 CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
+CLOSURE_EXTEND_PAST_DAYS = 7
+CLOSURE_NOTICE_DAYS = 7
 TRIAL_KEEP_DAYS = 14
 TRIAL_NOTE_MAX = 50
 REJECTED_RENEWAL_NOTICE_DAYS = 14
@@ -530,7 +532,7 @@ def public_studio(studio):
     return public
 
 
-PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until", "paused_at")
+PUBLIC_STATUS_KEYS = ("state", "label", "remain", "remain_text", "end_date", "carry_until", "paused_at", "closure_extended")
 PUBLIC_RENEWAL_KEYS = ("pass_title", "amount", "payment_method")
 PUBLIC_REJECTED_RENEWAL_KEYS = ("decision_note", "refund_status")
 
@@ -643,7 +645,7 @@ def is_logged_in(studio):
 
 # 공개 데모는 로그인 없이 누구나 쓰므로, 운영에서는 글을 남길 수 없는 요청만 받는다
 DEMO_BUTTON_ENDPOINTS = {
-    "activate_member", "approve_makeup", "approve_renewal", "cancel_pass", "close_trial", "convert_trial_to_member", "extend_pass",
+    "activate_member", "add_closure", "approve_makeup", "approve_renewal", "cancel_pass", "close_trial", "convert_trial_to_member", "extend_pass",
     "manual_attendance", "mark_cash_receipt_issued", "mark_renewal_refunded", "mark_trial_refunded", "reset_template", "restore_pass",
 }
 # web/이 버튼으로 채워 보내는 글. 화면의 선택지를 바꾸면 여기도 바꾼다
@@ -846,7 +848,7 @@ def build_toss_deeplink(studio_row, amount):
     return f"supertoss://send?{q}"
 
 
-def get_classes_on_date(conn, studio_id, target_date):
+def get_classes_on_date(conn, studio_id, target_date, ignore_studio_closed=False):
     wd = str(target_date.isoweekday())
     date_iso = target_date.isoformat()
     rows = conn.execute(
@@ -854,7 +856,7 @@ def get_classes_on_date(conn, studio_id, target_date):
         (studio_id,),
     ).fetchall()
     studio_closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (studio_id,)).fetchone()["closed_dates"]
-    if date_iso in studio_closed.split(","):
+    if not ignore_studio_closed and date_iso in studio_closed.split(","):
         return []
     result = []
     for r in rows:
@@ -1009,6 +1011,13 @@ def row_to_member_dict(conn, m, studio):
     ev = evaluate_member(conn, m, p, studio)
     if ev["state"] == "PAUSED":
         ev["paused_at"] = p["paused_at"]
+    if p and ev["state"] not in ("PENDING", "CANCELLED"):
+        extended = conn.execute(
+            "SELECT MAX(closed_date) FROM closure_extensions WHERE pass_id = ? AND reverted_at IS NULL AND closed_date >= ?",
+            (p["id"], (today_kst() - timedelta(days=CLOSURE_NOTICE_DAYS)).isoformat()),
+        ).fetchone()[0]
+        if extended:
+            ev["closure_extended"] = extended
     today_prefix = today_kst().isoformat()
     contacted_today = conn.execute(
         "SELECT channel, sent_at FROM contact_logs WHERE member_id = ? AND sent_at LIKE ? ORDER BY id DESC LIMIT 1",
@@ -1826,6 +1835,144 @@ def studio_endpoint():
     return jsonify(updated)
 
 
+CLOSURE_DATE_MESSAGE = "휴무일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."
+
+
+def closure_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        return parse_date(value)
+    except ValueError:
+        return None
+
+
+def closure_plan(conn, studio_id, day):
+    classes = get_classes_on_date(conn, studio_id, day, ignore_studio_closed=True)
+    today = today_kst()
+    # 원래 수업이 없는 날을 넣어 만료일만 늘어나는 일을 막는다. 지난 날은 그날 홀딩 중이었는지, 만료 뒤 다시 등록했는지
+    # 기록이 없어 가릴 수 없으므로 며칠 안으로만 받고, 화면이 대상 이름을 보여 준다
+    if not classes or day < today - timedelta(days=CLOSURE_EXTEND_PAST_DAYS):
+        return classes, []
+    day_iso = day.isoformat()
+    targets = conn.execute(
+        """
+        SELECT m.id AS member_id, m.name, p.id AS pass_id, p.end_date
+        FROM members m
+        JOIN passes p ON p.id = (SELECT MAX(id) FROM passes WHERE member_id = m.id)
+        WHERE m.studio_id = ? AND p.status = 'ACTIVE' AND p.start_date <= ? AND p.end_date >= ? AND p.end_date < ?
+          AND (COALESCE(p.pass_type, 'BOTH') != 'BOTH' OR p.used_count < p.total_count)
+          AND NOT EXISTS (SELECT 1 FROM closure_extensions e WHERE e.pass_id = p.id AND e.closed_date = ? AND e.reverted_at IS NULL)
+        ORDER BY m.name, m.id
+        """,
+        (studio_id, day_iso, day_iso, (today + timedelta(days=PASS_END_MAX_DAYS)).isoformat(), day_iso),
+    ).fetchall()
+    return classes, targets
+
+
+@app.route("/api/studio/closures/preview")
+@studio_api(instructor=True)
+def preview_closure():
+    day = closure_date(request.args.get("date"))
+    if not day:
+        return error_response(CLOSURE_DATE_MESSAGE, 400)
+    conn = get_conn()
+    sid = g.studio["id"]
+    classes, targets = closure_plan(conn, sid, day)
+    extended_count = conn.execute(
+        "SELECT COUNT(*) FROM closure_extensions WHERE studio_id = ? AND closed_date = ? AND reverted_at IS NULL", (sid, day.isoformat())
+    ).fetchone()[0]
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
+    conn.close()
+    return jsonify({
+        "date": day.isoformat(),
+        "already_closed": day.isoformat() in closed.split(","),
+        "classes": [{"title": c["title"], "start_time": c["start_time"]} for c in classes],
+        "targets": [{"id": t["member_id"], "name": t["name"]} for t in targets],
+        "extended_count": extended_count,
+    })
+
+
+@app.route("/api/studio/closures", methods=["POST"])
+@studio_api(instructor=True)
+def add_closure():
+    data = json_body()
+    day = closure_date(data.get("date"))
+    if not day:
+        return error_response(CLOSURE_DATE_MESSAGE, 400)
+    extend = data.get("extend", False)
+    if not isinstance(extend, bool):
+        return error_response("만료일 연장 여부는 켜기 또는 끄기로 보내 주세요.", 400)
+    conn = get_conn()
+    lock_for_write(conn)
+    sid = g.studio["id"]
+    day_iso = day.isoformat()
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
+    conn.execute("UPDATE studios SET closed_dates = ? WHERE id = ?", (",".join(sorted({x for x in closed.split(",") if x} | {day_iso})), sid))
+    extended = []
+    if extend:
+        now = now_kst().isoformat(timespec="seconds")
+        for t in closure_plan(conn, sid, day)[1]:
+            new_end = (parse_date(t["end_date"]) + timedelta(days=1)).isoformat()
+            conn.execute("UPDATE passes SET end_date = ? WHERE id = ?", (new_end, t["pass_id"]))
+            conn.execute(
+                "INSERT INTO closure_extensions (studio_id, closed_date, pass_id, member_id, end_date_before, end_date_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (sid, day_iso, t["pass_id"], t["member_id"], t["end_date"], new_end, now),
+            )
+            extended.append({"id": t["member_id"], "name": t["name"], "end_date": new_end})
+    conn.commit()
+    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = ?", (sid,)).fetchone())
+    conn.close()
+    return jsonify({"studio": studio, "extended": extended})
+
+
+@app.route("/api/studio/closures/<date_iso>", methods=["DELETE"])
+@studio_api(instructor=True)
+def remove_closure(date_iso):
+    day = closure_date(date_iso)
+    if not day:
+        return error_response(CLOSURE_DATE_MESSAGE, 400)
+    conn = get_conn()
+    lock_for_write(conn)
+    sid = g.studio["id"]
+    day_iso = day.isoformat()
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
+    conn.execute("UPDATE studios SET closed_dates = ? WHERE id = ?", (",".join(x for x in closed.split(",") if x and x != day_iso), sid))
+    reverted, skipped = 0, []
+    if request.args.get("revert") == "1":
+        rows = conn.execute(
+            """
+            SELECT e.id, e.pass_id, e.end_date_after, p.end_date, p.status, m.name
+            FROM closure_extensions e
+            JOIN passes p ON p.id = e.pass_id
+            JOIN members m ON m.id = e.member_id
+            WHERE e.studio_id = ? AND e.closed_date = ? AND e.reverted_at IS NULL
+            ORDER BY e.id
+            """,
+            (sid, day_iso),
+        ).fetchall()
+        now = now_kst().isoformat(timespec="seconds")
+        for e in rows:
+            # 이 연장 뒤에 얹힌 다른 휴무 연장까지만 더한 값이어야, 재등록·홀딩 해제·직접 수정으로 바뀐 만료일을 깎지 않는다
+            later = conn.execute(
+                "SELECT COUNT(*) FROM closure_extensions WHERE pass_id = ? AND id > ? AND reverted_at IS NULL", (e["pass_id"], e["id"])
+            ).fetchone()[0]
+            if e["status"] == "CANCELLED" or parse_date(e["end_date"]) != parse_date(e["end_date_after"]) + timedelta(days=later):
+                skipped.append(e["name"])
+                continue
+            conn.execute("UPDATE passes SET end_date = date(end_date, '-1 day') WHERE id = ?", (e["pass_id"],))
+            conn.execute(
+                "UPDATE closure_extensions SET end_date_before = date(end_date_before, '-1 day'), end_date_after = date(end_date_after, '-1 day') WHERE pass_id = ? AND id > ? AND reverted_at IS NULL",
+                (e["pass_id"], e["id"]),
+            )
+            conn.execute("UPDATE closure_extensions SET reverted_at = ? WHERE id = ?", (now, e["id"]))
+            reverted += 1
+    conn.commit()
+    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = ?", (sid,)).fetchone())
+    conn.close()
+    return jsonify({"studio": studio, "reverted": reverted, "skipped": skipped})
+
+
 @app.route("/api/dashboard")
 @studio_api(instructor=True)
 def dashboard():
@@ -1903,10 +2050,16 @@ def dashboard():
     paused_visits = [m for m in members if m["status"]["state"] == "PAUSED" and m["id"] in held_today]
     trial_pending_cnt = sum(1 for t in trial_rows if t["status"] == "REQUESTED")
 
+    closure_counts = {r["closed_date"]: r["cnt"] for r in conn.execute(
+        "SELECT closed_date, COUNT(*) AS cnt FROM closure_extensions WHERE studio_id = ? AND reverted_at IS NULL GROUP BY closed_date",
+        (studio["id"],),
+    ).fetchall()}
+
     conn.close()
     return jsonify({
         "studio": studio_dict(studio),
         "today": today_iso,
+        "closure_extensions": closure_counts,
         "counts": {
             "total": len(members),
             "pending": len(pending),
@@ -3536,6 +3689,11 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
                 "UPDATE passes SET start_date=?, used_count=0, paused_at=NULL, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
                 (today.isoformat(), p["id"]),
             )
+            # 같은 줄에서 새로 시작한 수강권이 취소 전의 휴무 연장을 물려받지 않게 한다
+            conn.execute(
+                "UPDATE closure_extensions SET reverted_at=? WHERE pass_id=? AND reverted_at IS NULL",
+                (now_kst().isoformat(timespec="seconds"), p["id"]),
+            )
     else:
         new_end = (today + timedelta(days=add_days)).isoformat()
         conn.execute(
@@ -4046,6 +4204,7 @@ def backup_json():
         "renewal_requests": [dict(r) for r in conn.execute("SELECT * FROM renewal_requests WHERE studio_id=?", (sid,)).fetchall()],
         "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=?", (sid,)).fetchall()],
         "attendance_cancellations": [dict(r) for r in conn.execute("SELECT * FROM attendance_cancellations WHERE studio_id=?", (sid,)).fetchall()],
+        "closure_extensions": [dict(r) for r in conn.execute("SELECT * FROM closure_extensions WHERE studio_id=?", (sid,)).fetchall()],
         "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=?", (sid,)).fetchall()],
         "pass_products": [dict(r) for r in conn.execute("SELECT * FROM pass_products WHERE studio_id=?", (sid,)).fetchall()],
         "payments": [dict(r) for r in conn.execute("SELECT * FROM payments WHERE studio_id=?", (sid,)).fetchall()],

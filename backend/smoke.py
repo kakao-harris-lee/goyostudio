@@ -41,6 +41,7 @@ MIGRATION_HASHES = {
     "0002_social_links.sql": "169bd4ebea6c2d48e23a7c7341dde96a7008764b9bb916520c5c3518e79d1c3f",
     "0003_consent.sql": "15b6f8b12b60a9eb6b1e03a097490411fbb15d27deb83f256daabc221d2292dc",
     "0004_cash_receipt_enabled.sql": "5bd4dda31f5525e6d550284ecabf0c63935df1d3874bf584d76ac36b837a3b92",
+    "0005_closure_extensions.sql": "45601973d50987ffb7748f18c4a943272f3a58c9bdca6ebeaf78a453ede7410d",
 }
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"], "terms_agreed": True}
 
@@ -336,7 +337,7 @@ def scenario(label, c, code, demo):
     _, flipped = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "본문 \u202e뒤집기"})
     _, edited = call(c, "PUT", f"/api/templates/{tpl['id']}", code, {"body": "수정본 {name}"})
     _, restored = call(c, "POST", f"/api/templates/{tpl['id']}/reset", code)
-    check(f"[{label}] 템플릿 20개 · 수정 → 복원", len(tpls) == 22 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped["body"] == "본문 뒤집기", (len(tpls), edited, restored, flipped))
+    check(f"[{label}] 템플릿 24개 · 수정 → 복원", len(tpls) == 24 and edited["body"] == "수정본 {name}" and restored["body"] == tpl["body"] and flipped["body"] == "본문 뒤집기", (len(tpls), edited, restored, flipped))
 
     return {"class": a, "member": mid, "trial": t3["booking"]["id"], "renewal": latest_renewal(c, code, w["id"])["id"], "log": log_id, "template": tpl["id"], "product": pid["10회권"], "payment": ren_line[0]["id"]}
 
@@ -1308,8 +1309,8 @@ def migration_checks():
         kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version, cash_receipt_enabled FROM studios"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM members"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM trial_bookings"))
-        check("버전 2 DB는 4로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
-              kept == ([(4,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
+        check("버전 2 DB는 5로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
+              kept == ([(5,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
 
         fake = os.path.join(TMP_DIR, "migrations")
         os.mkdir(fake)
@@ -2094,7 +2095,7 @@ def delete_studio_check():
     reused = call(c, "GET", "/api/dashboard", "bye-a")[0]
     check("delete-studio: --yes 없이는 건수만, 데모 거절, --yes면 모든 행 삭제·옛 세션은 같은 코드가 다시 생겨도 401",
           dry[0] == 0 and "members 1" in dry[1] and "삭제될" not in dry[1] and untouched and demo == 1 and done == 0
-          and removed == [1, 1, 1, 5, 22, 1] and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
+          and removed == [1, 1, 1, 5, 24, 1] and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
 
 
 def social_login_check():
@@ -2580,6 +2581,7 @@ def production_check():
         allowed = [status("GET", "/api/dashboard"), status("PUT", f"/api/members/{mid}", {"pass_status": "PAUSED"}),
                    status("PUT", f"/api/members/{member['id']}", kept_fields), status("POST", "/api/studio", {"closed_dates": ""}),
                    status("PUT", f"/api/classes/{cid}", {"closed_dates": ""}),
+                   status("POST", "/api/studio/closures", {"date": "2030-01-01", "extend": True}), status("DELETE", "/api/studio/closures/2030-01-01?revert=1"),
                    status("POST", f"/api/trials/{trial}/decision", {"decision": "CONFIRMED", "note": "입금 확인"})]
         slot = next(x for x in call(anon, "GET", "/api/trials/slots", DEMO)[1]["slots"] if x["remaining"] > 0)
         booked = call(anon, "POST", "/api/trials", DEMO, {"name": "데모체험", "phone": "010-8484-0004", "memo": "글", "health_agreed": True, "class_id": slot["class_id"],
@@ -2604,7 +2606,7 @@ def production_check():
     memo = query("SELECT memo FROM trial_bookings WHERE id=?", booked)
     stored = tuple(database.get_conn().execute("SELECT memo, emergency_contact, emergency_relation FROM members WHERE id=?", (card,)).fetchone())
     check("운영 데모는 글을 받는 쓰기만 403(버튼 상태 전이는 허용)이고 공개 폼의 자유 글은 저장하지 않으며, 로그인은 접속 주소별 10분 30번 뒤 429",
-          blocked == [403] * 6 and allowed == [200] * 6 and stored == ("", "", "") and memo == [("",)] and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, memo, tries, other))
+          blocked == [403] * 6 and allowed == [200] * 8 and stored == ("", "", "") and memo == [("",)] and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, memo, tries, other))
     check("접속 주소 한도에 걸려도 그 스튜디오의 기기 쿠키면 로그인되고(기기별 10분 30번 뒤 429), 다른 스튜디오의 쿠키는 429",
           by_cookie == [200] * 30 + [429] and wrong_cookie == 429, (by_cookie, wrong_cookie))
 
@@ -2918,6 +2920,55 @@ def main():
     call(ca, "POST", "/api/studio", "studio-a", {"closed_dates": ""})
     check("스튜디오 휴무일로 지정한 날은 체험 슬롯에서 빠지고 비우면 돌아온다", open_before and closed_hidden and off_iso in slot_dates(), (open_before, closed_hidden))
 
+    _, daily = call(ca, "POST", "/api/classes", "studio-a", {"title": "매일 수업", "weekdays": "1,2,3,4,5,6,7", "start_time": "06:00"})
+    _, held = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩권", "phone": "010-3333-6666", "pass_type": "PERIOD"})
+    call(ca, "PUT", f"/api/members/{held['id']}", "studio-a", {"pass_status": "PAUSED"})
+    _, ended = call(ca, "POST", "/api/members", "studio-a", {"name": "먼저끝", "phone": "010-3333-7777", "pass_type": "PERIOD", "end_date": (today_kst() + timedelta(days=1)).isoformat()})
+    end_of = lambda m: query("SELECT end_date FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", m["id"])[0][0]
+    plus = lambda iso, days: (date.fromisoformat(iso) + timedelta(days=days)).isoformat()
+    ends = lambda: [end_of(m) for m in (period, weekly, held, ended)]
+    base = ends()
+    off2_iso = plus(off_iso, 1)
+    _, preview = call(ca, "GET", f"/api/studio/closures/preview?date={off_iso}", "studio-a")
+    st_close, closing = call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})
+    _, repeat = call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})
+    once = ends()
+    _, dash = call(ca, "GET", "/api/dashboard", "studio-a")
+    noted = next(m for m in dash["members"] if m["id"] == period["id"])["status"].get("closure_extended")
+    old_iso = plus(today_kst().isoformat(), -8)
+    old = call(ca, "POST", "/api/studio/closures", "studio-a", {"date": old_iso, "extend": True})[1]["extended"]
+    call(ca, "DELETE", f"/api/studio/closures/{old_iso}", "studio-a")
+    bad_closures = [call(ca, "POST", "/api/studio/closures", "studio-a", body)[0] for body in ({"date": "2030-02-30"}, {"date": off_iso, "extend": "yes"}, {})]
+    check("휴무일 연장은 그날 유효한 이용 중 수강권만 하루 늘리고 홀딩·그 전에 끝난 수강권은 그대로, 같은 날을 다시 처리해도 한 번만 늘고, 오래 지난 날과 틀린 입력은 늘리지 않는다",
+          st_close == 200 and {period["id"], weekly["id"]} <= {t["id"] for t in preview["targets"]} == {x["id"] for x in closing["extended"]} and not {held["id"], ended["id"]} & {t["id"] for t in preview["targets"]}
+          and repeat["extended"] == [] and once == [plus(base[0], 1), plus(base[1], 1), base[2], base[3]] and off_iso in closing["studio"]["closed_dates"].split(",")
+          and dash["closure_extensions"] == {off_iso: len(closing["extended"])} and noted == off_iso and old == [] and bad_closures == [400] * 3 and ends() == once,
+          (st_close, preview, closing, repeat, base, once, dash["closure_extensions"], noted, old, bad_closures))
+
+    call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off2_iso, "extend": True})
+    twice = ends()
+    weekly_product = next(x for x in dash["products"] if x["pass_type"] == "WEEKLY" and x["is_active"])
+    call(ca, "POST", f"/api/members/{weekly['id']}/extend", "studio-a", {"product_id": weekly_product["id"], "payment_method": "CARD"})
+    renewed = end_of(weekly)
+    _, undo = call(ca, "DELETE", f"/api/studio/closures/{off_iso}?revert=1", "studio-a")
+    after_first = ends()
+    _, undo2 = call(ca, "DELETE", f"/api/studio/closures/{off2_iso}?revert=1", "studio-a")
+    check("휴무일을 지우며 되돌리면 늘린 만료일이 날짜별로 하루씩 돌아가고, 그 사이 수강권을 연장한 회원은 깎지 않고 이름을 알려 준다",
+          twice[:2] == [plus(base[0], 2), plus(base[1], 2)] and "주간권" in undo["skipped"] and "기간권" not in undo["skipped"] and after_first[0] == plus(base[0], 1)
+          and undo2["skipped"] == ["주간권"] and ends() == [base[0], renewed, base[2], base[3]] and renewed > twice[1] and undo2["studio"]["closed_dates"] == ""
+          and call(ca, "GET", "/api/dashboard", "studio-a")[1]["closure_extensions"] == {off_iso: 1, off2_iso: 1},
+          (base, twice, renewed, undo, after_first, undo2, ends()))
+    call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})
+    call(ca, "POST", f"/api/members/{period['id']}/pass/cancel", "studio-a", {"refund_amount": 0})
+    period_product = next(x for x in dash["products"] if x["pass_type"] == "PERIOD" and x["is_active"])
+    call(ca, "POST", f"/api/members/{period['id']}/extend", "studio-a", {"product_id": period_product["id"], "payment_method": "CARD"})
+    restarted = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == period["id"])["status"]
+    again = [x["id"] for x in call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})[1]["extended"]]
+    check("취소 뒤 새로 시작한 수강권은 취소 전의 휴무 연장을 물려받지 않고 그날 연장을 새로 받는다",
+          "closure_extended" not in restarted and again == [period["id"]] and end_of(period) == plus(restarted["end_date"], 1), (restarted, again, end_of(period)))
+    call(ca, "DELETE", f"/api/studio/closures/{off_iso}?revert=1", "studio-a")
+    call(ca, "DELETE", f"/api/classes/{daily['id']}", "studio-a")
+
     one_off_day = today_kst() + timedelta(days=4)
     st_off, one_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "하루 특강", "one_off_date": one_off_day.isoformat(), "start_time": "15:00"})
     bad_off = call(ca, "POST", "/api/classes", "studio-a", {"title": "잘못", "one_off_date": "2026-02-30", "start_time": "15:00"})[0]
@@ -2932,6 +2983,7 @@ def main():
 
     instructor_calls = [
         ("GET", "/api/dashboard", None), ("GET", "/api/studio", None), ("POST", "/api/studio", {"name": "x"}),
+        ("GET", "/api/studio/closures/preview?date=2030-01-01", None), ("POST", "/api/studio/closures", {"date": "2030-01-01"}), ("DELETE", "/api/studio/closures/2030-01-01", None),
         ("GET", "/api/classes", None), ("POST", "/api/classes", {}), ("PUT", "/api/classes/1", {}), ("DELETE", "/api/classes/1", None),
         ("GET", "/api/schedule", None), ("POST", "/api/trials/1/decision", {"decision": "CONFIRMED"}), ("POST", "/api/trials/1/refunded", None),
         ("POST", "/api/trials/1/convert", {}), ("GET", "/api/members", None), ("POST", "/api/members", {}), ("PUT", "/api/members/1", {}),

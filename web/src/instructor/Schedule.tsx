@@ -2,25 +2,28 @@ import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { DateInput } from '@astryxdesign/core/DateInput';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { StackItem } from '@astryxdesign/core/Stack';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { dateText, monthDay, monthText, wdText, WEEKDAYS, won } from '../lib/format';
 import { navigate } from '../lib/route';
 import { renderTpl, studioLink } from '../lib/templates';
-import type { ClassRow, Dashboard, ScheduleSession } from '../lib/types';
+import type { ClassRow, ClosureNotice, Dashboard, ScheduleSession } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { useClassWizard } from './ClassWizard';
 import { DetailTip } from './DetailTip';
@@ -38,6 +41,15 @@ type Props = {
   schedule: { month: string; sessions?: ScheduleSession[]; failed?: boolean };
   onShiftMonth: (delta: number) => void;
   reload: () => Promise<void>;
+  onNotify: (notice: ClosureNotice) => void;
+};
+
+type ClosurePreview = {
+  date: string;
+  already_closed: boolean;
+  classes: { title: string; start_time: string }[];
+  targets: { id: number; name: string }[];
+  extended_count: number;
 };
 
 const csv = (value: string) => value.split(',').filter(Boolean);
@@ -49,20 +61,25 @@ const oneOffText = (iso: string) => {
   return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay() || 7]}) 하루만`;
 };
 
+const openTrials = (dashboard: Dashboard, date: string, classId?: number) =>
+  dashboard.trial_bookings.filter(
+    (t) =>
+      (classId === undefined || t.class_id === classId) &&
+      t.target_date === date &&
+      ['REQUESTED', 'CONFIRMED'].includes(t.status),
+  ).length;
+
+const trialNoticeText = (trials: number) => `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.`;
+
 function useTrialNotice(dashboard: Dashboard) {
   const { notify } = useInstructorToast();
   return (date: string, done: string, classId?: number) => {
-    const trials = dashboard.trial_bookings.filter(
-      (t) =>
-        (classId === undefined || t.class_id === classId) &&
-        t.target_date === date &&
-        ['REQUESTED', 'CONFIRMED'].includes(t.status),
-    ).length;
-    notify(trials ? `그날 체험 신청 ${trials}건이 있어요. 할 일 탭에서 안내해 주세요.` : done);
+    const trials = openTrials(dashboard, date, classId);
+    notify(trials ? trialNoticeText(trials) : done);
   };
 }
 
-export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
+export function Schedule({ dashboard, schedule, onShiftMonth, reload, onNotify }: Props) {
   const isWide = useMediaQuery('(min-width: 768px)');
   const { studio, today } = dashboard;
   const classWizard = useClassWizard(dashboard, reload);
@@ -151,7 +168,7 @@ export function Schedule({ dashboard, schedule, onShiftMonth, reload }: Props) {
               </Card>
             ),
           },
-          { key: 'closed', label: '휴무일', content: <StudioClosed dashboard={dashboard} reload={reload} /> },
+          { key: 'closed', label: '휴무일', content: <StudioClosed dashboard={dashboard} reload={reload} onNotify={onNotify} /> },
           { key: 'trial', label: '체험 링크', content: <TrialShare studio={studio} onQr={() => setShowQr(true)} /> },
         ]}
       />
@@ -222,44 +239,179 @@ function DateChips({ dates, busy, onRemove }: { dates: string[]; busy: boolean; 
   );
 }
 
-function StudioClosed({ dashboard, reload }: { dashboard: Dashboard; reload: () => Promise<void> }) {
-  const { studio } = dashboard;
+function ClosureDialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <Dialog isOpen onOpenChange={(open) => !open && onClose()} purpose="form" width={520}>
+      <Layout
+        padding={4}
+        header={<DialogHeader title={title} onOpenChange={onClose} />}
+        content={
+          <LayoutContent>
+            <VStack gap={4}>{children}</VStack>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  );
+}
+
+type ClosedProps = { dashboard: Dashboard; reload: () => Promise<void>; onNotify: (notice: ClosureNotice) => void };
+
+function StudioClosed({ dashboard, reload, onNotify }: ClosedProps) {
+  const { studio, today } = dashboard;
   const [busy, run] = useBusy(`studio-closed:${studio.code}`);
   const attempt = useAction();
-  const notify = useTrialNotice(dashboard);
+  const { notify } = useInstructorToast();
+  const [date, setDate] = useState<IsoDate>(today as IsoDate);
+  const [preview, setPreview] = useState<ClosurePreview>();
+  const [extend, setExtend] = useState(true);
+  const [done, setDone] = useState<{ date: string; ids: number[]; trials: number }>();
+  const [removing, setRemoving] = useState<string>();
+  const dates = csv(studio.closed_dates);
+  const willExtend = !!preview && extend && preview.targets.length > 0;
 
-  const save = async (closed_dates: string, after?: () => void) => {
-    let ok = false;
-    await run(async () => {
-      ok = await attempt(async () => {
-        await api('/api/studio', { method: 'POST', body: JSON.stringify({ closed_dates }) });
-        await reload();
-        after?.();
+  const open = () =>
+    run(async () => {
+      await attempt(async () => {
+        const next = await api<ClosurePreview>(`/api/studio/closures/preview?date=${date}`);
+        setExtend(true);
+        setPreview(next);
       });
     });
-    return ok;
-  };
+
+  const add = (target: ClosurePreview) =>
+    run(async () => {
+      await attempt(async () => {
+        const res = await api<{ extended: { id: number }[] }>('/api/studio/closures', {
+          method: 'POST',
+          body: JSON.stringify({ date: target.date, extend: willExtend }),
+        });
+        await reload();
+        setPreview(undefined);
+        const trials = openTrials(dashboard, target.date);
+        if (res.extended.length) setDone({ date: target.date, ids: res.extended.map((m) => m.id), trials });
+        else notify(trials ? trialNoticeText(trials) : `${dateText(target.date)} 휴무일을 추가했어요.`);
+      });
+    });
+
+  const remove = (target: string, revert: boolean) =>
+    run(async () => {
+      await attempt(async () => {
+        const res = await api<{ reverted: number; skipped: string[] }>(
+          `/api/studio/closures/${target}${revert ? '?revert=1' : ''}`,
+          { method: 'DELETE' },
+        );
+        await reload();
+        setRemoving(undefined);
+        if (!revert) return;
+        const kept = res.skipped.length ? ` ${res.skipped.join(', ')}님은 그 뒤 만료일이 바뀌어 그대로 뒀어요.` : '';
+        notify(`${res.reverted}명의 만료일을 되돌렸어요.${kept}`);
+      });
+    });
 
   return (
     <Card>
       <VStack gap={2}>
-        <DetailTip label="스튜디오 휴무일" lines={['이 날은 모든 수업이 쉬어요.']}>
+        <DetailTip
+          label="스튜디오 휴무일"
+          lines={['이 날은 모든 수업이 쉬어요.', '휴무를 넣을 때 수강생의 만료일을 하루 늘릴 수 있어요.']}>
           <Text weight="bold">스튜디오 휴무일</Text>
         </DetailTip>
-        <DateAdder
-          label="휴무일"
-          button="휴무 추가"
-          busy={busy}
-          onAdd={(date) =>
-            save(addDate(studio.closed_dates, date), () => notify(date, `${dateText(date)} 휴무일을 추가했어요.`))
-          }
-        />
-        <DateChips
-          dates={csv(studio.closed_dates)}
-          busy={busy}
-          onRemove={(date) => save(removeDate(studio.closed_dates, date))}
-        />
+        <HStack gap={2} align="center">
+          <StackItem size="fill">
+            <DateInput label="휴무일" isLabelHidden value={date} onChange={setDate} />
+          </StackItem>
+          <StackItem>
+            <Button label="휴무 추가" isLoading={busy && !preview && !removing} isDisabled={!date} onClick={open} />
+          </StackItem>
+        </HStack>
+        {dates.length > 0 && (
+          <List hasDividers density="compact">
+            {dates.map((d) => {
+              const count = dashboard.closure_extensions[d] ?? 0;
+              return (
+                <ListItem
+                  key={d}
+                  label={dateText(d)}
+                  description={count ? `${count}명 만료일 하루 연장` : undefined}
+                  endContent={
+                    <Button
+                      label={`${dateText(d)} 삭제`}
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={busy}
+                      onClick={() => (count ? setRemoving(d) : remove(d, false))}>
+                      삭제
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </List>
+        )}
       </VStack>
+      {preview && (
+        <ClosureDialog title={`${dateText(preview.date)} 휴무`} onClose={() => setPreview(undefined)}>
+          <Text>
+            {preview.classes.length
+              ? `쉬는 수업: ${preview.classes.map((c) => `${c.start_time} ${c.title}`).join(', ')}`
+              : '이 날은 원래 수업이 없어요.'}
+          </Text>
+          {preview.already_closed && <Text color="secondary">이미 휴무일로 넣은 날이에요.</Text>}
+          {preview.targets.length > 0 ? (
+            <VStack gap={1}>
+              <Switch
+                label="만료일 하루 늘리기"
+                description={`그날 수강권이 유효한 ${preview.targets.length}명의 만료일이 하루 늘어요.`}
+                value={extend}
+                onChange={setExtend}
+              />
+              <Text type="supporting" color="secondary">
+                {preview.targets.map((m) => m.name).join(', ')}
+              </Text>
+            </VStack>
+          ) : (
+            <Text type="supporting" color="secondary">
+              {preview.extended_count
+                ? `이미 ${preview.extended_count}명의 만료일을 늘린 날이에요.`
+                : '만료일을 늘릴 수강생이 없어요.'}
+            </Text>
+          )}
+          <Button
+            label={preview.already_closed ? '만료일 늘리기' : '휴무 추가'}
+            variant="primary"
+            size="lg"
+            isLoading={busy}
+            isDisabled={preview.already_closed && !willExtend}
+            onClick={() => add(preview)}
+          />
+        </ClosureDialog>
+      )}
+      {done && (
+        <ClosureDialog title={`${dateText(done.date)} 휴무일을 저장했어요`} onClose={() => setDone(undefined)}>
+          <Text>{`${done.ids.length}명의 만료일을 하루 늘렸어요.`}</Text>
+          {done.trials > 0 && <Text color="secondary">{trialNoticeText(done.trials)}</Text>}
+          <Button
+            label="안내 문자 보내기"
+            variant="primary"
+            size="lg"
+            onClick={() => onNotify({ ids: done.ids, code: 'CLASS_CLOSED_EXTENDED', date: done.date })}
+          />
+        </ClosureDialog>
+      )}
+      {removing && (
+        <ClosureDialog title={`${dateText(removing)} 휴무일 삭제`} onClose={() => setRemoving(undefined)}>
+          <Text>{`이 날 ${dashboard.closure_extensions[removing] ?? 0}명의 만료일을 하루 늘렸어요. 늘린 만료일도 되돌릴까요?`}</Text>
+          <Button
+            label="삭제하고 만료일 되돌리기"
+            variant="primary"
+            size="lg"
+            isLoading={busy}
+            onClick={() => remove(removing, true)}
+          />
+          <Button label="휴무일만 삭제" size="lg" isDisabled={busy} onClick={() => remove(removing, false)} />
+        </ClosureDialog>
+      )}
     </Card>
   );
 }

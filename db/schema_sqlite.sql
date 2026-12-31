@@ -1,4 +1,4 @@
--- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (15 Tables)
+-- 고요 스튜디오 MVP v4.1 - SQLite 스키마 (16 Tables)
 
 CREATE TABLE IF NOT EXISTS studios (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -289,3 +289,21 @@ CREATE TABLE IF NOT EXISTS studio_social_links (
     UNIQUE (provider, provider_uid),
     UNIQUE (studio_id, provider)
 );
+
+CREATE TABLE IF NOT EXISTS closure_extensions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    studio_id       INTEGER NOT NULL,
+    closed_date     TEXT NOT NULL,                  -- 만료일을 늘린 스튜디오 휴무일 YYYY-MM-DD
+    pass_id         INTEGER NOT NULL,
+    member_id       INTEGER NOT NULL,
+    end_date_before TEXT NOT NULL,
+    end_date_after  TEXT NOT NULL,                  -- 되돌릴 때 수강권 만료일이 이 값(뒤에 얹힌 휴무 연장 포함) 그대로인지 본다
+    created_at      TEXT NOT NULL,
+    reverted_at     TEXT,                           -- 휴무일을 지우며 되돌렸거나 취소 뒤 새 수강권으로 시작한 시각 (NULL이면 연장이 살아 있음)
+    FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
+    FOREIGN KEY (pass_id) REFERENCES passes(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_closure_extensions_pass ON closure_extensions(pass_id, closed_date) WHERE reverted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_closure_extensions_date ON closure_extensions(studio_id, closed_date);

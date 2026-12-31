@@ -148,6 +148,11 @@ export function Pass({ studio, products }: Props) {
                   {dateText(status.end_date)}
                 </Text>
               </HStack>
+              {status.closure_extended && (
+                <Text type="supporting" color="secondary">
+                  {`${dateText(status.closure_extended)} 휴강으로 만료일이 하루 늘었어요.`}
+                </Text>
+              )}
             </VStack>
           )}
           <CarryNotice status={status} />
