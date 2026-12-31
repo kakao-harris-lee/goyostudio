@@ -1,5 +1,5 @@
 from datetime import timedelta
-from database import get_conn, now_kst, seed_default_products, today_kst
+from database import get_conn, lock_for_write, now_kst, seed_default_products, today_kst
 
 DEFAULT_TEMPLATES = [
     ("CARE_OVERDUE", "만료 임박 · 만료 후 방문", "soft",
@@ -76,8 +76,9 @@ def seed_templates(conn, studio_id):
     for code, title, tone, body in DEFAULT_TEMPLATES:
         cur.execute(
             """
-            INSERT OR IGNORE INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin)
-            VALUES (?, ?, ?, ?, ?, 0, 1)
+            INSERT INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin)
+            VALUES (%s, %s, %s, %s, %s, 0, 1)
+            ON CONFLICT DO NOTHING
             """,
             (studio_id, code, title, tone, body),
         )
@@ -95,6 +96,8 @@ def _next_date_for_weekdays(start_d, weekdays_csv):
 def seed_demo_data(force=False):
     conn = get_conn()
     cur = conn.cursor()
+    # 날짜가 바뀐 직후 두 요청이 함께 데모를 다시 만들면 뒤쪽이 스튜디오 코드 중복으로 실패한다
+    lock_for_write(conn)
 
     today = today_kst()
     demo = cur.execute("SELECT created_at FROM studios WHERE is_demo = 1 ORDER BY id DESC LIMIT 1").fetchone()
@@ -124,7 +127,7 @@ def seed_demo_data(force=False):
             bank_info, bank_name, bank_account, bank_holder, toss_link_enabled, kakaopay_url,
             renewal_guide, msg_soft, msg_plain, is_demo, status, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'VERIFIED', ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 'VERIFIED', %s) RETURNING id
         """,
         (
             "goyo-jeju", "고요 필라테스", "원장님", "필라테스, 요가, 바레", "01000000000", studio_guide,
@@ -133,14 +136,14 @@ def seed_demo_data(force=False):
             renewal_guide, msg_soft, msg_plain, now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         ),
     )
-    studio_id = cur.lastrowid
+    studio_id = cur.fetchone()["id"]
     # 지도에서 실제로 찾아지는 주소여야 찾아오시는 길 버튼을 눌러 볼 수 있다
     cur.execute(
-        "UPDATE studios SET addr_zonecode=?, addr_road=?, addr_jibun=?, addr_building=?, addr_sido=?, addr_sigungu=?, addr_bname=?, addr_bcode=?, addr_detail=? WHERE id=?",
+        "UPDATE studios SET addr_zonecode=%s, addr_road=%s, addr_jibun=%s, addr_building=%s, addr_sido=%s, addr_sigungu=%s, addr_bname=%s, addr_bcode=%s, addr_detail=%s WHERE id=%s",
         ("63208", "제주특별자치도 제주시 광양9길 10", "제주특별자치도 제주시 이도이동 1176-1", "제주시청", "제주특별자치도", "제주시", "이도이동", "5011010400", "2층", studio_id),
     )
     cur.execute(
-        "UPDATE studios SET intro_tagline=?, intro_studio=?, intro_instructor=? WHERE id=?",
+        "UPDATE studios SET intro_tagline=%s, intro_studio=%s, intro_instructor=%s WHERE id=%s",
         (
             "제주 바다 옆, 조용히 몸을 돌보는 작은 스튜디오",
             "고요 필라테스는 최대 6명이 함께하는 소규모 스튜디오예요.\n새벽 요가부터 저녁 릴랙스까지, 하루 중 편한 시간에 오세요.",
@@ -165,11 +168,11 @@ def seed_demo_data(force=False):
         cur.execute(
             """
             INSERT INTO classes (studio_id, title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1) RETURNING id
             """,
             (studio_id, title, wds, st, dur, cap, allow_t, price, closed),
         )
-        class_ids.append(cur.lastrowid)
+        class_ids.append(cur.fetchone()["id"])
 
     # 샘플 회원 (횟수권 정상/임박/만료, 주2회, 매일 자유, 홀딩, 재등록 요청 대기)
     members_data = [
@@ -186,19 +189,19 @@ def seed_demo_data(force=False):
     pass_ids = []
     for name, phone, last4, memo, title, ptype, total, used, wlim, sdate, edate, status in members_data:
         cur.execute(
-            "INSERT INTO members (studio_id, name, phone, phone_last4, memo, privacy_agreed, liability_agreed) VALUES (?, ?, ?, ?, ?, 1, 1)",
+            "INSERT INTO members (studio_id, name, phone, phone_last4, memo, privacy_agreed, liability_agreed) VALUES (%s, %s, %s, %s, %s, 1, 1) RETURNING id",
             (studio_id, name, phone, last4, memo),
         )
-        mid = cur.lastrowid
+        mid = cur.fetchone()["id"]
         member_ids.append(mid)
         cur.execute(
             """
             INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status, paused_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """,
             (mid, title, ptype, total, used, wlim, sdate, edate, status, d(-5) if status == "PAUSED" else None),
         )
-        pass_ids.append(cur.lastrowid)
+        pass_ids.append(cur.fetchone()["id"])
 
     # 샘플 출석 로그 (정유진 이번 주 1회 포함)
     weekly_log_date = monday.isoformat()
@@ -214,7 +217,7 @@ def seed_demo_data(force=False):
         cur.execute(
             """
             INSERT INTO attendance_logs (studio_id, member_id, pass_id, class_id, session_date, checked_at, check_status, count_deducted, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (studio_id, mid, pid, cid, sdate, ts, st, ded, note),
         )
@@ -222,7 +225,7 @@ def seed_demo_data(force=False):
     cur.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status)
-        VALUES (?, ?, ?, 'REGISTER', '10회권', 220000, 'TRANSFER', ?, 'NEEDED')
+        VALUES (%s, %s, %s, 'REGISTER', '10회권', 220000, 'TRANSFER', %s, 'NEEDED')
         """,
         (studio_id, member_ids[0], members_data[0][0], f"{d(-2)}T10:20:00"),
     )
@@ -232,7 +235,7 @@ def seed_demo_data(force=False):
     cur.execute(
         """
         INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, memo, price, payment_status, depositor_name, privacy_agreed, liability_agreed, status, requested_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'PAID_REPORTED', ?, 1, 1, 'REQUESTED', ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'PAID_REPORTED', %s, 1, 1, 'REQUESTED', %s)
         """,
         (studio_id, class_ids[0], trial_date, "이도연", "01099991020", "[통증/주의] 손목 통증 / 요가 처음입니다", 20000, "이도연", f"{today.isoformat()}T08:15:00"),
     )
@@ -241,7 +244,7 @@ def seed_demo_data(force=False):
     cur.execute(
         """
         INSERT INTO renewal_requests (studio_id, member_id, pass_title, pass_type, add_count, weekly_limit, add_days, amount, payment_method, depositor_name, status, requested_at)
-        VALUES (?, ?, ?, 'BOTH', 10, NULL, 30, 220000, 'TRANSFER', ?, 'REQUESTED', ?)
+        VALUES (%s, %s, %s, 'BOTH', 10, NULL, 30, 220000, 'TRANSFER', %s, 'REQUESTED', %s)
         """,
         (studio_id, member_ids[5], "10회권", "윤채원", f"{today.isoformat()}T08:30:00"),
     )

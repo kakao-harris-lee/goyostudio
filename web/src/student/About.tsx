@@ -133,7 +133,7 @@ export function About({ studio }: { studio: Studio }) {
     );
   }
 
-  const photoUrl = (id: number) => `/api/public/photos/${id}?studio=${encodeURIComponent(studio.code)}`;
+  const photoUrl = (id: number) => about.photos.urls[id];
   const { profile } = about.photos;
   const days = [1, 2, 3, 4, 5, 6, 7]
     .map((d) => [d, about.classes.filter((c) => String(c.weekdays).split(',').includes(String(d)))] as const)
