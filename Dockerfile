@@ -17,10 +17,10 @@ COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
-COPY db/ ../db/
 COPY --from=web /srv/web/dist/ ../web/dist/
 
-ENV GOYO_DB_PATH=/data/goyo.db
+# 매일 작업(jobs)이 성공 시각을 남기는 곳
+ENV GOYO_DATA_DIR=/data
 USER goyo
 EXPOSE 8000
 

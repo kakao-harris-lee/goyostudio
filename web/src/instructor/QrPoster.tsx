@@ -36,14 +36,14 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
   const link = studioLink(mode, studio.code);
   const [title, guide] = QR_TEXT[mode];
   // undefined는 아직 모름, null은 로고가 없거나 불러오지 못함
-  const [logo, setLogo] = useState<number | null>();
+  const [logo, setLogo] = useState<string | null>();
   const [logoLoaded, setLogoLoaded] = useState(false);
   const ready = logo === null || logoLoaded;
 
   useEffect(() => {
     let stale = false;
     api<About>('/api/public/about').then(
-      (about) => !stale && setLogo(about.photos.logo),
+      (about) => !stale && setLogo(about.photos.logo ? about.photos.urls[about.photos.logo] : null),
       () => !stale && setLogo(null),
     );
     return () => {
@@ -73,7 +73,7 @@ export function QrPoster({ studio, mode, print, onClose }: Props) {
           {logo && (
             <img
               className="qr-poster-logo"
-              src={`/api/public/photos/${logo}?studio=${encodeURIComponent(studio.code)}`}
+              src={logo}
               alt=""
               onLoad={() => setLogoLoaded(true)}
               onError={() => setLogo(null)}
