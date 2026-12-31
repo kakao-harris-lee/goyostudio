@@ -46,7 +46,7 @@ if ! compose up -d --no-build --wait --wait-timeout 180; then
   echo "자세한 로그는 서버에서 docker compose --profile $profile logs로 보세요" >&2
   if [ "$(app_state '{{.Config.Image}} {{.State.Health.Status}}')" = "$image healthy" ]; then
     echo "app은 새 이미지로 떴어요. 다른 서비스(jobs 등)가 healthy가 아니라 실패로 끝내고, 되돌리지 않아요" >&2
-  elif [ -n "$(git diff --diff-filter=A --name-only "$old_head" "$sha" -- db/migrations)" ]; then
+  elif [ -n "$(git diff --diff-filter=A --name-only "$old_head" "$sha" -- supabase/migrations)" ]; then
     # 스키마가 이미 올라갔을 수 있고, 그러면 옛 이미지는 뜨지 않는다
     echo "이번 배포가 스키마를 올려 자동으로 되돌리지 않아요. 서버의 .env와 커밋은 새 것 그대로예요. README 「스키마를 바꿀 때」의 되돌리기를 서버에서 따르세요" >&2
   elif [ "$previous" != "$image" ]; then

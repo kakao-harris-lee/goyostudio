@@ -54,10 +54,16 @@ jobs:
         env:
           GOYO_IMAGE: ${{ steps.commit.outputs.image }}
         run: |
+          # 운영 DB가 아니라 여기서 띄운 빈 Postgres에 붙여 본다
+          docker run -d --name db -e POSTGRES_PASSWORD=postgres -p 54322:5432 postgres:17
+          until docker exec db pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
+          cat supabase/migrations/*.sql | docker exec -i db psql -U postgres -q -v ON_ERROR_STOP=1
+          export GOYO_DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres
           docker compose up -d --no-build --wait
           curl -fsS http://127.0.0.1:8000/api/health
           curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
           docker compose down -v
+          docker rm -f db
       - name: SSH 준비
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

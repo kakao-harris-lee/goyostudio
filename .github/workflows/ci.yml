@@ -77,7 +77,7 @@ jobs:
       - name: DB 띄우고 스키마 올리기
         run: |
           docker run -d --name db -e POSTGRES_PASSWORD=postgres -p 54322:5432 postgres:17
-          until docker exec db pg_isready -U postgres -q; do sleep 1; done
+          until docker exec db pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
           cat supabase/migrations/*.sql | docker exec -i db psql -U postgres -q -v ON_ERROR_STOP=1
           echo "GOYO_DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres" >> "$GITHUB_ENV"
       - name: 컨테이너가 새 프런트를 내주는지

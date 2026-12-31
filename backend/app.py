@@ -369,9 +369,19 @@ def get_conn():
 def release_request_connection(_):
     conn = g.pop("conn", None)
     if conn:
-        if not conn.broken:
-            conn.rollback()
-        POOL.putconn(conn)
+        # 끊긴 연결에서 rollback이 실패해도 자리는 풀에 돌려준다. 풀이 닫힌 연결을 버리고 새로 만든다
+        try:
+            if not conn.broken:
+                conn.rollback()
+        except psycopg.Error:
+            conn.close()
+        finally:
+            POOL.putconn(conn)
+
+
+def like_contains(q):
+    # Postgres의 LIKE는 역슬래시가 이스케이프 문자다. %와 _는 예전처럼 와일드카드로 둔다
+    return "%" + q.replace("\\", "\\\\") + "%"
 
 
 def json_body():
@@ -1312,6 +1322,7 @@ def report_studio():
         return error_response(f"신고 사유를 {REPORT_REASON_MIN}~{REPORT_REASON_MAX}자로 적어 주세요.", 400)
     now = now_kst()
     conn = get_conn()
+    lock_for_write(conn)
     saved = conn.execute(
         "INSERT INTO studio_reports (studio_id, reason, reported_at) SELECT %s, %s, %s WHERE (SELECT COUNT(*) FROM studio_reports WHERE studio_id=%s AND substr(reported_at, 1, 10)=%s) < %s",
         (g.studio["id"], reason, now.isoformat(timespec="seconds"), g.studio["id"], now.date().isoformat(), REPORT_DAILY_MAX),
@@ -1648,6 +1659,7 @@ def upload_studio_photo():
         return error_response("로고는 JPEG나 PNG만 올릴 수 있어요." if kind == "LOGO" else "JPEG 사진만 올릴 수 있어요.", 400)
 
     conn = get_conn()
+    lock_for_write(conn)
     if kind != "STUDIO":
         conn.execute("DELETE FROM studio_photos WHERE studio_id=%s AND kind=%s", (s["id"], kind))
     elif len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX:
@@ -1798,12 +1810,12 @@ def studio_endpoint():
 
     if "msg_soft" in data:
         conn.execute(
-            "UPDATE message_templates SET body=%s, updated_at=CURRENT_TIMESTAMP WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='soft'",
+            "UPDATE message_templates SET body=%s, updated_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='soft'",
             (text["msg_soft"], sid),
         )
     if "msg_plain" in data:
         conn.execute(
-            "UPDATE message_templates SET body=%s, updated_at=CURRENT_TIMESTAMP WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='plain'",
+            "UPDATE message_templates SET body=%s, updated_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='plain'",
             (text["msg_plain"], sid),
         )
 
@@ -3078,7 +3090,7 @@ def members_endpoint():
         if q:
             rows = conn.execute(
                 "SELECT * FROM members WHERE studio_id=%s AND (name ILIKE %s OR phone_last4 LIKE %s) ORDER BY id DESC",
-                (studio["id"], f"%{q}%", f"%{q}%"),
+                (studio["id"], like_contains(q), like_contains(q)),
             ).fetchall()
         else:
             rows = conn.execute("SELECT * FROM members WHERE studio_id=%s ORDER BY id DESC", (studio["id"],)).fetchall()
@@ -3724,7 +3736,7 @@ def history():
         params.append(status_filter)
     if q:
         sql += " AND (m.name ILIKE %s OR m.phone_last4 LIKE %s)"
-        params.extend([f"%{q}%", f"%{q}%"])
+        params.extend([like_contains(q), like_contains(q)])
     sql += " ORDER BY l.checked_at DESC"
 
     logs = [dict(r) for r in conn.execute(sql, params).fetchall()]
@@ -3922,7 +3934,7 @@ def template_detail(tpl_id):
     if not new_title or not new_body:
         return error_response(TEMPLATE_MESSAGE, 400)
     conn.execute(
-        "UPDATE message_templates SET title=%s, body=%s, is_custom=1, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
+        "UPDATE message_templates SET title=%s, body=%s, is_custom=1, updated_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE id=%s",
         (new_title, new_body, tpl_id),
     )
     if tp["code"] == "CARE_OVERDUE":
@@ -3944,7 +3956,7 @@ def reset_template(tpl_id):
     if not default_body:
         return jsonify({"error": "사용자 추가 템플릿은 기본 문구가 없어요."}), 400
     conn.execute(
-        "UPDATE message_templates SET body=%s, is_custom=0, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
+        "UPDATE message_templates SET body=%s, is_custom=0, updated_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE id=%s",
         (default_body, tpl_id),
     )
     if tp["code"] == "CARE_OVERDUE":
