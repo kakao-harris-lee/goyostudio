@@ -11,7 +11,11 @@ import type { StudioAddress } from '../lib/types';
 
 const DETAIL_MAX = 60;
 
-type Props = { value: StudioAddress | null; onChange: (value: StudioAddress | null) => void; onEnter: () => void };
+type Props = {
+  value: StudioAddress | null;
+  onChange: (value: StudioAddress | null) => void;
+  onEnter: () => void;
+};
 
 export function AddressStep({ value, onChange, onEnter }: Props) {
   const [searching, setSearching] = useState(false);
@@ -23,11 +27,14 @@ export function AddressStep({ value, onChange, onEnter }: Props) {
   useEffect(() => {
     if (!searching) return;
     let closed = false;
-    embedPostcode(frame.current!, (address) => {
-      if (closed) return;
-      pick.current(address);
-      setSearching(false);
-    }).catch((e: Error) => {
+    embedPostcode(
+      frame.current!,
+      () => closed,
+      (address) => {
+        pick.current(address);
+        setSearching(false);
+      },
+    ).catch((e: Error) => {
       if (closed) return;
       setFailure(e.message);
       setSearching(false);
@@ -75,7 +82,12 @@ export function AddressStep({ value, onChange, onEnter }: Props) {
         </>
       )}
       <HStack gap={2} wrap="wrap">
-        <Button label={value ? '주소 다시 검색' : '주소 검색'} variant={value ? 'secondary' : 'primary'} size="lg" onClick={search} />
+        <Button
+          label={value ? '주소 다시 검색' : '주소 검색'}
+          variant={value ? 'secondary' : 'primary'}
+          size="lg"
+          onClick={search}
+        />
         {value && <Button label="주소 지우기" variant="ghost" size="lg" onClick={() => onChange(null)} />}
       </HStack>
       {failure && <FieldStatus type="error" message={failure} variant="detached" />}

@@ -287,7 +287,7 @@ LOGIN_IP_WINDOW_SEC = 600
 DEVICE_COOKIE_MAX_AGE = 180 * 24 * 3600
 SIGNUP_MAX_PER_HOUR = 5
 MIN_PASSWORD_LEN = 8
-LEGAL_VERSION = "2026-12-29-1"
+LEGAL_VERSION = "2026-12-31-1"
 HEALTH_CONSENT_MESSAGE = "건강 정보를 적으려면 건강 정보 수집·이용에 동의해 주세요."
 LEGAL_TITLES = {"terms": "이용약관", "privacy": "개인정보 처리방침", "support": "문의"}
 # 없는 이메일의 로그인도 해시 계산을 거치게 해, 응답 시간으로 가입 여부를 알 수 없게 한다
@@ -1797,7 +1797,7 @@ def studio_endpoint():
             if address["detail"] is None:
                 return error_response(f"상세 주소는 줄바꿈 없이 {ADDRESS_LIMITS['detail']}자 이하로 입력해 주세요.", 400)
             # 우편번호 서비스가 주는 값이라 형식이 다르면 화면을 거치지 않은 요청이다
-            if None in address.values() or not re.fullmatch(r"\d{5}", address["zonecode"]) or not re.fullmatch(r"(\d{10})?", address["bcode"]) or not (address["road"] or address["jibun"]):
+            if None in address.values() or not re.fullmatch(r"[0-9]{5}", address["zonecode"]) or not re.fullmatch(r"([0-9]{10})?", address["bcode"]) or not (address["road"] or address["jibun"]):
                 return error_response(ADDRESS_MESSAGE, 400)
 
     closed_raw = data.get("closed_dates", s["closed_dates"])
