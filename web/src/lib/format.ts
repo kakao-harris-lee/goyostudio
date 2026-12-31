@@ -1,3 +1,4 @@
+import type { StudioAddress } from './types';
 export const PAY_LABELS = { TRANSFER: '계좌이체', CARD: '카드', CASH: '현금' };
 
 export const isoDate = (d: Date) =>
@@ -54,6 +55,9 @@ export function isPhone(value: string) {
   if (!PHONE_CHARS.test(value)) return false;
   return /^0\d{8,10}$/.test(value.replace(/\D/g, '').replace(/^82/, '0'));
 }
+
+export const addressLine = (a: StudioAddress) =>
+  [a.road || a.jibun, a.detail, a.building && `(${a.building})`].filter(Boolean).join(' ');
 
 export const WEEKDAYS = ['', '월', '화', '수', '목', '금', '토', '일'];
 

@@ -116,7 +116,7 @@ def seed_demo_data(force=False):
     bank_account = "3333000000000"
     bank_holder = "김고요"
     bank_info = f"{bank_name} {bank_account} ({bank_holder})"
-    studio_guide = "제주시 고요로 12, 2층 (건물 뒤 무료 주차 3대) · 편한 운동복과 개인 물 챙겨 5분 전 도착 부탁드려요."
+    studio_guide = "건물 뒤 무료 주차 3대 · 편한 운동복과 개인 물 챙겨 5분 전 도착 부탁드려요."
     renewal_guide = "만료일 이전 연장 시 기존 만료일 다음 날부터 적용됩니다. 만료 후 연장 시 재등록일 기준으로 시작됩니다."
 
     cur.execute(
@@ -137,6 +137,11 @@ def seed_demo_data(force=False):
         ),
     )
     studio_id = cur.fetchone()["id"]
+    # 지도에서 실제로 찾아지는 주소여야 찾아오시는 길 버튼을 눌러 볼 수 있다
+    cur.execute(
+        "UPDATE studios SET addr_zonecode=%s, addr_road=%s, addr_jibun=%s, addr_building=%s, addr_sido=%s, addr_sigungu=%s, addr_bname=%s, addr_bcode=%s, addr_detail=%s WHERE id=%s",
+        ("63208", "제주특별자치도 제주시 광양9길 10", "제주특별자치도 제주시 이도이동 1176-1", "제주시청", "제주특별자치도", "제주시", "이도이동", "5011010400", "2층", studio_id),
+    )
     cur.execute(
         "UPDATE studios SET intro_tagline=%s, intro_studio=%s, intro_instructor=%s WHERE id=%s",
         (

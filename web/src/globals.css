@@ -127,3 +127,8 @@ body:has(.pinned-action) {
     font-size: 10pt;
   }
 }
+
+/* 주소 검색 창은 카카오 우편번호 서비스가 이 칸 안에 iframe으로 채운다. 400px보다 낮으면 결과가 잘린다 */
+.postcode-frame {
+  height: max(25rem, 100dvh - 26rem);
+}

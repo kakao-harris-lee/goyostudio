@@ -1,4 +1,4 @@
-import { dateText } from './format';
+import { addressLine, dateText } from './format';
 import type { Dashboard } from './types';
 
 export const baseUrl =
@@ -19,6 +19,7 @@ export function fillTpl(dashboard: Dashboard, body: string, vars: Record<string,
     studio: studio.name,
     bank_info: studio.bank_info,
     studio_guide: studio.studio_guide || '',
+    studio_address: studio.address ? addressLine(studio.address) : '',
     link: studioLink('register', studio.code),
     pass_link: studioLink('pass', studio.code),
     ...vars,

@@ -2,7 +2,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api';
-import { fmtPhone, isPhone, won } from '../lib/format';
+import { addressLine, fmtPhone, isPhone, won } from '../lib/format';
 import { renderTpl } from '../lib/templates';
 import type { Dashboard, DashboardProduct, PassType } from '../lib/types';
 import { linkCheck } from './createStudioFlow';
@@ -47,6 +47,15 @@ export const STUDIO_STEPS: Step[] = [
     kind: 'choice',
     options: [...YES_NO('예, 보여 줄게요')],
     show: (v) => (v ? '공개' : '비공개'),
+  },
+  {
+    key: 'address',
+    label: '주소',
+    title: '스튜디오 주소를 알려 주세요',
+    hint: '소개 페이지의 찾아오시는 길과 안내 문자의 {studio_address}에 보여요.',
+    kind: 'address',
+    optional: true,
+    show: addressLine,
   },
   {
     key: 'studio_guide',
