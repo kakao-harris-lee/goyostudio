@@ -35,6 +35,7 @@ export type Member = {
     days_left?: number;
     carry_until?: string;
     paused_at?: string;
+    closure_extended?: string;
   };
   pending_renewal: PendingRenewal | null;
   rejected_renewal: { decision_note: string | null; refund_status: string | null } | null;
@@ -266,9 +267,12 @@ export type CashReceipt = {
   paid_at: string;
 };
 
+export type ClosureNotice = { ids: number[]; code: string; date: string };
+
 export type Dashboard = {
   today: string;
   studio: DashboardStudio;
+  closure_extensions: Record<string, number>;
   counts: {
     renewals: number;
     trials_pending: number;

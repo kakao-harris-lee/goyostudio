@@ -18,7 +18,7 @@
   - 수업 슬롯당 출석 판정(±30분 자동 매칭, 연강 선택 버튼, 수업 전·후 중복 방지, 하루 다회 차감)
   - 1회 체험 신청(`?mode=trial`), 송금 연결(계좌 복사·토스 딥링크·카카오페이 링크), 강사 수락/거절·본 등록 전환
   - 재등록 승인 시 10만 원 이상 현금/계좌이체 현금영수증 발급 리마인드 배지
-  - 상황별 안내 문자 템플릿 관리(`message_templates`, 기본 11종 + 커스텀 추가 + 변수 칩 삽입)
+  - 상황별 안내 문자 템플릿 관리(`message_templates`, 기본 12종 + 커스텀 추가 + 변수 칩 삽입)
 - **v4.1 (멀티 스튜디오):** 스튜디오 개설·코드+비밀번호 로그인·이름 검색 선택, 스튜디오별 데이터 격리, `goyo-jeju` 공개 데모 유지
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
@@ -28,7 +28,7 @@
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
 - **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.36(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`/<코드>/<화면>?tab=…`, 옛 `?mode=…&studio=…`도 읽음), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
-- **DB:** `db/schema_sqlite.sql` (15개 테이블) + `db/migrations/`(번호 붙은 마이그레이션, `PRAGMA user_version`)
+- **DB:** `db/schema_sqlite.sql` (16개 테이블) + `db/migrations/`(번호 붙은 마이그레이션, `PRAGMA user_version`)
 - **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
 - **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 백업·정리(`jobs`)를 함께 띄운다. 80·443을 이미 다른 웹 서버가 쓰는 서버에서는 `--profile jobs`로 앱과 매일 작업만 띄우고 그 서버의 Apache가 넘긴다(서버에서 빌드하지 않고 만든 이미지를 보낸다. `ops/apache/goyostudio.kr.conf`, 절차는 `README.md`의 배포). 로컬 개발은 `python app.py` 그대로.
 - **스키마 변경:** `db/schema_sqlite.sql`을 고치고 다음 번호의 `db/migrations/NNNN_이름.sql`을 함께 더한다(한쪽만 고치면 스모크가 실패한다). 이미 있는 마이그레이션 파일은 고치지 않는다. 절차는 `README.md`.

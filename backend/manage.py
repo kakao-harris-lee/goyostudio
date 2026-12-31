@@ -22,7 +22,7 @@ STUDIO_ROW_COUNTS = {
     **{
         table: f"SELECT COUNT(*) FROM {table} WHERE studio_id=?"
         for table in (
-            "members", "classes", "trial_bookings", "renewal_requests", "attendance_logs", "attendance_cancellations",
+            "members", "classes", "trial_bookings", "renewal_requests", "attendance_logs", "attendance_cancellations", "closure_extensions",
             "message_templates", "studio_photos", "pass_products", "payments", "studio_reports", "studio_social_links",
         )
     },

@@ -25,6 +25,7 @@
 - 한 달치 날짜를 미리 생성하지 않고 **요일 패턴(`1,2,3,4,5,6` 등 ISO 요일 CSV)** 규칙 1개만 저장한다.
 - 필드: `title`, `weekdays`, `start_time(HH:MM)`, `duration_min`, `capacity`, `allow_trial`, `trial_price`, `closed_dates(YYYY-MM-DD CSV)`, `is_active`
 - `GET /api/schedule?month=YYYY-MM`: 해당 월의 실제 수업 날짜, 정원, 체험 신청 인원(점유 상태 기준)을 계산해 반환한다.
+- 스튜디오 휴무일(`studios.closed_dates`)을 넣을 때 그날 유효한 이용 중 수강권의 만료일을 하루 늘릴 수 있다. 늘린 내역은 `closure_extensions`에 수강권별로 남겨 같은 날 중복 연장을 막고, 휴무일을 지울 때 되돌린다. 수업별 휴강일은 만료일을 늘리지 않는다.
 
 ## 3. 수강권 유형 3종 (`passes`)
 | 유형 | `pass_type` | `total_count` | `weekly_limit` | 출석 시 동작 |

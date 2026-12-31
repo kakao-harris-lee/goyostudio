@@ -17,7 +17,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { dateText, fmtPhone } from '../lib/format';
 import { fillTpl } from '../lib/templates';
-import type { Dashboard } from '../lib/types';
+import type { ClosureNotice, Dashboard } from '../lib/types';
 import { useBusy } from '../lib/useBusy';
 import { DetailTip } from './DetailTip';
 import { keep, readKept, useKept } from './kept';
@@ -93,11 +93,22 @@ export function Messages({ dashboard, reload }: { dashboard: Dashboard; reload: 
   }, []);
 
   useLayoutEffect(() => {
-    const to = readKept<number>('message:to');
+    const to = readKept<number | ClosureNotice>('message:to');
     if (to === undefined) return;
     keep('message:to', undefined);
     setSection('send');
-    setSelected([`m_${to}`]);
+    if (typeof to === 'number') {
+      setSelected([`m_${to}`]);
+    } else {
+      setSelected(to.ids.map((id) => `m_${id}`));
+      const found = dashboard.templates.filter((t) => t.code === to.code);
+      const template = found.find((t) => t.tone === tone) ?? found[0];
+      if (template) {
+        setTemplateId(template.id);
+        // 받는 사람 변수에는 휴무일이 없어 여기서 채운다
+        setBody(template.body.replaceAll('{target_date}', dateText(to.date)));
+      }
+    }
     setFilter('ALL');
     setQuery('');
   }, []);

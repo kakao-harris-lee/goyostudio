@@ -242,7 +242,16 @@ export function InstructorScreens({ studio, tab, visit, onTab, onStudio, onLogge
             ) : tab === 'history' ? (
               <History dashboard={dashboard} visit={visit} reload={loadDashboard} onTab={onTab} />
             ) : tab === 'schedule' ? (
-              <Schedule dashboard={dashboard} schedule={schedule} onShiftMonth={shiftMonth} reload={reload} />
+              <Schedule
+                dashboard={dashboard}
+                schedule={schedule}
+                onShiftMonth={shiftMonth}
+                reload={reload}
+                onNotify={(notice) => {
+                  keep('message:to', notice);
+                  onTab('message');
+                }}
+              />
             ) : tab === 'message' ? (
               <Messages dashboard={dashboard} reload={loadDashboard} />
             ) : (
