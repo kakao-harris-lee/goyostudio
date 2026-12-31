@@ -17,7 +17,7 @@ import { useBusy } from '../lib/useBusy';
 import { CareCard } from './CareCard';
 import { useClassWizard } from './ClassWizard';
 import { DetailTip } from './DetailTip';
-import { useKept } from './kept';
+import { keep, useKept } from './kept';
 import { useMemberWizard } from './MemberWizard';
 import { NoticeBanner, type Notice } from './NoticeBanner';
 import { usePassModal } from './PassModal';
@@ -182,6 +182,10 @@ export function Care({ dashboard, roster, onShiftRoster, onTodayRoster, notice, 
         onQr={openQr}
         onMember={() => memberWizard.open()}
         onMembers={() => onTab('members')}
+        onFlow={() => {
+          keep('help:section', 'flow');
+          onTab('help');
+        }}
       />
       {notice && <NoticeBanner notice={notice} onClose={() => onNotice(null)} />}
       <Sections label="할 일 구역" sections={sections} value={section} onChange={openSection} />
@@ -204,9 +208,10 @@ type ChecklistProps = {
   onQr: () => void;
   onMember: () => void;
   onMembers: () => void;
+  onFlow: () => void;
 };
 
-function StarterChecklist({ dashboard, onClass, onQr, onMember, onMembers }: ChecklistProps) {
+function StarterChecklist({ dashboard, onClass, onQr, onMember, onMembers, onFlow }: ChecklistProps) {
   const { studio, classes, members } = dashboard;
   if (studio.is_demo || (classes.length && members.length)) return null;
   const steps: { label: string; done: boolean; actions: [string, () => void][] }[] = [
@@ -225,9 +230,12 @@ function StarterChecklist({ dashboard, onClass, onQr, onMember, onMembers }: Che
   return (
     <Card variant="muted">
       <VStack gap={2}>
-        <Text weight="bold" color="accent">
-          시작하기
-        </Text>
+        <HStack gap={2} justify="between" align="center">
+          <Text weight="bold" color="accent">
+            시작하기
+          </Text>
+          <Button label="전체 흐름 보기" variant="ghost" onClick={onFlow} />
+        </HStack>
         <Text type="supporting" color="secondary">
           세 가지만 하면 수강생이 바로 출석할 수 있어요.
         </Text>

@@ -7,6 +7,7 @@ import { useState, type ComponentProps } from 'react';
 import { navigate, type AdminTab } from '../lib/route';
 import { InstructorFrame } from './InstructorFrame';
 import { InstructorScreens } from './InstructorScreens';
+import { keep } from './kept';
 
 type Props = Omit<ComponentProps<typeof InstructorScreens>, 'visit' | 'onTab'> & {
   onCreate: () => void;
@@ -21,8 +22,13 @@ export function InstructorApp({ studio, onCreate, ...screens }: Props) {
     navigate({ tab });
     setVisit((n) => n + 1);
   };
+  const openMenu = (tab: AdminTab) => {
+    // 도움말은 보던 화면의 설명부터 연다
+    if (tab === 'help' && screens.tab !== 'help') keep('help:section', screens.tab);
+    openTab(tab);
+  };
   return (
-    <InstructorFrame studioName={studio.name} tab={screens.tab} onTab={openTab}>
+    <InstructorFrame studioName={studio.name} tab={screens.tab} onTab={openMenu}>
       <VStack gap={4}>
         {studio.is_demo && (
           <Banner

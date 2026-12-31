@@ -57,7 +57,7 @@ export function SupportPage() {
       <VStack gap={6}>
         <VStack gap={3}>
           <Heading level={1}>문의</Heading>
-          <Text>{`고요 스튜디오는 ${OPERATOR.name}이 무료로 운영해요. 따로 사용 설명서는 없고, 궁금한 점이나 오류, 요청은 이메일로 받아요.`}</Text>
+          <Text>{`고요 스튜디오는 ${OPERATOR.name}이 무료로 운영해요. 사용법은 운영자 화면의 「도움말」에 있고, 그 밖의 궁금한 점이나 오류, 요청은 이메일로 받아요.`}</Text>
         </VStack>
         <VStack gap={2}>
           <Text weight="semibold" wordBreak="break-all">

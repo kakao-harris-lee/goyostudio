@@ -17,7 +17,11 @@ const BOTTOM_TABS: [AdminTab, string][] = [
   ['message', '메시지'],
   ['history', '기록'],
 ];
-const SIDE_TABS: [AdminTab, string][] = [...BOTTOM_TABS, ['settings', '설정']];
+const HEADER_TABS: [AdminTab, string][] = [
+  ['settings', '설정'],
+  ['help', '도움말'],
+];
+const SIDE_TABS = [...BOTTOM_TABS, ...HEADER_TABS];
 
 type Props = { studioName: string; tab: AdminTab; onTab: (tab: AdminTab) => void; children: ReactNode };
 
@@ -54,13 +58,17 @@ export function InstructorFrame({ studioName, tab, onTab, children }: Props) {
             <LayoutHeader hasDivider>
               <HStack justify="between" align="center">
                 <BrandButton studioName={studioName} />
-                <Button
-                  label="설정"
-                  // 긴 스튜디오 이름이 이 버튼을 눌러 글자가 잘리지 않게 한다
-                  style={{ flexShrink: 0 }}
-                  variant={tab === 'settings' ? 'secondary' : 'ghost'}
-                  onClick={() => onTab('settings')}
-                />
+                {/* 긴 스튜디오 이름이 이 버튼들을 눌러 글자가 잘리지 않게 한다 */}
+                <HStack style={{ flexShrink: 0 }}>
+                  {HEADER_TABS.map(([value, label]) => (
+                    <Button
+                      key={value}
+                      label={label}
+                      variant={tab === value ? 'secondary' : 'ghost'}
+                      onClick={() => onTab(value)}
+                    />
+                  ))}
+                </HStack>
               </HStack>
             </LayoutHeader>
           )
