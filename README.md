@@ -52,7 +52,8 @@ python app.py                       # http://localhost:8000/
 ```
 
 - `GOYO_DATABASE_URL`이 없으면 위의 로컬 DB에 붙습니다. 처음 뜰 때 데모 스튜디오(`goyo-jeju`)를 만듭니다.
-- 사진은 Supabase Storage의 공개 버킷 `studio-photos`에 올립니다. 버킷은 첫 사진을 올릴 때 앱이 만듭니다. `GOYO_SUPABASE_URL`이 없으면 로컬 Storage를 쓰고, 사진을 올리려면 `GOYO_SUPABASE_SECRET_KEY`에 `supabase status`의 Secret 값을 넣고 실행합니다.
+- 사진은 Supabase Storage의 공개 버킷 `studio-photos`에 올립니다. 버킷은 첫 사진을 올릴 때 앱이 만듭니다. `GOYO_SUPABASE_URL`이 없으면 로컬 Storage를 쓰고, 사진을 올리려면 로컬 키를 넣어 실행합니다: `GOYO_SUPABASE_SECRET_KEY=$(supabase status -o env | sed -n 's/^SECRET_KEY="\(.*\)"/\1/p') python app.py`. 키가 없어도 사진 올리기 말고는 모두 됩니다.
+- 스키마 파일을 받은 뒤 로컬 DB가 옛 스키마면(예: `studio_photos.path`가 없다는 오류) `supabase db reset`으로 다시 올립니다.
 - 로컬 DB를 비우고 스키마를 다시 올리려면 `supabase db reset`, 끄려면 `supabase stop`을 씁니다. 표는 http://127.0.0.1:54323 에서 볼 수 있습니다.
 
 프런트를 고치는 동안에는 `python app.py`를 띄워 둔 채 `cd web && npm run dev`를 씁니다. dev 서버가 `/api`를 8000 포트로 넘깁니다.
@@ -68,6 +69,7 @@ docker compose down
 - 이미지 빌드가 프런트(`web/`)도 함께 빌드합니다. Node를 따로 설치하지 않아도 되고, 최종 이미지에는 빌드 결과(`web/dist`)만 들어갑니다.
 - 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
 - 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. 이 포트는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오가고, 프록시를 거치지 않은 요청은 접속 IP를 꾸밀 수 있습니다. 밖에 여는 방법은 아래 「배포」입니다.
+- 컨테이너에서 로컬 Supabase의 사진까지 쓰려면 `GOYO_SUPABASE_URL=http://host.docker.internal:54321`도 줘야 하는데, 그러면 화면의 사진 주소도 그 이름이 되어 브라우저에서 열리지 않을 수 있습니다. 사진은 `python app.py`로 확인합니다.
 - 컨테이너는 DB를 품지 않습니다. `GOYO_DATABASE_URL`로 준 Postgres에 붙고, 내 컴퓨터의 `supabase start`에 붙일 때는 호스트 이름을 `host.docker.internal`로 씁니다.
 - HTTPS 프록시와 매일 정리는 `deploy` 프로필에만 있습니다.
 
@@ -79,7 +81,7 @@ docker compose down
 | `GOYO_INSECURE_HTTP=1` | 인증서를 받기 전에만 씁니다. `GOYO_ENV=production`에서 `GOYO_BASE_URL`이 `http://`여도 뜨게 하고, 그때는 쿠키에 `Secure`를 붙이지 않습니다(비밀번호와 로그인 쿠키가 암호화 없이 오갑니다). 기동할 때 경고를 출력하고, 소셜 로그인 키가 함께 있으면 기동을 거부합니다. 대표 주소가 `https://`면 아무 효과가 없습니다. 운영 모드 밖에서 켜거나 `GOYO_DOMAIN`과 함께 `http://` 대표 주소를 넣으면 기동을 거부합니다. 인증서를 붙이면 지웁니다. |
 | `GOYO_DATABASE_URL` | Postgres 연결 주소. 없으면 `supabase start`의 로컬 DB(`postgresql://postgres:postgres@127.0.0.1:54322/postgres`). 배포에서는 Supabase 대시보드 Connect 화면의 Session pooler 주소(포트 5432)를 넣습니다. 비밀번호가 들어 있으니 저장소에 올리지 않습니다. |
 | `GOYO_SUPABASE_URL` | Supabase 프로젝트 주소. 사진을 Storage에 올리고 화면에 사진 주소를 내줄 때 씁니다. 브라우저가 이 주소에서 사진을 받으므로 밖에서 열리는 주소여야 합니다. 없으면 `supabase start`의 로컬 주소(`http://127.0.0.1:54321`) |
-| `GOYO_SUPABASE_SECRET_KEY` | Storage에 올리고 지울 때 쓰는 secret key. 서버에만 둡니다. 로컬에서는 `supabase status`가 보여 주는 Secret 값을 넣습니다. 없으면 사진 올리기만 503으로 실패합니다 |
+| `GOYO_SUPABASE_SECRET_KEY` | Storage에 올리고 지울 때 쓰는 secret key. 서버에만 둡니다. 로컬에서는 `supabase status -o env`의 `SECRET_KEY` 값을 넣습니다. 없으면 사진 올리기만 503으로 실패합니다 |
 | `GOYO_DATA_DIR` | 매일 작업(`jobs`)이 성공 시각을 남기는 폴더. 없으면 `backend/`, 컨테이너에서는 `/data`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
@@ -238,10 +240,10 @@ Supabase 세 값은 배포할 때마다 워크플로가 서버의 `.env`에 넣�
 **실행.** Actions > 배포 > Run workflow에서 브랜치는 `main` 그대로 두고, 배포할 커밋(`main`이나 SHA)과 확인 칸에 `goyostudio.kr`을 적습니다. `main`에 머지된 커밋만 받습니다.
 
 **되돌리기.**
-- 새 `app`이 3분 안에 healthy가 되지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다. 이번 배포가 `supabase/migrations`에 파일을 더했으면 되돌리지 않고 멈추고(아래), 같은 이미지를 다시 배포하다 실패한 때도 되돌릴 곳이 없어 그대로 멈춥니다. 되돌리지 않은 때에는 서버의 `.env`와 커밋이 새 것으로 남습니다. 스키마를 올리다 실패하면 서버는 건드리지 않고 끝납니다.
+- 새 `app`이 3분 안에 healthy가 되지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다. 이번 배포가 `supabase/migrations`에 파일을 더했으면 되돌리지 않고 멈추고(아래), 같은 이미지를 다시 배포하다 실패한 때도 되돌릴 곳이 없어 그대로 멈춥니다. 되돌리지 않은 때에는 서버의 `.env`와 커밋이 새 것으로 남습니다. 스키마를 올리다 실패하면 서버는 건드리지 않고 끝납니다. Supabase 값만 고쳐 같은 이미지를 다시 배포했다가 뜨지 않을 때도 바꾸기 전 `.env`로 되돌립니다.
 - `app`은 새 이미지로 떴는데 `jobs`가 healthy가 아니면(「매일 작업」의 unhealthy) 되돌리지 않고 실패로만 끝납니다. 서버에서 `jobs`를 고칩니다.
 - 실행을 중간에 취소하거나 시간이 넘으면 서버의 `.env`와 커밋이 바뀐 채 남을 수 있습니다. 서버에서 `docker compose --profile <프로필> ps`로 상태를 보고 다시 실행합니다.
-- 뜬 뒤에 되돌리려면 같은 워크플로를 이전 커밋의 SHA로 다시 실행합니다. 서버에는 배포 직전까지 돌던 이미지 하나가 남아 있으므로, GitHub를 쓸 수 없을 때는 서버에서 `git checkout --detach <이전 커밋>` 뒤 `.env`의 `GOYO_IMAGE`를 이전 태그로 바꾸고 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다.
+- 뜬 뒤에 되돌리려면 같은 워크플로를 이전 커밋의 SHA로 다시 실행합니다. DB의 스키마가 그 커밋보다 새것이면 스키마 단계는 경고만 남기고 넘어갑니다. 서버에는 배포 직전까지 돌던 이미지 하나가 남아 있으므로, GitHub를 쓸 수 없을 때는 서버에서 `git checkout --detach <이전 커밋>` 뒤 `.env`의 `GOYO_IMAGE`를 이전 태그로 바꾸고 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다.
 - 그 사이에 스키마가 올라갔으면(`supabase/migrations`에 새 파일) 옛 이미지가 새 스키마와 맞지 않을 수 있습니다. 워크플로는 스키마를 내리거나 DB를 복원하지 않습니다. 되돌리는 변경을 새 마이그레이션 파일로 올리거나, 데이터까지 되돌려야 하면 「백업·복원」을 따릅니다.
 - 이 배포 자체를 끄려면 `production` 환경의 Secret을 지우고 서버의 `authorized_keys`에서 공개키를 뺍니다.
 

@@ -13,8 +13,9 @@
     "enabled": true,
     "port": 54323
   },
+  // 앱은 Supabase Auth를 쓰지 않는다. 꺼 두면 supabase status가 로컬 API 키를 보여 주지 않아 켜 둔다
   "auth": {
-    "enabled": false
+    "enabled": true
   },
   "realtime": {
     "enabled": false

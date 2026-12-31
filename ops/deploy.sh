@@ -17,7 +17,7 @@ trap 'rm -f .env.deploy .env.new' EXIT
 compose() { docker compose --progress quiet --profile "$profile" "$@"; }
 
 [ -f .env ] || { echo ".env가 없어요. DEPLOY_PATH가 서버의 저장소 폴더인지 확인하세요" >&2; exit 1; }
-# 폴더 이름이 compose 프로젝트 이름이라, 다른 폴더에서 띄우면 빈 DB 볼륨이 새로 생긴다
+# 폴더 이름이 compose 프로젝트 이름이라, 다른 폴더에서 띄우면 서비스가 하나 더 뜬다
 [ -n "$(compose ps -aq app)" ] || { echo "이 폴더에서 띄운 app이 없어요. 첫 배포는 README의 절차로 직접 하고 DEPLOY_PATH를 확인하세요" >&2; exit 1; }
 [ "$(compose ps -aq app | wc -l)" = 1 ] || { echo "app 컨테이너가 여러 개예요. 끝난 docker compose run 컨테이너를 지우고 다시 실행하세요" >&2; exit 1; }
 docker image inspect "$image" > /dev/null
@@ -60,8 +60,8 @@ if ! compose up -d --no-build --wait --wait-timeout 180; then
     echo "app은 새 이미지로 떴어요. 다른 서비스(jobs 등)가 healthy가 아니라 실패로 끝내고, 되돌리지 않아요" >&2
   elif [ -n "$(git diff --diff-filter=A --name-only "$old_head" "$sha" -- supabase/migrations)" ]; then
     # 스키마가 이미 올라갔을 수 있고, 그러면 옛 이미지는 뜨지 않는다
-    echo "이번 배포가 스키마를 올려 자동으로 되돌리지 않아요. 서버의 .env와 커밋은 새 것 그대로예요. README 「스키마를 바꿀 때」의 되돌리기를 서버에서 따르세요" >&2
-  elif [ "$previous" != "$image" ]; then
+    echo "이번 배포가 스키마를 올려 자동으로 되돌리지 않아요. 서버의 .env와 커밋은 새 것 그대로예요. README 「GitHub Actions로 배포하기」의 되돌리기를 따르세요" >&2
+  elif [ "$previous" != "$image" ] || ! cmp -s .env .env.rollback; then
     echo "새 이미지가 뜨지 않아 이전 상태(${previous:-서버에서 빌드한 이미지}, ${old_head:0:7})로 되돌려요" >&2
     git checkout --quiet --detach "$old_head"
     cp -p .env.rollback .env

@@ -29,8 +29,8 @@ def _call(method, path, **kwargs):
 
 
 def _put(path, data, mime):
-    # 경로마다 내용이 바뀌지 않으므로 브라우저와 CDN이 오래 들고 있어도 된다
-    return _call("POST", f"object/{BUCKET}/{path}", data=data, headers={"Content-Type": mime, "Cache-Control": "max-age=31536000"})
+    # 지운 사진이 브라우저에 오래 남지 않게 하루만 들고 있게 한다(예전 /api/public/photos와 같다)
+    return _call("POST", f"object/{BUCKET}/{path}", data=data, headers={"Content-Type": mime, "Cache-Control": "max-age=86400"})
 
 
 def upload(path, data, mime):

@@ -1682,7 +1682,7 @@ def upload_studio_photo():
             replaced = [r["path"] for r in conn.execute("DELETE FROM studio_photos WHERE studio_id=%s AND kind=%s RETURNING path", (s["id"], kind))]
         cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, path) VALUES (%s, %s, %s, %s) RETURNING id", (s["id"], kind, mime, path))
         conn.commit()
-    except psycopg.Error:
+    except Exception:
         remove_stored([path])
         raise
     remove_stored(replaced)
