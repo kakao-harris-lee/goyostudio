@@ -92,6 +92,34 @@ jobs:
           EOF
       - name: 이미지를 서버에 싣기
         run: docker save "${{ steps.commit.outputs.image }}" | gzip -c | ssh deploy docker load
+      - name: Supabase 값 확인하고 서버로 보내기
+        env:
+          GOYO_DATABASE_URL: ${{ secrets.GOYO_DATABASE_URL }}
+          GOYO_SUPABASE_URL: ${{ secrets.GOYO_SUPABASE_URL }}
+          GOYO_SUPABASE_SECRET_KEY: ${{ secrets.GOYO_SUPABASE_SECRET_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        # 값은 명령줄에 싣지 않고 표준 입력으로만 보낸다. ops/deploy.sh가 서버의 .env에 넣고 이 파일을 지운다
+        run: |
+          for name in GOYO_DATABASE_URL GOYO_SUPABASE_URL GOYO_SUPABASE_SECRET_KEY; do
+            [ -n "${!name}" ] || { echo "::error::production 환경에 $name Secret이 없어요"; exit 1; }
+            case ${!name} in *"'"* | *$'\n'*) echo "::error::$name 값에 작은따옴표나 줄바꿈이 있으면 안 돼요"; exit 1 ;; esac
+          done
+          case $GOYO_DATABASE_URL in postgresql://* | postgres://*) ;; *) echo "::error::GOYO_DATABASE_URL은 postgresql://로 시작해야 해요"; exit 1 ;; esac
+          case $GOYO_SUPABASE_URL in https://*) ;; *) echo "::error::GOYO_SUPABASE_URL은 https://로 시작해야 해요"; exit 1 ;; esac
+          printf "%s='%s'\n" GOYO_DATABASE_URL "$GOYO_DATABASE_URL" GOYO_SUPABASE_URL "$GOYO_SUPABASE_URL" GOYO_SUPABASE_SECRET_KEY "$GOYO_SUPABASE_SECRET_KEY" \
+            | ssh deploy "umask 077 && cat > $(printf '%q' "$DEPLOY_PATH")/.env.deploy"
+      - name: Supabase에 스키마 올리기
+        env:
+          GOYO_DATABASE_URL: ${{ secrets.GOYO_DATABASE_URL }}
+        # 아직 적용하지 않은 supabase/migrations 파일만 올린다. 되돌리는 배포(옛 커밋)에서는 새로 올릴 것이 없다
+        run: |
+          if ! out=$(npx --yes supabase@3.8.0 db push --remote="$GOYO_DATABASE_URL" --yes < /dev/null 2>&1); then
+            # 공개 저장소의 로그에 DB 주소를 싣지 않는다
+            printf '%s\n' "$out" | sed -E 's#\([^)]*\)#(가림)#g; s#"host":"[^"]*"#"host":"가림"#g; s#[a-z0-9.-]+\.supabase\.com#가림#g'
+            echo "::error::스키마를 올리지 못했어요. 서버는 바꾸지 않았어요"
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -E '^Applying migration' || echo "새로 올릴 스키마가 없어요"
       - name: 서버에서 바꿔 띄우기
         env:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}

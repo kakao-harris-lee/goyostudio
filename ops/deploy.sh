@@ -11,6 +11,8 @@ case $profile in
 esac
 
 cd "$dir"
+# 어디서 끝나든 워크플로가 보낸 값 파일은 남기지 않는다
+trap 'rm -f .env.deploy .env.new' EXIT
 # --progress quiet: 공개 저장소의 Actions 로그에 폴더 이름이 든 컨테이너 이름을 싣지 않는다
 compose() { docker compose --progress quiet --profile "$profile" "$@"; }
 
@@ -32,6 +34,16 @@ app_state() { docker inspect --format "$1" "$(compose ps -aq app)"; }
 # 컨테이너 로그도 Actions 로그에 싣지 않는다
 status() { compose ps -a --format '{{.Service}} {{.Image}} {{.Status}}' || true; }
 
+# 워크플로가 보낸 Supabase 값을 .env에 넣는다. 되돌릴 때 쓰려고 바꾸기 전 .env를 남겨 둔다
+cp -p .env .env.rollback
+if [ -f .env.deploy ]; then
+  keys=$(sed -n 's/^\([A-Z_]*\)=.*/\1/p' .env.deploy | paste -sd'|')
+  { grep -vE "^($keys)=" .env || true; cat .env.deploy; } > .env.new
+  chmod 600 .env.new
+  mv .env.new .env
+  rm -f .env.deploy
+fi
+
 previous=$(sed -n 's/^GOYO_IMAGE=//p' .env | tail -1)
 was_running=$(app_state '{{.Config.Image}}')
 case $was_running in *:*) ;; ?*) was_running=$was_running:latest ;; esac
@@ -52,7 +64,7 @@ if ! compose up -d --no-build --wait --wait-timeout 180; then
   elif [ "$previous" != "$image" ]; then
     echo "새 이미지가 뜨지 않아 이전 상태(${previous:-서버에서 빌드한 이미지}, ${old_head:0:7})로 되돌려요" >&2
     git checkout --quiet --detach "$old_head"
-    set_image "$previous"
+    cp -p .env.rollback .env
     compose up -d --no-build --wait --wait-timeout 180 || echo "이전 이미지도 뜨지 않았어요" >&2
     status
   fi
@@ -72,5 +84,6 @@ if [ -n "$was_running" ] && [ "$was_running" != "$image" ]; then
     | grep -vxF -e "$image" -e "$was_running" | xargs -r docker image rm || true
 fi
 
+rm -f .env.rollback
 status
 echo "배포했어요: $image (이전: ${was_running:-없음})"

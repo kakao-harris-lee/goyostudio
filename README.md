@@ -101,12 +101,22 @@ docker compose down
 - **네이버:** 서비스 URL과 Callback URL을 등록하고 제공 정보는 이메일만 고릅니다. 일반 사용자에게 열 때의 검수 절차와 제출물은 공식 문서에서 확인하지 못했습니다(2026-12-24, 문서 페이지가 열리지 않음). 등록할 때 콘솔의 안내를 따릅니다.
 
 ### 배포
-서버 한 대에서 HTTPS 프록시(Caddy), 앱, 매일 작업을 함께 띄웁니다.
+서버 한 대에서 HTTPS 프록시(Caddy), 앱, 매일 작업을 함께 띄웁니다. 데이터베이스와 사진은 서버가 아니라 Supabase에 있습니다.
+
+#### Supabase 준비
+1. Supabase 대시보드에서 프로젝트 `goyostudio`를 만듭니다. 리전은 Northeast Asia (Seoul)입니다. 무료 요금제는 활성 프로젝트가 2개까지입니다.
+2. Connect 화면에서 Session pooler 연결 문자열(포트 5432)을 복사하고 `[YOUR-PASSWORD]` 자리에 DB 비밀번호를 넣습니다. 직접 연결 주소는 IPv6 전용이라 쓰지 않습니다. 비밀번호에 `@`, `:`, `/` 같은 글자가 있으면 퍼센트 인코딩합니다. 이것이 `GOYO_DATABASE_URL`입니다.
+3. API 설정에서 Project URL(`GOYO_SUPABASE_URL`)과 secret key(`GOYO_SUPABASE_SECRET_KEY`)를 복사합니다. secret key는 행 수준 보안을 건너뛰므로 서버와 GitHub Secret에만 둡니다.
+4. 스키마는 「GitHub Actions로 배포하기」의 워크플로가 `supabase db push`로 올립니다. 사진 버킷 `studio-photos`는 첫 사진을 올릴 때 앱이 만듭니다.
+5. 출시 전에 Pro 요금제로 올립니다. 무료 요금제는 자동 백업이 없고 1주일 동안 요청이 없으면 프로젝트가 멈춥니다.
+
+- 모든 표에 행 수준 보안을 켜고 정책을 두지 않았습니다. 브라우저에 공개 키(publishable key)를 내려보내지 않고, 내려보내더라도 그 키로는 행을 읽지 못합니다.
+- 버킷은 공개입니다. 사진 주소를 아는 사람은 로그인 없이 볼 수 있고, 주소에는 추측할 수 없는 32자리 값이 들어갑니다. 소개 페이지에 싣는 사진만 올립니다.
 
 Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연 포트가 같은 네트워크의 다른 장비에서 닿을 수 있다고 알려져 있습니다.
 
 1. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. 서버의 80·443(TCP, UDP 443은 HTTP/3용)을 엽니다. 이 구성에서는 AAAA 레코드를 만들지 않습니다(IPv6 접속자가 모두 같은 IP로 보일 수 있습니다).
-2. `.env.example`을 `.env`로 복사해 `GOYO_ENV=production`, `GOYO_SECRET_KEY`, `GOYO_BASE_URL=https://goyostudio.kr`(`www` 없이), `GOYO_DOMAIN=goyostudio.kr`을 채웁니다. `GOYO_PUBLISH`는 비워 둡니다.
+2. `.env.example`을 `.env`로 복사해 `GOYO_ENV=production`, `GOYO_SECRET_KEY`, `GOYO_BASE_URL=https://goyostudio.kr`(`www` 없이), `GOYO_DOMAIN=goyostudio.kr`, 그리고 「Supabase 준비」의 세 값(`GOYO_DATABASE_URL`, `GOYO_SUPABASE_URL`, `GOYO_SUPABASE_SECRET_KEY`)을 채웁니다. 값에 `$`가 있으면 작은따옴표로 감쌉니다. 처음 띄우기 전에 스키마를 올립니다: `supabase db push --remote="<GOYO_DATABASE_URL>"`(맥북 네트워크에서는 하지 않고, 워크플로로 올린 뒤 띄워도 됩니다). `GOYO_PUBLISH`는 비워 둡니다.
 3. `docker compose --profile deploy up -d --build`. 인증서는 Caddy가 받아 `caddy_data` 볼륨에 둡니다.
 4. 확인합니다.
    - `docker compose --profile deploy ps`에서 `app`·`jobs`가 healthy, `proxy`가 running
@@ -130,8 +140,8 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
    docker build -t goyostudio-app:$TAG .
    docker save goyostudio-app:$TAG | gzip -c | ssh <서버> docker load
    ```
-2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`. `GOYO_DOMAIN`, `GOYO_PUBLISH`, `GOYO_INSECURE_HTTP`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
-3. `docker compose --profile jobs up -d --no-build --wait`. `app`·`jobs`가 healthy이고 `curl -s http://127.0.0.1:8000/api/health`가 답하는지 봅니다. 메모리 상한은 `app` 256MB, `jobs` 128MB입니다(`mem_limit`. Docker는 스왑을 같은 크기만큼 더 허용합니다). 쓰던 DB를 옮겨 붙였다면 아래 「매일 작업」의 순서대로 `jobs`를 올리기 전에 백업이 성공하는지 먼저 확인합니다.
+2. 서버에 저장소를 받고 그 커밋으로 맞춘 뒤 `.env`를 만듭니다(`chmod 600`): `GOYO_ENV=production`, `GOYO_SECRET_KEY`(`openssl rand -hex 32`), `GOYO_BASE_URL=https://goyostudio.kr`, `GOYO_PROXY_HOPS=1`, `GOYO_IMAGE=goyostudio-app:<TAG>`, 「Supabase 준비」의 세 값. `GOYO_DOMAIN`, `GOYO_PUBLISH`, `GOYO_INSECURE_HTTP`는 비웁니다. `ss -ltn`으로 `127.0.0.1:8000`이 비어 있는지 먼저 봅니다. 쓰는 중이면 `GOYO_PUBLISH`와 Apache 파일의 포트를 함께 바꿉니다.
+3. `docker compose --profile jobs up -d --no-build --wait`. `app`·`jobs`가 healthy이고 `curl -s http://127.0.0.1:8000/api/health`가 답하는지 봅니다. 메모리 상한은 `app` 256MB, `jobs` 128MB입니다(`mem_limit`. Docker는 스왑을 같은 크기만큼 더 허용합니다).
 4. `goyostudio.kr`과 `www.goyostudio.kr`의 A 레코드를 서버 IP로 둡니다. AAAA 레코드는 만들지 않습니다.
 5. `goyostudio.kr`과 `www.goyostudio.kr`을 함께 담은 인증서를 받아 root로 서버에 둡니다. Apache 파일이 읽는 이름은 발급 번호가 없는 아래 두 개입니다(갱신하면 같은 이름으로 덮어씁니다. 디렉터리가 다르면 Apache 파일의 경로를 함께 바꿉니다). 짝을 먼저 확인하고 그다음에 설치합니다.
    ```bash
@@ -199,7 +209,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 업그레이드는 새 태그의 이미지를 보내고 `.env`의 `GOYO_IMAGE`를 바꾼 뒤 3번을 다시 실행합니다. 내릴 때는 `docker compose --profile jobs down`입니다.
 
 #### GitHub Actions로 배포하기
-위 두 구성 가운데 하나로 서버에 한 번 직접 띄운 뒤의 업그레이드를 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)이 대신합니다. 사람이 Actions 화면에서 실행할 때만 돌고, 푸시나 머지로는 돌지 않습니다. GitHub 러너에서 이미지를 만들어 뜨는지 확인하고, SSH로 서버에 실은 뒤 [`ops/deploy.sh`](ops/deploy.sh)가 서버의 저장소를 그 커밋으로 맞추고 `.env`의 `GOYO_IMAGE`를 바꿔 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다. 마지막으로 `https://goyostudio.kr/api/health`를 확인합니다.
+위 두 구성 가운데 하나로 서버에 한 번 직접 띄운 뒤의 업그레이드를 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)이 대신합니다. 사람이 Actions 화면에서 실행할 때만 돌고, 푸시나 머지로는 돌지 않습니다. GitHub 러너에서 이미지를 만들어 빈 Postgres에 붙여 뜨는지 확인하고, SSH로 서버에 실은 뒤 Supabase에 아직 적용하지 않은 스키마(`supabase/migrations`)를 올립니다. 그다음 [`ops/deploy.sh`](ops/deploy.sh)가 서버의 저장소를 그 커밋으로 맞추고 `.env`의 `GOYO_IMAGE`와 Supabase 세 값을 바꿔 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다. 마지막으로 `https://goyostudio.kr/api/health`를 확인합니다.
 
 **GitHub에 넣을 값.** Settings > Environments에서 `production` 환경을 만들고 그 환경의 Secret으로 넣습니다(저장소가 공개라 서버 주소와 계정도 Secret입니다). 환경에는 Required reviewers(본인)와 Deployment branches `main`만을 걸어 둡니다.
 
@@ -211,28 +221,33 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 | `DEPLOY_USER` | 배포 계정 이름 |
 | `DEPLOY_PATH` | 서버의 저장소 폴더 절대 경로(`.env`가 있는, 지금 서비스를 띄운 그 폴더) |
 | `DEPLOY_PORT` | 선택. SSH 포트(비우면 22) |
+| `GOYO_DATABASE_URL` | Supabase Session pooler 연결 문자열(「Supabase 준비」 2번). 작은따옴표가 없어야 합니다 |
+| `GOYO_SUPABASE_URL` | Supabase Project URL(`https://`로 시작) |
+| `GOYO_SUPABASE_SECRET_KEY` | Supabase secret key |
+
+Supabase 세 값은 배포할 때마다 워크플로가 서버의 `.env`에 넣습니다. 값을 바꾸려면 Secret을 고치고 다시 배포합니다. 서버의 `.env`에서 직접 고친 값은 다음 배포에서 Secret의 값으로 돌아갑니다.
 
 `deploy` 프로필(Caddy)로 띄운 서버라면 환경 변수(Variables)에 `DEPLOY_PROFILE=deploy`를 넣습니다. 비우면 `jobs`(Apache 뒤)입니다. 서버와 다른 프로필을 넣으면 Caddy가 내려가지는 않지만(`up`은 다른 서비스를 지우지 않습니다) `deploy`를 Apache 서버에 넣으면 `proxy`가 80·443을 열지 못해 실패로 끝납니다. `Caddyfile`이 바뀐 배포에서 `proxy`를 다시 띄우는 것은 `deploy`일 때뿐입니다.
 
 **서버에 필요한 것.**
 - 배포 계정: `docker` 그룹에 속하고(사실상 root 권한이므로 이 용도로만 씁니다) `DEPLOY_PATH` 폴더와 `.env`를 쓸 수 있어야 합니다. `~/.ssh/authorized_keys`에 위 키의 공개키(`goyo-deploy.pub`)를 넣습니다.
 - SSH 포트가 GitHub 러너에서 닿아야 합니다. 러너의 IP는 고정이 아니라, SSH를 특정 IP에만 열어 둔 서버에서는 이 워크플로를 쓸 수 없습니다.
-- `DEPLOY_PATH`는 이 저장소를 받은 폴더이고(`origin`이 GitHub, 고친 파일 없음) 그 폴더에서 `app`이 이미 떠 있어야 합니다. 폴더 이름이 compose 프로젝트 이름이라, 다른 폴더를 적으면 빈 DB 볼륨이 생기므로 스크립트가 거절합니다.
-- 서버에서 `github.com`으로 나가는 접속(`git fetch`)이 돼야 합니다.
+- `DEPLOY_PATH`는 이 저장소를 받은 폴더이고(`origin`이 GitHub, 고친 파일 없음) 그 폴더에서 `app`이 이미 떠 있어야 합니다. 폴더 이름이 compose 프로젝트 이름이라, 다른 폴더를 적으면 서비스가 하나 더 뜨므로 스크립트가 거절합니다.
+- 서버에서 `github.com`으로 나가는 접속(`git fetch`)과 Supabase로 나가는 접속(5432, 443)이 돼야 합니다.
 
 **실행.** Actions > 배포 > Run workflow에서 브랜치는 `main` 그대로 두고, 배포할 커밋(`main`이나 SHA)과 확인 칸에 `goyostudio.kr`을 적습니다. `main`에 머지된 커밋만 받습니다.
 
 **되돌리기.**
-- 새 `app`이 3분 안에 healthy가 되지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다. 이번 배포가 `db/migrations`에 파일을 더했으면 되돌리지 않고 멈추고(아래), 같은 이미지를 다시 배포하다 실패한 때도 되돌릴 곳이 없어 그대로 멈춥니다. 되돌리지 않은 때에는 서버의 `.env`와 커밋이 새 것으로 남습니다.
+- 새 `app`이 3분 안에 healthy가 되지 않으면 스크립트가 직전 커밋과 직전 이미지로 스스로 되돌리고 실패로 끝납니다. 이번 배포가 `supabase/migrations`에 파일을 더했으면 되돌리지 않고 멈추고(아래), 같은 이미지를 다시 배포하다 실패한 때도 되돌릴 곳이 없어 그대로 멈춥니다. 되돌리지 않은 때에는 서버의 `.env`와 커밋이 새 것으로 남습니다. 스키마를 올리다 실패하면 서버는 건드리지 않고 끝납니다.
 - `app`은 새 이미지로 떴는데 `jobs`가 healthy가 아니면(「매일 작업」의 unhealthy) 되돌리지 않고 실패로만 끝납니다. 서버에서 `jobs`를 고칩니다.
 - 실행을 중간에 취소하거나 시간이 넘으면 서버의 `.env`와 커밋이 바뀐 채 남을 수 있습니다. 서버에서 `docker compose --profile <프로필> ps`로 상태를 보고 다시 실행합니다.
 - 뜬 뒤에 되돌리려면 같은 워크플로를 이전 커밋의 SHA로 다시 실행합니다. 서버에는 배포 직전까지 돌던 이미지 하나가 남아 있으므로, GitHub를 쓸 수 없을 때는 서버에서 `git checkout --detach <이전 커밋>` 뒤 `.env`의 `GOYO_IMAGE`를 이전 태그로 바꾸고 `docker compose --profile <프로필> up -d --no-build --wait`를 실행합니다.
-- 그 사이에 스키마가 올라갔으면(`db/migrations`에 새 번호) 옛 이미지는 뜨지 않습니다. 이때는 「스키마를 바꿀 때」의 복원 절차를 서버에서 직접 따릅니다. 워크플로는 DB를 복원하지 않습니다.
+- 그 사이에 스키마가 올라갔으면(`supabase/migrations`에 새 파일) 옛 이미지가 새 스키마와 맞지 않을 수 있습니다. 워크플로는 스키마를 내리거나 DB를 복원하지 않습니다. 되돌리는 변경을 새 마이그레이션 파일로 올리거나, 데이터까지 되돌려야 하면 「백업·복원」을 따릅니다.
 - 이 배포 자체를 끄려면 `production` 환경의 Secret을 지우고 서버의 `authorized_keys`에서 공개키를 뺍니다.
 
-**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `/data/backups`로 백업(최근 14개, 매일 한 번 성공하는 동안 14일치)하고 `purge`를 실행합니다. 그날 백업 파일이 이미 있고 온전하면(직접 실행한 것 포함) 백업은 건너뜁니다. 비었거나 손상됐거나 열 수 없는 파일이면 새로 뜨고, 그 파일은 지우지 않으며 이름을 `jobs` 로그에 남깁니다. `purge`가 실패하면 10분 간격으로 3번 더 시도합니다. 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. 백업이 실패한 날에도 `purge`는 실행되고, `purge`는 체험일부터 1년 지난 체험 신청을 되돌릴 수 없게 지우므로 `jobs`를 처음 올리기 전에 `manage.py backup`이 성공하는지 확인합니다. 백업은 서버 안에만 생기므로 **사본을 서버 밖으로 옮기는 것은 운영자 몫**입니다(「백업·복원」의 `docker compose cp`).
+**매일 작업(`jobs`)** 은 `GOYO_JOBS_AT`에 `purge`(보유 기간이 지난 기록 지우기)를 실행합니다. 실패하면 10분 간격으로 3번 더 시도하고, 그 시각에 꺼져 있었으면 같은 날 다시 켜질 때 실행합니다. `purge`는 체험일부터 1년 지난 체험 신청 등을 되돌릴 수 없게 지웁니다. 백업은 Supabase가 맡으므로 서버에서는 하지 않습니다(「백업·복원」).
 
-`jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …: 백업 …, 정리 …` 줄과 그 위의 오류를 보고(디스크 여유, DB를 오래 잡고 있는 연결) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. 바로 백업하려면 `docker compose --profile deploy exec jobs python manage.py backup /data/backups`를 실행합니다(unhealthy는 다음 매일 작업이 성공해야 풀립니다). unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
+`jobs`가 unhealthy면 마지막 성공이 26시간을 넘었거나, 첫 실행 예정 시각이 지나도록 한 번도 성공하지 못했거나, 성공 시각이 지금보다 미래인 것입니다. `docker compose --profile deploy logs jobs`에서 `매일 작업 …` 줄과 그 위의 오류를 보고(DB 연결 주소, Supabase 프로젝트가 멈췄는지) 고친 뒤 `docker compose --profile deploy restart jobs`를 실행합니다. 재시작해도 `GOYO_JOBS_AT` 전에는 돌지 않습니다. unhealthy는 다음 매일 작업이 성공해야 풀립니다. unhealthy가 알림을 보내지는 않으므로 `GOYO_JOBS_PING_URL`에 핑이 끊기면 알려 주는 감시 서비스를 걸어 둡니다.
 
 ### 진입 URL
 - 첫 화면(운영자의 입구: 개설·로그인·데모, 로그인한 운영자는 관리 화면으로): `http://localhost:8000/` (`/index.html`은 쿼리를 그대로 두고 `/`로 301)
@@ -265,7 +280,7 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 신고를 위해 `studio_reports`(스튜디오 FK `ON DELETE CASCADE`, 사유, 접수 시각)가 추가됐습니다. 신고자 정보는 받지도 저장하지도 않으며 강사용 응답·대시보드·백업 JSON에는 실리지 않고 `python manage.py reports`로만 봅니다.
 - 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
 - 출석 취소 이력을 위해 `attendance_cancellations`(회원·스튜디오 FK `ON DELETE CASCADE`, 날짜·수업명·원래 체크 시각·되돌린 횟수·취소 시각)가 추가됐습니다. 강사가 출석을 취소하면 이력이 남고 `GET /api/history?kind=cancellations&month=YYYY-MM`과 백업 JSON에 실립니다. `POST /api/trials/<id>/decision`은 확정 전 신청의 `ATTENDED`·`NO_SHOW`를 409로, 보강 인정은 이미 인정한 출석을 409로 거절합니다. 로그인은 접속 주소별로 10분에 30번까지입니다(넘으면 429, 「요청 제한」 참고).
-- `goyo-jeju`는 매 시작 시 데모(`is_demo=1`)로 표시됩니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터를 보존해야 하면 미리 `python manage.py backup <폴더>`로 백업해 두세요. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`POST /api/studio/closures`·`DELETE /api/studio/closures/<date>`, `closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
+- `goyo-jeju`는 데모(`is_demo=1`) 스튜디오입니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터는 보존되지 않습니다. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`POST /api/studio/closures`·`DELETE /api/studio/closures/<date>`, `closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
 
 ### 요청 제한 (로그인 없는 경로)
 접속 IP(`client_ip()`) 기준입니다. 로그인(`POST /api/auth/login`)과 소셜 로그인 `callback`을 뺀 경로는 강사 로그인이 된 요청을 세지 않습니다. 한도를 넘으면 429를 돌려줍니다(`callback`은 화면 이동이라 넘깁니다).
