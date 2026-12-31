@@ -19,6 +19,7 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useContext, useEffect, useRef, type ComponentProps } from 'react';
 import { ApiError } from '../lib/api';
+import { AddressStep } from './AddressStep';
 import { useBusy } from '../lib/useBusy';
 import { insecureBanner } from '../shared/InsecureBanner';
 import { errorStatus, PhoneInput } from '../student/formParts';
@@ -294,7 +295,12 @@ function StepBody(props: StepProps) {
           ))}
         </HStack>
       )}
-      {step.kind === 'multi' ? (
+      {step.kind === 'address' ? (
+        <VStack gap={2}>
+          <AddressStep value={value ?? null} onChange={onValue} onEnter={onNext} />
+          {error && <FieldStatus type="error" message={error} variant="detached" />}
+        </VStack>
+      ) : step.kind === 'multi' ? (
         error && <FieldStatus type="error" message={error} variant="detached" />
       ) : step.consent ? (
         <VStack gap={2}>

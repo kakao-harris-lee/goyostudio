@@ -29,6 +29,7 @@ const TPL_VARS = [
   ['{remain}', '잔여'],
   ['{status_label}', '상태'],
   ['{bank_info}', '계좌'],
+  ['{studio_address}', '주소'],
   ['{studio_guide}', '위치·주차'],
   ['{target_date}', '날짜'],
   ['{start_time}', '시간'],

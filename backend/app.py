@@ -252,6 +252,8 @@ STUDIO_TEXT_RULES = {
     "msg_soft": ("부드러운 안내 문구", 1000, False, True),
     "msg_plain": ("담백한 안내 문구", 1000, False, True),
 }
+ADDRESS_LIMITS = {"zonecode": 5, "road": 120, "jibun": 120, "building": 60, "sido": 20, "sigungu": 30, "bname": 30, "bcode": 10, "detail": 60}
+ADDRESS_MESSAGE = "주소는 주소 검색에서 골라 주세요."
 STUDIO_NUMBER_RULES = {"remind_days": ("만료 임박 기준 일수", 60), "remind_count": ("잔여 임박 기준 횟수", 50), "grace_days": ("재등록 유예 기간", 365)}
 KAKAOPAY_RE = re.compile(r"^https://(qr|link)\.kakaopay\.com/[A-Za-z0-9._~/?=&%-]*$")
 NAME_MESSAGE = "이름은 줄바꿈 없이 1~30자로 입력해 주세요."
@@ -502,7 +504,16 @@ def studio_dict(studio):
     d.pop("password_hash", None)
     d["is_demo"] = bool(d["is_demo"])
     d["cash_receipt_enabled"] = bool(d["cash_receipt_enabled"])
+    d["address"] = studio_address(studio)
+    for key in ADDRESS_LIMITS:
+        del d[f"addr_{key}"]
     return d
+
+
+def studio_address(studio):
+    if not (studio["addr_road"] or studio["addr_jibun"]):
+        return None
+    return {key: studio[f"addr_{key}"] for key in ADDRESS_LIMITS}
 
 
 def is_verified(studio):
@@ -1628,6 +1639,7 @@ def public_about():
     return jsonify({
         **{k: s[k] for k in INTRO_LIMITS},
         "studio_guide": s["studio_guide"],
+        "address": studio_address(s),
         "photos": photos,
         "classes": items,
         "products": [dict(p) for p in products],
@@ -1775,6 +1787,19 @@ def studio_endpoint():
     if len(hold_guide) > HOLD_GUIDE_MAX:
         return error_response(f"홀딩 규칙은 {HOLD_GUIDE_MAX}자 이하로 입력해 주세요.", 400)
 
+    address = None
+    if "address" in data:
+        raw = data["address"]
+        if raw is not None and not isinstance(raw, dict):
+            return error_response(ADDRESS_MESSAGE, 400)
+        address = {key: clean_text((raw or {}).get(key, ""), limit) for key, limit in ADDRESS_LIMITS.items()}
+        if raw is not None:
+            if address["detail"] is None:
+                return error_response(f"상세 주소는 줄바꿈 없이 {ADDRESS_LIMITS['detail']}자 이하로 입력해 주세요.", 400)
+            # 우편번호 서비스가 주는 값이라 형식이 다르면 화면을 거치지 않은 요청이다
+            if None in address.values() or not re.fullmatch(r"\d{5}", address["zonecode"]) or not re.fullmatch(r"(\d{10})?", address["bcode"]) or not (address["road"] or address["jibun"]):
+                return error_response(ADDRESS_MESSAGE, 400)
+
     closed_raw = data.get("closed_dates", s["closed_dates"])
     if not isinstance(closed_raw, str):
         return error_response("휴무일은 날짜를 쉼표로 이어 보내 주세요.", 400)
@@ -1818,6 +1843,8 @@ def studio_endpoint():
         ),
     )
 
+    if address is not None:
+        conn.execute(f"UPDATE studios SET {', '.join(f'addr_{key}=?' for key in ADDRESS_LIMITS)} WHERE id=?", (*address.values(), sid))
     if "msg_soft" in data:
         conn.execute(
             "UPDATE message_templates SET body=?, updated_at=CURRENT_TIMESTAMP WHERE studio_id=? AND code='CARE_OVERDUE' AND tone='soft'",

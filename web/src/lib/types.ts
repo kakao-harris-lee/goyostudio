@@ -15,6 +15,18 @@ export type Studio = {
   phone?: string;
 };
 
+export type StudioAddress = {
+  zonecode: string;
+  road: string;
+  jibun: string;
+  building: string;
+  sido: string;
+  sigungu: string;
+  bname: string;
+  bcode: string;
+  detail: string;
+};
+
 export type Product = { id: number; title: string; days: number; price: number };
 
 export type PaymentMethod = 'TRANSFER' | 'CARD' | 'CASH';
@@ -71,6 +83,7 @@ export type About = {
   intro_studio: string;
   intro_instructor: string;
   studio_guide: string;
+  address: StudioAddress | null;
   link_instagram: string;
   link_kakao: string;
   link_map: string;
@@ -149,6 +162,7 @@ export type DashboardStudio = Studio & {
   bank_holder: string;
   closed_dates: string;
   studio_guide: string;
+  address: StudioAddress | null;
   msg_soft: string;
   msg_plain: string;
   grace_days: number;

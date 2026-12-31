@@ -8,7 +8,7 @@ export type Step = {
   label?: string;
   hint?: string;
   note?: string;
-  kind: 'text' | 'email' | 'password' | 'tel' | 'textarea' | 'date' | 'number' | 'choice' | 'multi' | 'preset' | 'consent';
+  kind: 'text' | 'email' | 'password' | 'tel' | 'textarea' | 'date' | 'number' | 'choice' | 'multi' | 'preset' | 'consent' | 'address';
   input?: 'text' | 'number' | 'date' | 'time';
   num?: boolean;
   digits?: boolean;

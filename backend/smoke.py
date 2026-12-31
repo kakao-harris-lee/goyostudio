@@ -42,6 +42,7 @@ MIGRATION_HASHES = {
     "0003_consent.sql": "15b6f8b12b60a9eb6b1e03a097490411fbb15d27deb83f256daabc221d2292dc",
     "0004_cash_receipt_enabled.sql": "5bd4dda31f5525e6d550284ecabf0c63935df1d3874bf584d76ac36b837a3b92",
     "0005_closure_extensions.sql": "45601973d50987ffb7748f18c4a943272f3a58c9bdca6ebeaf78a453ede7410d",
+    "0006_studio_address.sql": "86a19883927aeb50002a2b26ac1a06f0371d4f747dcc669b40d3d773ded38f29",
 }
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"], "terms_agreed": True}
 
@@ -1309,8 +1310,8 @@ def migration_checks():
         kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version, cash_receipt_enabled FROM studios"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM members"),
                 query("SELECT name, health_agreed, agreed_at, legal_version FROM trial_bookings"))
-        check("버전 2 DB는 5로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
-              kept == ([(5,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
+        check("버전 2 DB는 6으로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
+              kept == ([(6,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
 
         fake = os.path.join(TMP_DIR, "migrations")
         os.mkdir(fake)
@@ -3019,6 +3020,20 @@ def main():
 
     today_iso = today_kst().isoformat()
     call(ca, "PUT", f"/api/classes/{no_trial_class['id']}", "studio-a", {"closed_dates": today_iso})
+    picked = {"zonecode": "63208", "road": "제주특별자치도 제주시 광양9길 10", "jibun": "제주특별자치도 제주시 이도이동 1176-1", "building": "제주시청",
+              "sido": "제주특별자치도", "sigungu": "제주시", "bname": "이도이동", "bcode": "5011010400", "detail": "2층"}
+    bad_addresses = ("제주시 광양9길 10", {**picked, "zonecode": "6320"}, {**picked, "bcode": "50110"}, {**picked, "road": "", "jibun": ""},
+                     {**picked, "road": "가\n나"}, {**picked, "detail": "가" * 61}, {**picked, "building": 3})
+    refused = [call(ca, "POST", "/api/studio", "studio-a", {"address": a})[0] for a in bad_addresses]
+    saved_address = call(ca, "POST", "/api/studio", "studio-a", {"address": {**picked, "extra": "x"}})[1]
+    kept_address = call(ca, "POST", "/api/studio", "studio-a", {"studio_guide": before["studio_guide"]})[1]["address"]
+    shown_address = call(new_client(), "GET", "/api/public/about", "studio-a")[1]["address"]
+    cleared = call(ca, "POST", "/api/studio", "studio-a", {"address": None})[1]
+    check("주소: 검색에서 고른 모양만 저장하고 공개 about에 실림, 다른 항목 저장에는 그대로, null이면 비움, 다른 스튜디오는 빈 채",
+          refused == [400] * len(bad_addresses) and saved_address["address"] == picked and "addr_road" not in saved_address and kept_address == picked and shown_address == picked
+          and cleared["address"] is None and call(new_client(), "GET", "/api/public/about", "studio-a")[1]["address"] is None
+          and call(cb, "GET", "/api/studio", "studio-b")[1]["address"] is None, (refused, saved_address.get("address"), shown_address))
+
     closed_about = call(new_client(), "GET", "/api/public/about", "studio-a")[1]
     closed_cls = [c for c in closed_about["classes"] if c["title"] == "비체험반"][0]
     check("이번 주 휴강일은 공개 about 수업의 closed_this_week로만 노출", closed_cls["closed_this_week"] == [today_iso] and "closed_dates" not in closed_cls, closed_cls)

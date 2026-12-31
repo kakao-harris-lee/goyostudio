@@ -17,6 +17,7 @@ import { isIntroCheckPending, navigate } from '../lib/route';
 import type { About as AboutData, AboutClass, AboutProduct, Studio } from '../lib/types';
 import { useErrorToast } from '../lib/useErrorToast';
 import { ContactButtons } from '../shared/ContactButtons';
+import { Directions } from '../shared/Directions';
 
 const PASS_TYPE_NOTES = {
   BOTH: '횟수권 — 정해진 횟수를 기간 안에 써요',
@@ -39,8 +40,10 @@ function classToken(c: AboutClass, weekday: number) {
   return c.allow_trial ? <Token label={`체험 가능 · ${won(c.trial_price)}`} color="green" /> : undefined;
 }
 
-function TextSection({ title, body, avatar }: { title: string; body: string; avatar?: ReactNode }) {
-  if (!body && !avatar) return null;
+type SectionProps = { title: string; body: string; avatar?: ReactNode; children?: ReactNode };
+
+function TextSection({ title, body, avatar, children }: SectionProps) {
+  if (!body && !avatar && !children) return null;
   return (
     <Card variant="transparent">
       <VStack gap={2}>
@@ -48,6 +51,7 @@ function TextSection({ title, body, avatar }: { title: string; body: string; ava
           {avatar}
           <Text weight="bold">{title}</Text>
         </HStack>
+        {children}
         <Text>
           {body.split('\n').map((line, i) => (
             <Fragment key={i}>
@@ -78,6 +82,7 @@ export function About({ studio }: { studio: Studio }) {
           data.intro_studio,
           data.intro_instructor,
           data.studio_guide,
+          data.address,
           data.link_instagram,
           data.link_kakao,
           data.link_map,
@@ -221,7 +226,9 @@ export function About({ studio }: { studio: Studio }) {
           </VStack>
         </Card>
       )}
-      <TextSection title="위치 · 주차 · 복장 안내" body={about.studio_guide} />
+      <TextSection title={about.address ? '찾아오시는 길' : '위치 · 주차 · 복장 안내'} body={about.studio_guide}>
+        {about.address && <Directions address={about.address} />}
+      </TextSection>
       {links.length > 0 && (
         <HStack gap={2} wrap="wrap">
           {links.map(([label, url]) => (

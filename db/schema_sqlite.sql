@@ -38,7 +38,16 @@ CREATE TABLE IF NOT EXISTS studios (
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
     terms_agreed_at   TEXT,                           -- 개설 때 약관에 동의한 시각 (데모·시드는 NULL)
     legal_version     TEXT NOT NULL DEFAULT '',       -- 동의한 약관 판
-    cash_receipt_enabled INTEGER NOT NULL DEFAULT 1   -- 0이면 현금영수증 발급 할 일과 안내를 만들지 않는다
+    cash_receipt_enabled INTEGER NOT NULL DEFAULT 1,  -- 0이면 현금영수증 발급 할 일과 안내를 만들지 않는다
+    addr_zonecode     TEXT NOT NULL DEFAULT '',       -- 우편번호 5자리. addr_*는 주소 검색(카카오 우편번호 서비스)에서 고른 값
+    addr_road         TEXT NOT NULL DEFAULT '',       -- 도로명 주소
+    addr_jibun        TEXT NOT NULL DEFAULT '',       -- 지번 주소
+    addr_building     TEXT NOT NULL DEFAULT '',       -- 건물 이름
+    addr_sido         TEXT NOT NULL DEFAULT '',       -- 시·도
+    addr_sigungu      TEXT NOT NULL DEFAULT '',       -- 시·군·구
+    addr_bname        TEXT NOT NULL DEFAULT '',       -- 법정동·리 이름
+    addr_bcode        TEXT NOT NULL DEFAULT '',       -- 법정동 코드 10자리
+    addr_detail       TEXT NOT NULL DEFAULT ''        -- 운영자가 적는 상세 주소 (층·호수, 60자)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_studios_owner_email ON studios(owner_email) WHERE owner_email <> '';
