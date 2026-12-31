@@ -171,7 +171,7 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
         const form = new FormData();
         form.append('kind', kind);
         const type = kind === 'LOGO' && file.type !== 'image/jpeg' ? 'image/png' : 'image/jpeg';
-        form.append('file', await resizeImage(file, kind === 'STUDIO' ? 1280 : kind === 'LOGO' ? 800 : 640, type), 'photo');
+        form.append('file', await resizeImage(file, kind === 'STUDIO' ? 1024 : kind === 'LOGO' ? 800 : 640, type), 'photo');
         // 사진을 줄이는 사이에 다른 스튜디오로 옮겼으면 그 스튜디오에 올리지 않는다
         if (code !== readRoute().studio) return;
         const res = await api<{ photos: Photos }>('/api/studio/photos', { method: 'POST', body: form });
@@ -193,7 +193,7 @@ function PhotoSettings({ code, photos, onPhotos }: PhotoProps) {
 
   const image = (id: number, alt: string) => (
     <Thumbnail
-      src={`/api/public/photos/${id}?studio=${encodeURIComponent(code)}`}
+      src={photos.urls[id]}
       alt={alt}
       className={id === photos.logo ? 'logo-thumbnail' : undefined}
     />

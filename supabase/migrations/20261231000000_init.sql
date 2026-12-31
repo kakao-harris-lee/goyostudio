@@ -245,7 +245,7 @@ CREATE TABLE studio_photos (
     studio_id   BIGINT NOT NULL,
     kind        TEXT NOT NULL,                      -- 'PROFILE' | 'STUDIO'
     mime        TEXT NOT NULL,
-    data        BYTEA NOT NULL,
+    path        TEXT NOT NULL,                      -- Supabase Storage 버킷 안의 경로
     created_at  TEXT DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
 );

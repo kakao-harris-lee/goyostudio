@@ -44,7 +44,7 @@ goyo-studio-mvp-v4/
 서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다. 백엔드는 Python 3.11 이상이 필요합니다.
 
 ```bash
-supabase start                      # 로컬 DB(127.0.0.1:54322)를 띄우고 supabase/migrations의 스키마를 올림
+supabase start                      # 로컬 DB(127.0.0.1:54322)와 Storage(127.0.0.1:54321)를 띄우고 supabase/migrations의 스키마를 올림
 cd web && npm ci && npm run build
 cd ../backend
 pip install -r requirements.txt
@@ -52,6 +52,7 @@ python app.py                       # http://localhost:8000/
 ```
 
 - `GOYO_DATABASE_URL`이 없으면 위의 로컬 DB에 붙습니다. 처음 뜰 때 데모 스튜디오(`goyo-jeju`)를 만듭니다.
+- 사진은 Supabase Storage의 공개 버킷 `studio-photos`에 올립니다. 버킷은 첫 사진을 올릴 때 앱이 만듭니다. `GOYO_SUPABASE_URL`이 없으면 로컬 Storage를 쓰고, 사진을 올리려면 `GOYO_SUPABASE_SECRET_KEY`에 `supabase status`의 Secret 값을 넣고 실행합니다.
 - 로컬 DB를 비우고 스키마를 다시 올리려면 `supabase db reset`, 끄려면 `supabase stop`을 씁니다. 표는 http://127.0.0.1:54323 에서 볼 수 있습니다.
 
 프런트를 고치는 동안에는 `python app.py`를 띄워 둔 채 `cd web && npm run dev`를 씁니다. dev 서버가 `/api`를 8000 포트로 넘깁니다.
@@ -77,6 +78,8 @@ docker compose down
 | `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_INSECURE_HTTP=1` | 인증서를 받기 전에만 씁니다. `GOYO_ENV=production`에서 `GOYO_BASE_URL`이 `http://`여도 뜨게 하고, 그때는 쿠키에 `Secure`를 붙이지 않습니다(비밀번호와 로그인 쿠키가 암호화 없이 오갑니다). 기동할 때 경고를 출력하고, 소셜 로그인 키가 함께 있으면 기동을 거부합니다. 대표 주소가 `https://`면 아무 효과가 없습니다. 운영 모드 밖에서 켜거나 `GOYO_DOMAIN`과 함께 `http://` 대표 주소를 넣으면 기동을 거부합니다. 인증서를 붙이면 지웁니다. |
 | `GOYO_DATABASE_URL` | Postgres 연결 주소. 없으면 `supabase start`의 로컬 DB(`postgresql://postgres:postgres@127.0.0.1:54322/postgres`). 배포에서는 Supabase 대시보드 Connect 화면의 Session pooler 주소(포트 5432)를 넣습니다. 비밀번호가 들어 있으니 저장소에 올리지 않습니다. |
+| `GOYO_SUPABASE_URL` | Supabase 프로젝트 주소. 사진을 Storage에 올리고 화면에 사진 주소를 내줄 때 씁니다. 브라우저가 이 주소에서 사진을 받으므로 밖에서 열리는 주소여야 합니다. 없으면 `supabase start`의 로컬 주소(`http://127.0.0.1:54321`) |
+| `GOYO_SUPABASE_SECRET_KEY` | Storage에 올리고 지울 때 쓰는 secret key. 서버에만 둡니다. 로컬에서는 `supabase status`가 보여 주는 Secret 값을 넣습니다. 없으면 사진 올리기만 503으로 실패합니다 |
 | `GOYO_DATA_DIR` | 매일 작업(`jobs`)이 성공 시각을 남기는 폴더. 없으면 `backend/`, 컨테이너에서는 `/data`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
@@ -334,7 +337,7 @@ cd backend && python smoke.py
 | 회원/등록 | `POST /api/register`(`product_id` 선택, 가격이 있으면 응답에 `payment_guide`, 같은 연락처의 회원이나 대기 카드가 있으면 409이고 본인 확인 실패로 셈), `POST /api/register/<id>/paid`(번호+연락처 본인 확인, 입금자명 기록), `GET/POST /api/members`, `PUT/DELETE /api/members/<id>`, `POST /api/members/<id>/pass/cancel`(`refund_amount` 0~9,999,999, 0보다 크면 `payment_method` 필수)·`pass/restore`(취소한 수강권만, 이용 중·만료·홀딩만 취소되고 나머지는 409), `POST /api/members/<id>/activate`, `POST /api/members/<id>/extend` | 회원 추가(`POST`)는 휴대폰 번호(아래 입력 규칙), `end_date`는 오늘 기준 5년 이내, 횟수권이면 선택 `remaining_count`(0~총 횟수)를 받습니다. 수정(`PUT`)은 이름 비움·휴대폰 번호가 아니면 400이고, 승인된 회원의 가장 최근 수강권에 `end_date`(시작일 이상 오늘+5년 이하)와 횟수권의 `remaining_count`(0~총 횟수, `used_count`로 환산)를 보낼 수 있으며(승인 대기 회원은 409), 하나라도 400이면 아무것도 저장하지 않습니다. 등록 카드·승인·홀딩(`pass_status`는 `ACTIVE`/`PAUSED`만, 해제하면 쉰 날수만큼 `end_date` 연장하고 응답에 `held_days`)·연장(`activate`·`extend`는 `product_id`+`payment_method` 필수, `payments`에 한 줄 기록) |
 | 1회 체험 | `GET /api/trials/slots`, `POST /api/trials`, `POST /api/trials/<id>/paid`·`status`·`cancel`(신청 연락처 필요, 취소는 `REQUESTED`/`CONFIRMED`이고 수업 시작 전일 때만이며 입금한 건은 `REFUND_NEEDED`로 남음), `POST /api/trials/<id>/close`(`ATTENDED` 완료 건을 할 일 목록에서 내림, 상태는 그대로), `POST /api/trials/lookup`(연락처로 가장 최근 신청 조회, 수업일이 14일보다 오래된 건 제외), `POST /api/trials/<id>/decision`, `POST /api/trials/<id>/refunded`, `POST /api/trials/<id>/convert`, `DELETE /api/trials/<id>` | 정원 계산·입금 보고·수락/거절(환불 표기, 확정 전 신청의 `ATTENDED`·`NO_SHOW`는 409)·환불 완료·본 등록 전환(같은 연락처의 회원이 있으면 409). 로그인 없는 응답의 `booking`은 `id`·수업·날짜·시각·이름·상태·결제 상태·`expires_at`만 담고 연락처·메모·입금자명은 뺍니다. 강사가 대기 회원을 승인(`/api/members/<id>/activate`)할 때 같은 연락처의 `ATTENDED` 체험이 `CONVERTED`로 이어집니다(등록 카드 제출만으로는 바뀌지 않음). 입금 확인 요청이 없는 유료 신청은 신청 24시간 뒤 또는 수업 시작 중 이른 쪽에 `EXPIRED`로 바뀌어 자리를 비웁니다(별도 스케줄러 없이 위 경로를 부를 때 처리, 응답 `booking.expires_at`). 신청은 자리 목록과 같은 범위(오늘부터 14일)의 운영일이고 시작 전인 수업만 받으며 어긋나면 400. `memo`는 `health_agreed: true`일 때만 받습니다. 강사의 `DELETE /api/trials/<id>`는 끝난 신청만 지우고(대기·확정이거나 입금 보고·환불 필요인 건은 409, 다만 확정이고 체험일이 어제 이전이며 입금 보고·환불 필요가 아닌 건은 지울 수 있음, 없는 번호·다른 스튜디오는 404) 결제 줄은 남깁니다. 수업 삭제의 409 기준에는 이 예외가 없어, 지난 확정 건이 남은 수업은 그 신청을 먼저 지워야 합니다. `convert`는 결제 상태가 입금 보고·환불 필요이면 409입니다(입금 확인이나 환불을 먼저 마침). `GET /api/history?kind=trials`의 항목에 `id`가 실립니다 |
 | 휴무일과 만료일 연장 | `GET /api/studio/closures/preview?date=`, `POST /api/studio/closures`(`date`, `extend`), `DELETE /api/studio/closures/<date>`(`?revert=1`) | 스튜디오 휴무일을 넣으며 그날 유효한 이용 중 수강권의 만료일을 하루 늘린다(홀딩·승인 대기·취소·남은 횟수 없는 횟수권 제외, 그날 수업이 없거나 7일 넘게 지난 날은 늘리지 않음, 같은 날은 한 번만). 지울 때 `revert=1`이면 그 뒤 만료일이 바뀌지 않은 수강권만 하루 되돌리고 나머지는 `skipped`로 이름을 알려 준다(강사 전용) |
-| 소개 페이지 | `GET /api/public/about`, `GET /api/public/photos/<id>`(`?studio=<코드>`), `POST /api/studio/photos`(JPEG 600KB 이하, 로고 `kind=LOGO`는 PNG도, 응답의 `photos.logo`), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
+| 소개 페이지 | `GET /api/public/about`(`photos.urls`에 사진 번호별 Storage 공개 주소), `POST /api/studio/photos`(JPEG 600KB 이하, 로고 `kind=LOGO`는 PNG도, 응답의 `photos.logo`), `DELETE /api/studio/photos/<id>` | 스튜디오·강사 소개, 사진, 활성 수강권·요금 `products`(공개 조회는 로그인 불필요, 올리기·삭제는 강사 전용·데모 제외) |
 | 내 수강권 | `POST /api/pass/lookup`(`/<코드>/pass`) | 로그인 없음. 뒤 4자리로 후보 이름만, `member_id`까지 오면 수강권·상태·재등록 대기. 응답은 화면에 쓰는 값만 싣는다(연락처·메모·입금자명 없음). 차감·기록 없음 |
 | 수강권 상품 | `GET /api/public/products` | 활성 상품 목록(로그인 불필요). 강사용 전체 목록은 `GET /api/dashboard`의 `products` |
 | 수강권 관리 | `POST /api/products`, `PUT /api/products/<id>`, `DELETE /api/products/<id>` | 강사 전용. 이름 1~20자(스튜디오 안에서 유일)·유형·횟수/주당 횟수·기간 1~730일·가격 1,000~10,000,000원, 스튜디오당 20개까지. 삭제해도 접수된 재등록 요청은 복사된 값으로 승인됨 |

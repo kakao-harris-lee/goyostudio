@@ -19,6 +19,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import database
 import manage
+import storage
 from database import now_kst, today_kst
 
 TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
@@ -94,6 +95,18 @@ def call(client, method, path, code=None, body=None):
 def upload(client, code, kind, data):
     res = client.post("/api/studio/photos", headers={"X-Studio-Code": code}, data={"kind": kind, "file": (io.BytesIO(data), "p.jpg")}, content_type="multipart/form-data")
     return res.status_code, res.get_json(silent=True)
+
+
+# Storage는 메모리 안의 가짜로 바꿔 실제 버킷을 건드리지 않는다. 실제 Storage와의 통신은 로컬 Supabase에서 따로 확인한다
+STORED = {}
+storage.SUPABASE_URL = "https://storage.test"
+storage.upload = lambda path, data, mime: STORED.__setitem__(path, (mime, data))
+storage.remove = lambda paths: [STORED.pop(p, None) for p in paths]
+
+
+def stored(url):
+    prefix = "https://storage.test/storage/v1/object/public/studio-photos/"
+    return STORED.get(url[len(prefix):]) if url.startswith(prefix) else None
 
 
 def new_client():
@@ -1701,7 +1714,9 @@ def delete_studio_check():
     goyo.SIGNUP_LOG.clear()
     c, _, _ = create_studio("bye-a", "삭제 대상")
     call(c, "POST", "/api/members", "bye-a", {"name": "삭제될 회원", "phone": "010-8383-0001"})
+    kept_objects = set(STORED)
     upload(c, "bye-a", "STUDIO", b"\xff\xd8\xff0")
+    uploaded = len(STORED) - len(kept_objects)
     count = lambda table: database.get_conn().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     tables = ("studios", "members", "passes", "pass_products", "message_templates", "studio_photos")
     before = [count(t) for t in tables]
@@ -1715,9 +1730,9 @@ def delete_studio_check():
     goyo.SIGNUP_LOG.clear()
     create_studio("bye-a", "같은 코드")
     reused = call(c, "GET", "/api/dashboard", "bye-a")[0]
-    check("delete-studio: --yes 없이는 건수만, 데모 거절, --yes면 모든 행 삭제·옛 세션은 같은 코드가 다시 생겨도 401",
+    check("delete-studio: --yes 없이는 건수만, 데모 거절, --yes면 모든 행과 Storage 사진 삭제·옛 세션은 같은 코드가 다시 생겨도 401",
           dry[0] == 0 and "members 1" in dry[1] and "삭제될" not in dry[1] and untouched and demo == 1 and done == 0
-          and removed == [1, 1, 1, 5, 24, 1] and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
+          and removed == [1, 1, 1, 5, 24, 1] and uploaded == 1 and set(STORED) == kept_objects and not orphans and (gone, reused) == (404, 401), (dry, demo, done, removed, gone, reused))
 
 
 def social_login_check():
@@ -2276,7 +2291,7 @@ def share_address_check():
         off = get("/share-off/trial").text
         check("미리보기 태그: 스튜디오 이름(이스케이프)·프로필 사진, admin·정지 스튜디오는 기본값",
               'og:title" content="공유&quot;&gt;&lt;script&gt;x()&lt;/script&gt; · 체험 신청"' in trial and "<script>x()" not in trial
-              and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
+              and 'og:image" content="https://storage.test/storage/v1/object/public/studio-photos/' in trial and "head:meta" not in trial
               and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
         check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다, NUL이 낀 입력은 400", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial and nul == 400, (nul, trial))
         legal = [get("/terms"), get("/privacy"), get("/support")]
@@ -2402,14 +2417,11 @@ def proxy_cache_check():
     try:
         client = new_client()
         api = [client.get(path, headers={"X-Studio-Code": DEMO}).headers.get("Cache-Control") for path in ("/api/health", "/api/dashboard", "/api/no-such")]
-        conn = database.get_conn()
-        photo = conn.execute("SELECT p.id, s.code FROM studio_photos p JOIN studios s ON s.id=p.studio_id").fetchone()
-        conn.close()
-        kept = [client.get(path).headers.get("Cache-Control") for path in (f"/api/public/photos/{photo['id']}?studio={photo['code']}", "/assets/a.js")]
+        kept = client.get("/assets/a.js").headers.get("Cache-Control")
     finally:
         goyo.app.static_folder = real_static
-    check("/api 응답은 no-store, 사진과 해시 붙은 정적 파일은 기존 캐시 헤더 유지",
-          api == ["no-store"] * 3 and kept == ["public, max-age=86400", "public, max-age=31536000, immutable"], (api, kept))
+    check("/api 응답은 no-store, 해시 붙은 정적 파일은 기존 캐시 헤더 유지",
+          api == ["no-store"] * 3 and kept == "public, max-age=31536000, immutable", (api, kept))
 
 
 def daily_check():
@@ -2637,22 +2649,29 @@ def main():
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
     logo1 = upload(ca, "studio-a", "LOGO", jpeg)[1]
     logo2 = upload(ca, "studio-a", "LOGO", png)[1]
-    logo_served = new_client().get(f"/api/public/photos/{logo2['id']}?studio=studio-a")
     logo_about = call(new_client(), "GET", "/api/public/about", "studio-a")[1]["photos"]
+    urls = logo_about.pop("urls")
+    logo_served = stored(urls[str(logo2["id"])])
     logo_gone = call(ca, "DELETE", f"/api/studio/photos/{logo2['id']}", "studio-a")[1]["photos"]
     check("로고: PNG·JPEG만 받고 한 장만 남김, 공개 about에 실림, 프로필 사진은 그대로, 삭제하면 비움",
           upload(ca, "studio-a", "LOGO", b"GIF89a" + b"0" * 100)[0] == 400 and logo2["photos"]["logo"] == logo2["id"] != logo1["id"]
-          and logo_served.mimetype == "image/png" and logo_about == {"profile": p2["id"], "logo": logo2["id"], "studio": studio_ids}
+          and logo_served == ("image/png", png) and sorted(map(int, urls)) == sorted([p2["id"], logo2["id"], *studio_ids]) and logo_about == {"profile": p2["id"], "logo": logo2["id"], "studio": studio_ids}
           and logo_gone["logo"] is None and logo_gone["profile"] == p2["id"]
-          and new_client().get(f"/api/public/photos/{logo1['id']}?studio=studio-a").status_code == 404, (logo2, logo_about, logo_gone))
-    served = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-a")
-    cross = new_client().get(f"/api/public/photos/{p2['id']}?studio=studio-b").status_code
+          and stored(logo1["photos"]["urls"][str(logo1["id"])]) is None and stored(urls[str(logo2["id"])]) is None and len(STORED) == 6, (logo2, logo_about, logo_gone, len(STORED)))
+    served = stored(urls[str(p2["id"])])
+    cross = call(new_client(), "GET", "/api/public/about", "studio-b")[1]["photos"]["urls"]
+    real_upload = storage.upload
+    storage.upload = lambda *a: (_ for _ in ()).throw(storage.StorageError("down"))
+    try:
+        down = upload(ca, "studio-a", "PROFILE", jpeg)[0]
+    finally:
+        storage.upload = real_upload
     cross_delete = call(cb, "DELETE", f"/api/studio/photos/{p2['id']}", "studio-b")[0]
     _, deleted = call(ca, "DELETE", f"/api/studio/photos/{studio_ids[0]}", "studio-a")
-    check("사진: JPEG 아님·용량 초과·2MB 초과 본문·6번째 거절, 프로필 대체, 다른 스튜디오 404, 데모 업로드 403",
-          (bad_type, too_big, sixth, cross, cross_delete) == (400, 413, 400, 404, 404) and huge[0] == 413 and "error" in huge[1] and p2["photos"]["profile"] == p2["id"] != p1["id"]
-          and served.status_code == 200 and served.mimetype == "image/jpeg" and served.headers["X-Content-Type-Options"] == "nosniff"
-          and len(deleted["photos"]["studio"]) == 4 and upload(demo_client, DEMO, "PROFILE", jpeg)[0] == 403, (bad_type, too_big, sixth, cross, cross_delete))
+    check("사진: JPEG 아님·용량 초과·2MB 초과 본문·6번째 거절, 프로필 대체, 다른 스튜디오 404, Storage 실패는 503이고 기존 사진 유지, 데모 업로드 403",
+          (bad_type, too_big, sixth, cross, cross_delete, down) == (400, 413, 400, {}, 404, 503) and huge[0] == 413 and "error" in huge[1] and p2["photos"]["profile"] == p2["id"] != p1["id"]
+          and served == ("image/jpeg", jpeg) and stored(p1["photos"]["urls"][str(p1["id"])]) is None
+          and len(deleted["photos"]["studio"]) == 4 and len(deleted["photos"]["urls"]) == len(STORED) == 5 and upload(demo_client, DEMO, "PROFILE", jpeg)[0] == 403, (bad_type, too_big, sixth, cross, cross_delete))
 
     link_codes = [call(ca, "POST", "/api/studio", "studio-a", {"link_map": v})[0] for v in ("http://map.example", "javascript:alert(1)", "", "https://map.example", "https://", "https://a b", "https://x\njavascript:1")]
     demo_link = call(demo_client, "POST", "/api/studio", DEMO, {"link_kakao": "https://pf.kakao.com/x"})[0]

@@ -9,6 +9,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 import psycopg
 from werkzeug.security import generate_password_hash
 
+import storage
 from database import get_conn, normalize_email, now_kst, purge_expired_reports
 
 STATUSES = ("PENDING", "VERIFIED", "SUSPENDED")
@@ -126,9 +127,14 @@ def delete_studio(code, confirmed):
         return 1
     counts = ", ".join(f"{table} {conn.execute(sql, (studio['id'],)).fetchone()['n']}" for table, sql in STUDIO_ROW_COUNTS.items())
     if confirmed:
+        paths = [r["path"] for r in conn.execute("SELECT path FROM studio_photos WHERE studio_id=%s", (studio["id"],))]
         conn.execute("DELETE FROM studios WHERE id=%s", (studio["id"],))
         conn.commit()
         print(f"{code}: 삭제함 ({counts})")
+        try:
+            storage.remove(paths)
+        except storage.StorageError as e:
+            print(f"Storage에 사진 {len(paths)}장이 남았어요({e}). Supabase 대시보드에서 {studio['id']}/ 폴더를 지워 주세요.", file=sys.stderr)
     else:
         print(f"{code}: 삭제 대상 ({counts})\n지우려면 --yes를 붙여 다시 실행해 주세요. 되돌릴 수 없어요.")
     conn.close()

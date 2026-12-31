@@ -20,6 +20,7 @@ from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.serving import WSGIRequestHandler
 
+import storage
 from database import DATABASE_URL, lock_for_write, normalize_email, now_kst, seed_default_products, today_kst
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
@@ -1129,9 +1130,9 @@ def render_index(code=None, page=None):
         intro = " ".join("".join(c for c in intro if c.isprintable() or c.isspace() or c == "\u200d").split())
         description = intro[:OG_DESCRIPTION_MAX] or fallback
         conn = get_conn()
-        photo = photo_ids(conn, studio["id"])["profile"]
-        if photo:
-            image = f"{base}/api/public/photos/{photo}?studio={studio['code']}"
+        photos = photo_ids(conn, studio["id"])
+        if photos["profile"]:
+            image = photos["urls"][photos["profile"]]
     properties = {"og:type": "website", "og:site_name": SITE_NAME, "og:title": title, "og:description": description,
                   "og:image": image, "og:url": base + request.path}
     tags = [f"<title>{escape(title)}</title>"]
@@ -1588,9 +1589,18 @@ def social_unlink(provider):
 
 
 def photo_ids(conn, studio_id):
-    rows = conn.execute("SELECT id, kind FROM studio_photos WHERE studio_id=%s ORDER BY id ASC", (studio_id,)).fetchall()
+    rows = conn.execute("SELECT id, kind, path FROM studio_photos WHERE studio_id=%s ORDER BY id ASC", (studio_id,)).fetchall()
     last = {r["kind"]: r["id"] for r in rows}
-    return {"profile": last.get("PROFILE"), "logo": last.get("LOGO"), "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"]}
+    return {"profile": last.get("PROFILE"), "logo": last.get("LOGO"), "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"],
+            "urls": {r["id"]: storage.public_url(r["path"]) for r in rows}}
+
+
+def remove_stored(paths):
+    # DB에서 이미 지운 사진이다. Storage에서 못 지워도 요청은 성공으로 두고 기록만 남긴다
+    try:
+        storage.remove(paths)
+    except storage.StorageError as e:
+        app.logger.warning("Storage 사진 삭제 실패 %s건: %s", len(paths), e)
 
 
 @app.route("/api/public/about")
@@ -1628,16 +1638,6 @@ def public_about():
     })
 
 
-@app.route("/api/public/photos/<int:photo_id>")
-@studio_api(query_code=True)
-def public_photo(photo_id):
-    conn = get_conn()
-    row = conn.execute("SELECT mime, data FROM studio_photos WHERE id=%s AND studio_id=%s", (photo_id, g.studio["id"])).fetchone()
-    if not row:
-        return error_response("사진을 찾을 수 없어요.", 404)
-    return Response(row["data"], mimetype=row["mime"], headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
-
-
 @app.route("/api/studio/photos", methods=["POST"])
 @studio_api(instructor=True)
 def upload_studio_photo():
@@ -1659,13 +1659,33 @@ def upload_studio_photo():
         return error_response("로고는 JPEG나 PNG만 올릴 수 있어요." if kind == "LOGO" else "JPEG 사진만 올릴 수 있어요.", 400)
 
     conn = get_conn()
-    lock_for_write(conn)
-    if kind != "STUDIO":
-        conn.execute("DELETE FROM studio_photos WHERE studio_id=%s AND kind=%s", (s["id"], kind))
-    elif len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX:
-        return error_response(f"스튜디오 사진은 {STUDIO_PHOTO_MAX}장까지 올릴 수 있어요.", 400)
-    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (%s, %s, %s, %s) RETURNING id", (s["id"], kind, mime, data))
-    conn.commit()
+    full = lambda: kind == "STUDIO" and len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX
+    too_many = error_response(f"스튜디오 사진은 {STUDIO_PHOTO_MAX}장까지 올릴 수 있어요.", 400)
+    if full():
+        return too_many
+    conn.rollback()
+    # Storage에 먼저 올리고 DB에 경로를 적는다. 올리는 동안에는 DB 잠금을 잡지 않는다
+    path = f"{s['id']}/{secrets.token_hex(16)}"
+    try:
+        storage.upload(path, data, mime)
+    except storage.StorageError as e:
+        app.logger.warning("Storage 사진 올리기 실패: %s", e)
+        return error_response("사진을 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.", 503)
+    replaced = []
+    try:
+        lock_for_write(conn)
+        if full():
+            conn.rollback()
+            remove_stored([path])
+            return too_many
+        if kind != "STUDIO":
+            replaced = [r["path"] for r in conn.execute("DELETE FROM studio_photos WHERE studio_id=%s AND kind=%s RETURNING path", (s["id"], kind))]
+        cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, path) VALUES (%s, %s, %s, %s) RETURNING id", (s["id"], kind, mime, path))
+        conn.commit()
+    except psycopg.Error:
+        remove_stored([path])
+        raise
+    remove_stored(replaced)
     photos = photo_ids(conn, s["id"])
     return jsonify({"id": cur.fetchone()["id"], "kind": kind, "photos": photos}), 201
 
@@ -1674,10 +1694,11 @@ def upload_studio_photo():
 @studio_api(instructor=True)
 def delete_studio_photo(photo_id):
     conn = get_conn()
-    cur = conn.execute("DELETE FROM studio_photos WHERE id=%s AND studio_id=%s", (photo_id, g.studio["id"]))
-    if not cur.rowcount:
+    gone = conn.execute("DELETE FROM studio_photos WHERE id=%s AND studio_id=%s RETURNING path", (photo_id, g.studio["id"])).fetchone()
+    if not gone:
         return error_response("사진을 찾을 수 없어요.", 404)
     conn.commit()
+    remove_stored([gone["path"]])
     photos = photo_ids(conn, g.studio["id"])
     return jsonify({"photos": photos})
 
