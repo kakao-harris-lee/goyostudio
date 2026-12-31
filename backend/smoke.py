@@ -1,6 +1,5 @@
 import contextlib
 import glob
-import hashlib
 import importlib.util
 import io
 import json
@@ -8,7 +7,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import sys
 import tempfile
 import threading
@@ -16,34 +14,68 @@ import time
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
 import database
 import manage
 from database import now_kst, today_kst
 
 TMP_DIR = tempfile.mkdtemp(prefix="goyo-smoke-")
-database.DB_PATH = os.path.join(TMP_DIR, "smoke.db")
+os.environ["GOYO_DATA_DIR"] = TMP_DIR
+SERVER_URL = database.DATABASE_URL
+if conninfo_to_dict(SERVER_URL).get("host") not in ("127.0.0.1", "localhost"):
+    sys.exit("스모크는 로컬 Postgres에서만 돌려요. GOYO_DATABASE_URL을 비우거나 로컬 주소로 바꿔 주세요.")
+# 개발 중인 데이터를 건드리지 않게 같은 서버에 임시 데이터베이스를 만들어 쓰고 끝나면 지운다
+SMOKE_DB = f"goyo_smoke_{os.getpid()}"
+MIGRATIONS = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "supabase", "migrations", "*.sql")))
+with psycopg.connect(SERVER_URL, autocommit=True) as admin:
+    admin.execute(f"CREATE DATABASE {SMOKE_DB}")
+database.DATABASE_URL = make_conninfo(SERVER_URL, dbname=SMOKE_DB)
+with psycopg.connect(database.DATABASE_URL) as setup:
+    for path in MIGRATIONS:
+        with open(path, encoding="utf-8") as f:
+            setup.execute(f.read())
 
 SHELL_BASE_URL = os.environ.pop("GOYO_BASE_URL", None)
 os.environ.pop("GOYO_PROXY_HOPS", None)
 os.environ.pop("GOYO_DOMAIN", None)
 for name in [n for n in os.environ if n.startswith("GOYO_") and n.endswith(("_CLIENT_ID", "_CLIENT_SECRET"))]:
     del os.environ[name]
-import app as goyo  # noqa: E402  (DB_PATH 교체 뒤에 import해야 원본 goyo.db를 건드리지 않는다)
+import app as goyo  # noqa: E402  (DATABASE_URL 교체 뒤에 import해야 개발 DB를 건드리지 않는다)
 if SHELL_BASE_URL is not None:
     os.environ["GOYO_BASE_URL"] = SHELL_BASE_URL
 
 RESULTS = []
+RELOADED = []
 DEMO = "goyo-jeju"
 BANNED_KEYS = ("password_hash",)
-# 배포된 DB는 이미 지난 번호를 다시 실행하지 않으므로 옛 파일을 고치면 그 변경을 영영 받지 못한다
-MIGRATION_HASHES = {
-    "0001_baseline.sql": "3166a281921ac4c05898d3d17a07b359160e470a9a890911f406804da0db754d",
-    "0002_social_links.sql": "169bd4ebea6c2d48e23a7c7341dde96a7008764b9bb916520c5c3518e79d1c3f",
-    "0003_consent.sql": "15b6f8b12b60a9eb6b1e03a097490411fbb15d27deb83f256daabc221d2292dc",
-    "0004_cash_receipt_enabled.sql": "5bd4dda31f5525e6d550284ecabf0c63935df1d3874bf584d76ac36b837a3b92",
-    "0005_closure_extensions.sql": "45601973d50987ffb7748f18c4a943272f3a58c9bdca6ebeaf78a453ede7410d",
-}
 OWNER = {"owner_phone": "010-1234-5678", "verify_channels": ["https://www.instagram.com/goyo_studio"], "terms_agreed": True}
+
+
+class Row(tuple):
+    # 검사 코드가 번호와 열 이름 양쪽으로 읽는다
+    def __new__(cls, values, names):
+        row = super().__new__(cls, values)
+        row.names = names
+        return row
+
+    def __getitem__(self, key):
+        return super().__getitem__(self.names.index(key) if isinstance(key, str) else key)
+
+    def keys(self):
+        return self.names
+
+
+def smoke_conn():
+    def rows(cursor):
+        names = [c.name for c in cursor.description or ()]
+        return lambda values: Row(values, names)
+    # 닫지 않고 버리는 연결이 트랜잭션을 쥐고 있지 않게 문장마다 커밋한다
+    return psycopg.connect(database.DATABASE_URL, autocommit=True, row_factory=rows)
+
+
+database.get_conn = smoke_conn
 
 
 def check(name, ok, detail=""):
@@ -80,7 +112,7 @@ def create_studio(code, name):
 
 def make_classes(c, code):
     _, rows = call(c, "GET", "/api/classes", code)
-    conn = database.get_conn(); conn.execute("DELETE FROM trial_bookings WHERE studio_id=(SELECT id FROM studios WHERE code=?)", (code,)); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("DELETE FROM trial_bookings WHERE studio_id=(SELECT id FROM studios WHERE code=%s)", (code,)); conn.commit(); conn.close()
     for r in rows:
         call(c, "DELETE", f"/api/classes/{r['id']}", code)
     ids = []
@@ -235,7 +267,7 @@ def scenario(label, c, code, demo):
           and ren_line[0]["id"] in receipt_ids and issued == 200 and again == 400 and ren_line[0]["id"] not in after_ids, (ren_line, receipt_ids, issued, again))
     _, fm = call(c, "POST", "/api/members", code, {"name": f"{label} 상품검증", "phone": "010-7777-9999", "pass_type": "BOTH", "total_count": 10})
     conn = database.get_conn()
-    conn.execute("INSERT INTO pass_products (studio_id, title, pass_type, total_count, days, price, is_active) SELECT studio_id, '비활성', 'BOTH', 5, 30, 1, 0 FROM pass_products WHERE id=?", (pid["10회권"],))
+    conn.execute("INSERT INTO pass_products (studio_id, title, pass_type, total_count, days, price, is_active) SELECT studio_id, '비활성', 'BOTH', 5, 30, 1, 0 FROM pass_products WHERE id=%s", (pid["10회권"],))
     off_pid = conn.execute("SELECT MAX(id) FROM pass_products").fetchone()[0]
     conn.commit(); conn.close()
     off_listed = off_pid in {p["id"] for p in call(c, "GET", "/api/public/products", code)[1]}
@@ -243,7 +275,7 @@ def scenario(label, c, code, demo):
     pend_ren = call(c, "POST", "/api/renewals", code, {"member_id": pend["member"]["id"], "phone_last4": "1212", "product_id": pid["10회권"]})[0]
     bad_method = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "payment_method": "bitcoin"})[0]
     bad = [call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": x})[0] for x in (other_pid, off_pid, "abc", None, [1], {"a": 1}, 10**20, True)]
-    conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=?", (fm["id"],)).fetchone()[0]; conn.close()
+    conn = database.get_conn(); rows_after_bad = conn.execute("SELECT COUNT(*) FROM renewal_requests WHERE member_id=%s", (fm["id"],)).fetchone()[0]; conn.close()
     _, forged = call(c, "POST", "/api/renewals", code, {"member_id": fm["id"], "phone_last4": "9999", "product_id": pid["20회권"], "add_count": 999, "amount": 0, "add_days": 1, "pass_type": "PERIOD", "pass_title": "조작"})
     fr = latest_renewal(c, code, fm["id"])
     check(f"[{label}] 재등록은 상품 번호만 받음: 조작 값 무시, 타 스튜디오·비활성·잘못된 번호는 400이고 행 없음",
@@ -317,12 +349,12 @@ def scenario(label, c, code, demo):
     check(f"[{label}] 회원을 삭제해도 결제 줄은 남고 member_id만 NULL", len(kept) == 1 and kept[0]["member_id"] is None, kept)
     for days_ago, carried in ((3, 20), (10, 10)):
         _, lm = call(c, "POST", "/api/members", code, {"name": f"{label} 만료{days_ago}", "phone": "010-7777-1357", "pass_type": "BOTH", "total_count": 10})
-        conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((today_kst() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
+        conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=%s WHERE member_id=%s", ((today_kst() - timedelta(days=days_ago)).isoformat(), lm["id"])); conn.commit(); conn.close()
         call(c, "POST", "/api/renewals", code, {"member_id": lm["id"], "phone_last4": "1357", "product_id": pid["10회권"]})
         _, la = call(c, "POST", f"/api/renewals/{latest_renewal(c, code, lm['id'])['id']}/approve", code)
         check(f"[{label}] 만료 {days_ago}일 뒤 재등록 승인 → 총 {carried}회", la["member"]["pass"]["total_count"] == carried, la)
     _, dm = call(c, "POST", "/api/members", code, {"name": f"{label} 휴면", "phone": "010-7777-2468", "pass_type": "BOTH", "total_count": 10})
-    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", ((today_kst() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=%s WHERE member_id=%s", ((today_kst() - timedelta(days=31)).isoformat(), dm["id"])); conn.commit(); conn.close()
     _, dash = call(c, "GET", "/api/dashboard", code)
     dormant_m = next((m for m in dash["members"] if m["id"] == dm["id"]), None)
     check(f"[{label}] 만료 31일 뒤 휴면 → 할 일에서 빠지고 회원 목록에는 휴면 표시",
@@ -422,7 +454,7 @@ def attendance_manage_check(ca, cb):
     _, carried = call(ca, "POST", "/api/members", "studio-a", {"name": "명단 이어쓰기", "phone": "010-1212-7777", "pass_type": "BOTH", "total_count": 5})
     old_log = manual(reset["id"], iso(0), c1["id"])[1]["log_id"]
     carry_log = manual(carried["id"], iso(0), c1["id"])[1]["log_id"]
-    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=? WHERE member_id=?", (iso(40), reset["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET end_date=%s WHERE member_id=%s", (iso(40), reset["id"])); conn.commit(); conn.close()
     extended = (extend(reset["id"]), extend(carried["id"]))
     new_log = manual(reset["id"], iso(0), c2["id"])[1]["log_id"]
     call(ca, "DELETE", f"/api/attendance/{old_log}", "studio-a")
@@ -453,8 +485,8 @@ def trial_expiry_check(ca):
     call(anon, "POST", f"/api/trials/{c3['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})
     ids = [a1["booking"]["id"], a2["booking"]["id"], reported["booking"]["id"], c3["booking"]["id"]]
     conn = database.get_conn()
-    a1_requested = conn.execute("SELECT requested_at FROM trial_bookings WHERE id=?", (a1["booking"]["id"],)).fetchone()[0]
-    conn.execute(f"UPDATE trial_bookings SET requested_at=? WHERE id IN ({','.join('?' * len(ids))})", ((now_kst() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
+    a1_requested = conn.execute("SELECT requested_at FROM trial_bookings WHERE id=%s", (a1["booking"]["id"],)).fetchone()[0]
+    conn.execute(f"UPDATE trial_bookings SET requested_at=%s WHERE id IN ({','.join(['%s'] * len(ids))})", ((now_kst() - timedelta(hours=25)).isoformat(timespec="seconds"), *ids))
     conn.commit(); conn.close()
     late_paid = call(anon, "POST", f"/api/trials/{a2['booking']['id']}/paid", "studio-a", {"phone": "01051515252"})[1]["booking"]
     after = {i: status(i) for i in ids}
@@ -581,7 +613,7 @@ def trial_lookup_check(ca):
     before = fails()
     wrong, blank = lookup("010-0000-0000")[0], lookup("")[0]
     counted = fails() - before
-    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE phone=?", ((today_kst() - timedelta(days=15)).isoformat(), "01061617171")); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=%s WHERE phone=%s", ((today_kst() - timedelta(days=15)).isoformat(), "01061617171")); conn.commit(); conn.close()
     stale = lookup("010-6161-7171")[0]
     bad_bodies = [call(new_client(), "POST", "/api/trials/lookup", "studio-a", body)[0] for body in ([1], "x")]
     check("체험 조회: 연락처가 맞으면 그 신청이 오고 개인 정보 키는 없으며, 틀리면 404와 실패 횟수, 15일 지난 신청은 404",
@@ -606,7 +638,7 @@ def trial_lookup_check(ca):
         for decision in ("CONFIRMED", "ATTENDED"):
             call(ca, "POST", f"/api/trials/{tid}/decision", "studio-a", {"decision": decision})
     _, card = call(anon, "POST", "/api/register", "studio-a", {"name": "출석 체험", "phone": "010-6161-7474", "privacy_agreed": True, "liability_agreed": True})
-    trial_row = lambda tid=attended: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=?", (tid,)).fetchone())
+    trial_row = lambda tid=attended: dict(database.get_conn().execute("SELECT status, converted_member_id FROM trial_bookings WHERE id=%s", (tid,)).fetchone())
     after_card = trial_row()
     call(ca, "POST", f"/api/members/{card['member']['id']}/activate", "studio-a", {"product_id": product, "payment_method": "CARD"})
     after_approve = trial_row()
@@ -643,7 +675,7 @@ def trial_cleanup_check(ca):
     call(ca, "POST", f"/api/trials/{waiting}/decision", "studio-a", {"decision": "ATTENDED"})
     closed = call(ca, "POST", f"/api/trials/{done}/close", "studio-a")[0]
     not_attended = call(ca, "POST", f"/api/trials/{waiting}/close", "studio-a")[0]
-    conn = database.get_conn(); kept = conn.execute("SELECT status FROM trial_bookings WHERE id=?", (done,)).fetchone()[0]; conn.close()
+    conn = database.get_conn(); kept = conn.execute("SELECT status FROM trial_bookings WHERE id=%s", (done,)).fetchone()[0]; conn.close()
     check("체험 내리기: 입금이 확인된 출석 건만 내려져 대시보드에서 빠지고 상태는 그대로다",
           closed == 200 and not_attended == 409 and done not in dash() and waiting in dash() and kept == "ATTENDED", (closed, not_attended, kept))
 
@@ -656,7 +688,7 @@ def trial_cleanup_check(ca):
     cancelled = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})
     again = call(anon, "POST", f"/api/trials/{paid}/cancel", "studio-a", {"phone": "010-7171-0004"})[0]
     revived = call(ca, "POST", f"/api/trials/{paid}/decision", "studio-a", {"decision": "CONFIRMED"})
-    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=? WHERE id=?", ((today_kst() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE trial_bookings SET target_date=%s WHERE id=%s", ((today_kst() - timedelta(days=1)).isoformat(), late)); conn.commit(); conn.close()
     started = call(anon, "POST", f"/api/trials/{late}/cancel", "studio-a", {"phone": "010-7171-0005"})
     check("수강생 취소: 입금한 건은 CANCELLED+REFUND_NEEDED로 환불 할 일에 남고, 틀린 연락처는 404, 두 번째와 시작 뒤는 409",
           wrong == 404 and counted == 1 and cancelled[0] == 200 and (cancelled[1]["booking"]["status"], cancelled[1]["booking"]["payment_status"]) == ("CANCELLED", "REFUND_NEEDED")
@@ -725,11 +757,11 @@ def member_edit_check(ca):
           saved[0] == 200 and saved[1]["status"]["remain"] == 7 and manual[0] == 200 and row()["status"]["remain"] == 6
           and (row()["name"], row()["phone"], row()["memo"]) == ("수정 완료", "01073739999", "메모"), (saved, manual, row()["status"]))
 
-    conn = database.get_conn(); conn.execute("UPDATE passes SET start_date=? WHERE member_id=?", ((today - timedelta(days=100)).isoformat(), m["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET start_date=%s WHERE member_id=%s", ((today - timedelta(days=100)).isoformat(), m["id"])); conn.commit(); conn.close()
     expired = put({"end_date": (today - timedelta(days=60)).isoformat()})
     before_start = put({"end_date": (today - timedelta(days=400)).isoformat()})[0]
     put({"pass_status": "PAUSED"})
-    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((today - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=%s WHERE member_id=%s", ((today - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
     new_end = today + timedelta(days=30)
     released = put({"pass_status": "ACTIVE", "end_date": new_end.isoformat()})
     check("회원 수정: 만료일을 고치면 만료 판정에 반영되고 시작일보다 앞서면 400이다",
@@ -844,16 +876,16 @@ def trial_door_check(ca):
     confirmed, waiting, later = book("입구 확정", "010-7272-8101", True), book("입구 대기", "010-7272-8102", False), book("입구 내일", "010-7272-8103", True)
     rejected, no_show, foreign = book("입구 거절", "010-7272-8104", False), book("입구 노쇼", "010-7272-8105", False), book("입구 타처", "010-7272-8106", True)
     conn = database.get_conn()
-    conn.execute("UPDATE trial_bookings SET target_date=? WHERE id IN (?, ?, ?, ?, ?)", (today_kst().isoformat(), confirmed, waiting, rejected, no_show, foreign))
-    conn.execute("UPDATE trial_bookings SET status='REJECTED' WHERE id=?", (rejected,))
-    conn.execute("UPDATE trial_bookings SET status='NO_SHOW' WHERE id=?", (no_show,))
-    conn.execute("UPDATE trial_bookings SET studio_id=(SELECT id FROM studios WHERE code='studio-b') WHERE id=?", (foreign,))
+    conn.execute("UPDATE trial_bookings SET target_date=%s WHERE id IN (%s, %s, %s, %s, %s)", (today_kst().isoformat(), confirmed, waiting, rejected, no_show, foreign))
+    conn.execute("UPDATE trial_bookings SET status='REJECTED' WHERE id=%s", (rejected,))
+    conn.execute("UPDATE trial_bookings SET status='NO_SHOW' WHERE id=%s", (no_show,))
+    conn.execute("UPDATE trial_bookings SET studio_id=(SELECT id FROM studios WHERE code='studio-b') WHERE id=%s", (foreign,))
     conn.commit(); conn.close()
     member = call(ca, "POST", "/api/members", "studio-a", {"name": "입구 회원", "phone": "010-7373-8101", "pass_type": "BOTH", "total_count": 5})[1]
 
     def state():
         c = database.get_conn()
-        row = (c.execute("SELECT status FROM trial_bookings WHERE id=?", (confirmed,)).fetchone()[0], c.execute("SELECT used_count FROM passes WHERE member_id=?", (member["id"],)).fetchone()[0], c.execute("SELECT COUNT(*) FROM attendance_logs").fetchone()[0])
+        row = (c.execute("SELECT status FROM trial_bookings WHERE id=%s", (confirmed,)).fetchone()[0], c.execute("SELECT used_count FROM passes WHERE member_id=%s", (member["id"],)).fetchone()[0], c.execute("SELECT COUNT(*) FROM attendance_logs").fetchone()[0])
         c.close()
         return row
 
@@ -880,13 +912,13 @@ def trial_door_check(ca):
     wrong_day = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": later, "phone_last4": "8103"})
     wrong_last4 = call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": waiting, "phone_last4": "9999"})
     closed = [call(anon, "POST", "/api/checkin/trial", "studio-a", {"trial_id": t, "phone_last4": p})[0] for t, p in ((rejected, "8104"), (no_show, "8105"), (foreign, "8106"))]
-    conn = database.get_conn(); statuses = [conn.execute("SELECT status FROM trial_bookings WHERE id=?", (t,)).fetchone()[0] for t in (waiting, later, rejected, no_show, foreign)]; conn.close()
+    conn = database.get_conn(); statuses = [conn.execute("SELECT status FROM trial_bookings WHERE id=%s", (t,)).fetchone()[0] for t in (waiting, later, rejected, no_show, foreign)]; conn.close()
     check("체험 출석: 확정 전은 409, 오늘이 아니거나 뒤 4자리가 틀리면 404이고 본인 확인 실패로 세며 상태는 그대로다",
           pending[0] == 409 and "확정 전" in pending[1]["error"] and wrong_day[0] == 404 and wrong_last4[0] == 404 and fails() - start == 2 + len(closed) and bad_format == [400, 400] and format_counted == 0
           and closed == [404] * 3 and statuses == ["REQUESTED", "CONFIRMED", "REJECTED", "NO_SHOW", "CONFIRMED"], (pending, wrong_day, wrong_last4, bad_format, format_counted, closed, statuses))
     conn = database.get_conn()
-    conn.execute("DELETE FROM payments WHERE trial_booking_id IN (SELECT id FROM trial_bookings WHERE class_id=?)", (cls,))
-    conn.execute("DELETE FROM trial_bookings WHERE class_id=?", (cls,))
+    conn.execute("DELETE FROM payments WHERE trial_booking_id IN (SELECT id FROM trial_bookings WHERE class_id=%s)", (cls,))
+    conn.execute("DELETE FROM trial_bookings WHERE class_id=%s", (cls,))
     conn.commit(); conn.close()
     call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
     call(ca, "DELETE", f"/api/classes/{cls}", "studio-a")
@@ -902,7 +934,7 @@ def renewal_reject_check(ca):
     post = lambda rid, action, body=None: call(ca, "POST", f"/api/renewals/{rid}/{action}", "studio-a", body)[0]
     def depositor(request_id):
         c = database.get_conn()
-        found = c.execute("SELECT depositor_name FROM renewal_requests WHERE id=?", (request_id,)).fetchone()[0]
+        found = c.execute("SELECT depositor_name FROM renewal_requests WHERE id=%s", (request_id,)).fetchone()[0]
         c.close()
         return found
 
@@ -917,12 +949,12 @@ def renewal_reject_check(ca):
     seen = shown()
     needed = queue()[rid]["refund_status"]
     candidates = json.dumps([call(anon, "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "8201", **extra})[1] for extra in ({}, {"include_trials": True})], ensure_ascii=False)
-    conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=?", (rid,)).fetchone()[0]; conn.close()
+    conn = database.get_conn(); paid = conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_request_id=%s", (rid,)).fetchone()[0]; conn.close()
     again = ask()
 
     def age(request_id):
         c = database.get_conn()
-        c.execute("UPDATE renewal_requests SET confirmed_at=? WHERE id=?", ((now_kst() - timedelta(days=15)).isoformat(timespec="seconds"), request_id))
+        c.execute("UPDATE renewal_requests SET confirmed_at=%s WHERE id=%s", ((now_kst() - timedelta(days=15)).isoformat(timespec="seconds"), request_id))
         c.commit(); c.close()
     age(rid)
     waiting = shown()
@@ -948,8 +980,8 @@ def renewal_reject_check(ca):
           again[0] == 201 and renewed["rejected_renewal"] is None and renewed["pending_renewal"] and approved == 200 and closed == [409] * 4
           and plain_reject == 200 and fresh and fresh["refund_status"] == "NONE" and expired_notice is None and second_depositor and depositor(second) == "", (again, renewed, approved, closed, plain_reject, fresh, expired_notice))
     conn = database.get_conn()
-    conn.execute("DELETE FROM payments WHERE member_id=?", (member["id"],))
-    conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (member["id"],))
+    conn.execute("DELETE FROM payments WHERE member_id=%s", (member["id"],))
+    conn.execute("DELETE FROM renewal_requests WHERE member_id=%s", (member["id"],))
     conn.commit(); conn.close()
     call(ca, "DELETE", f"/api/members/{member['id']}", "studio-a")
 
@@ -975,7 +1007,7 @@ def pass_cancel_check(ca):
 
     def lines(mid):
         conn = database.get_conn()
-        found = [tuple(r) for r in conn.execute("SELECT kind, amount, payment_method, cash_receipt_status FROM payments WHERE member_id=? ORDER BY id", (mid,))]
+        found = [tuple(r) for r in conn.execute("SELECT kind, amount, payment_method, cash_receipt_status FROM payments WHERE member_id=%s ORDER BY id", (mid,))]
         conn.close()
         return found
 
@@ -1028,8 +1060,8 @@ def pass_cancel_check(ca):
 
     conn = database.get_conn()
     for mid in made:
-        conn.execute("DELETE FROM payments WHERE member_id=?", (mid,))
-        conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (mid,))
+        conn.execute("DELETE FROM payments WHERE member_id=%s", (mid,))
+        conn.execute("DELETE FROM renewal_requests WHERE member_id=%s", (mid,))
     conn.commit(); conn.close()
     for mid in made:
         call(ca, "DELETE", f"/api/members/{mid}", "studio-a")
@@ -1088,7 +1120,7 @@ def payments_summary_check(ca, cb):
     off_request = next(r["id"] for r in call(ca, "GET", "/api/dashboard", "studio-a")[1]["renewal_requests"] if r["member_id"] == made[1])
     call(ca, "POST", f"/api/renewals/{off_request}/approve", "studio-a")
     while_off = receipts()
-    off_status = query("SELECT cash_receipt_status FROM payments WHERE renewal_request_id=?", off_request)
+    off_status = query("SELECT cash_receipt_status FROM payments WHERE renewal_request_id=%s", off_request)
     on = call(ca, "POST", "/api/studio", "studio-a", {"cash_receipt_enabled": True})[1]["cash_receipt_enabled"]
     check("현금영수증 발급 관리: 기본은 사용이고, 미사용이면 할 일과 미발급 건수가 비며 그동안 받은 22만 원 이체는 발급 대상이 되지 않고, 다시 사용으로 바꾸면 전에 남은 건만 돌아온다(불리언이 아니면 400)",
           call(cb, "GET", "/api/studio", "studio-b")[1]["cash_receipt_enabled"] is True and was_on[0] >= 1 and was_on[0] == was_on[1] and bad_flag == [400, 400]
@@ -1097,8 +1129,8 @@ def payments_summary_check(ca, cb):
 
     conn = database.get_conn()
     for mid in made:
-        conn.execute("DELETE FROM payments WHERE member_id=?", (mid,))
-        conn.execute("DELETE FROM renewal_requests WHERE member_id=?", (mid,))
+        conn.execute("DELETE FROM payments WHERE member_id=%s", (mid,))
+        conn.execute("DELETE FROM renewal_requests WHERE member_id=%s", (mid,))
     conn.commit(); conn.close()
     for mid in made:
         call(ca, "DELETE", f"/api/members/{mid}", "studio-a")
@@ -1123,7 +1155,7 @@ def history_kinds_check(ca, cb):
     seed(cb, "studio-b", "타처 기록", "타처 체험", "010-7474-8502")
     fetch = lambda client, code, kind, m=month: call(client, "GET", f"/api/history?month={m}&kind={kind}", code)
     conn = database.get_conn()
-    expected_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id=(SELECT id FROM studios WHERE code='studio-a') AND substr(paid_at, 1, 7)=?", (today_kst().strftime("%Y-%m"),)).fetchone()[0]
+    expected_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id=(SELECT id FROM studios WHERE code='studio-a') AND substr(paid_at, 1, 7)=%s", (today_kst().strftime("%Y-%m"),)).fetchone()[0]
     conn.close()
     pay_status, pay = fetch(ca, "studio-a", "payments", today_kst().strftime("%Y-%m"))
     contacts, trials = fetch(ca, "studio-a", "contacts", today_kst().strftime("%Y-%m"))[1], fetch(ca, "studio-a", "trials")[1]
@@ -1137,7 +1169,7 @@ def history_kinds_check(ca, cb):
 
     conn = database.get_conn()
     for cls, _ in made.values():
-        conn.execute("DELETE FROM trial_bookings WHERE class_id=?", (cls,))
+        conn.execute("DELETE FROM trial_bookings WHERE class_id=%s", (cls,))
     conn.commit(); conn.close()
     for code, (cls, mid) in made.items():
         client = ca if code == "studio-a" else cb
@@ -1160,7 +1192,7 @@ def hold_check(ca):
     started = row(m["id"])["pass"]["paused_at"]
     lookup = lambda: call(new_client(), "POST", "/api/pass/lookup", "studio-a", {"phone_last4": "9191", "member_id": m["id"]})[1]["member"]["status"]
     public_while_held = lookup().get("paused_at")
-    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=? WHERE member_id=?", ((today_kst() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
+    conn = database.get_conn(); conn.execute("UPDATE passes SET paused_at=%s WHERE member_id=%s", ((today_kst() - timedelta(days=10)).isoformat(), m["id"])); conn.commit(); conn.close()
     call(ca, "POST", f"/api/members/{m['id']}/extend", "studio-a", {"product_id": product, "payment_method": "CARD"})
     mid_pass = row(m["id"])["pass"]
     released = put(m["id"], "ACTIVE")[1]
@@ -1218,423 +1250,12 @@ def concurrent_approval_check():
     check("같은 재등록 요청을 동시에 두 번 승인해도 한 번만 처리됨(결제 한 줄, 횟수 한 번만 증가)", set(outcomes) == {((200, 404), 1, 20)}, outcomes)
 
 
-def normalized_sql(sql):
-    tokens = re.findall(r"""'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/|"[^"]*"|`[^`]*`|\[[^\]]*\]|\w+|[^\s\w]""", sql or "", re.S)
-    return " ".join(t.strip('"`[]') for t in tokens if not t.startswith(("--", "/*")))
-
-
-def db_shape(conn):
-    objects = {(r["type"], r["name"]): normalized_sql(r["sql"]) for r in conn.execute("SELECT type, name, sql FROM sqlite_master")}
-    tables = [name for kind, name in objects if kind == "table"]
-    columns = {t: [tuple(r) for r in conn.execute(f"PRAGMA table_xinfo({t})")] for t in tables}
-    foreign_keys = {t: {(r["table"], r["from"], r["to"], r["on_delete"], r["on_update"]) for r in conn.execute(f"PRAGMA foreign_key_list({t})")} for t in tables}
-    return objects, columns, foreign_keys
-
-
 def query(sql, *args):
     conn = database.get_conn()
-    rows = [tuple(r) for r in conn.execute(sql, args)]
-    conn.commit()
+    cur = conn.execute(sql, args)
+    rows = [tuple(r) for r in cur] if cur.description else []
     conn.close()
     return rows
-
-
-def refuses_to_start():
-    try:
-        database.init_db()
-    except RuntimeError as e:
-        return e
-    return None
-
-
-def baseline_db(name):
-    database.DB_PATH = os.path.join(TMP_DIR, name)
-    conn = database.get_conn()
-    with open(database.load_migrations()[0], encoding="utf-8") as f:
-        conn.executescript(f.read())
-    conn.execute("INSERT INTO studios (code, name) VALUES ('old-one', '옛 스튜디오')")
-    conn.execute("INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (1, '옛 회원', '01000000000', '0000')")
-    conn.execute("PRAGMA user_version = 1")
-    conn.commit()
-    conn.close()
-
-
-def read_bytes(path):
-    with open(path, "rb") as f:
-        return f.read()
-
-
-def pre_migration_copies():
-    return sorted(glob.glob(database.DB_PATH + ".pre-migration-v*"))
-
-
-def saved_members(path):
-    conn = sqlite3.connect(path)
-    found = conn.execute("PRAGMA user_version").fetchone()[0], [r[0] for r in conn.execute("SELECT name FROM members ORDER BY id")]
-    conn.close()
-    return found
-
-
-def frozen_migration_check():
-    found = {n: hashlib.sha256(read_bytes(os.path.join(database.MIGRATIONS_DIR, n))).hexdigest()
-             for n in os.listdir(database.MIGRATIONS_DIR) if n.endswith(".sql")}
-    check("마이그레이션 파일은 MIGRATION_HASHES에 적힌 그대로다(새 파일은 목록에 더하고 옛 파일은 고치지 않는다)", found == MIGRATION_HASHES, found)
-
-
-def migration_checks():
-    scenario_db, real_dir = database.DB_PATH, database.MIGRATIONS_DIR
-    try:
-        baseline_db("upgraded.db")
-        database.init_db()
-        conn = database.get_conn()
-        upgraded = db_shape(conn), conn.execute("PRAGMA user_version").fetchone()[0]
-        conn.close()
-        database.DB_PATH = os.path.join(TMP_DIR, "fresh.db")
-        database.init_db()
-        conn = database.get_conn()
-        fresh = db_shape(conn), conn.execute("PRAGMA user_version").fetchone()[0]
-        conn.close()
-        check("0001부터 마이그레이션한 DB와 schema_sqlite.sql로 만든 새 DB는 모양과 버전이 같다", upgraded == fresh, (upgraded, fresh))
-
-        baseline_db("v2.db")
-        conn = database.get_conn()
-        with open(database.load_migrations()[1], encoding="utf-8") as f:
-            conn.executescript(f.read())
-        conn.execute("INSERT INTO classes (studio_id, title, weekdays, start_time) VALUES (1, '옛 수업', '1', '10:00')")
-        conn.execute("INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, requested_at) VALUES (1, 1, '2026-01-01', '옛 체험', '01000000000', '2026-01-01T00:00:00')")
-        conn.execute("PRAGMA user_version = 2")
-        conn.commit()
-        conn.close()
-        database.init_db()
-        kept = (query("PRAGMA user_version"), query("SELECT name, terms_agreed_at, legal_version, cash_receipt_enabled FROM studios"),
-                query("SELECT name, health_agreed, agreed_at, legal_version FROM members"),
-                query("SELECT name, health_agreed, agreed_at, legal_version FROM trial_bookings"))
-        check("버전 2 DB는 5로 올라가고 기존 행은 동의 기록 없이, 현금영수증 발급 관리는 사용으로 남는다",
-              kept == ([(5,)], [("옛 스튜디오", None, "", 1)], [("옛 회원", 0, None, "")], [("옛 체험", 0, None, "")]), kept)
-
-        fake = os.path.join(TMP_DIR, "migrations")
-        os.mkdir(fake)
-        shutil.copy(database.load_migrations()[0], fake)
-        database.MIGRATIONS_DIR = fake
-        second = os.path.join(fake, "0002_fake.sql")
-
-        def write_second(sql):
-            with open(second, "w", encoding="utf-8") as f:
-                f.write(sql)
-
-        write_second("ALTER TABLE studios ADD COLUMN added TEXT NOT NULL DEFAULT 'x';")
-        baseline_db("v1.db")
-        database.init_db()
-        database.init_db()
-        copies = pre_migration_copies()
-        kept = query("SELECT s.name, s.added, m.name FROM studios s JOIN members m ON m.studio_id = s.id")
-        check("기존 DB에 새 마이그레이션 적용: 데이터 보존, 버전 2, 적용 전 백업(0600, 이름에 버전·시각) 생성",
-              kept == [("옛 스튜디오", "x", "옛 회원")] and query("PRAGMA user_version") == [(2,)]
-              and len(copies) == 1 and re.fullmatch(re.escape(database.DB_PATH) + r"\.pre-migration-v1\.\d{8}-\d{6}", copies[0])
-              and saved_members(copies[0]) == (1, ["옛 회원"]) and os.stat(copies[0]).st_mode & 0o777 == 0o600, (kept, copies))
-        conn = database.get_conn()
-        late = database.backup_before_migration(conn, 1)
-        conn.close()
-        check("사본의 버전이 기대와 다르면(다른 프로세스가 먼저 올림) 새 사본을 남기지 않는다",
-              late is None and pre_migration_copies() == copies and not glob.glob(database.DB_PATH + "*.tmp"), (late, pre_migration_copies()))
-
-        outcomes = []
-        for name, broken_sql in (("syntax.db", "SELECT * FROM no_such_table;"),
-                                 ("fk.db", "INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (999, 'x', '0', '0');")):
-            write_second(f"ALTER TABLE studios ADD COLUMN doomed TEXT;\n{broken_sql}")
-            baseline_db(name)
-            error = refuses_to_start()
-            copies = pre_migration_copies()
-            outcomes.append((
-                isinstance(error and error.__cause__, sqlite3.Error) and len(copies) == 1 and copies[0] in str(error),
-                query("PRAGMA user_version"), query("SELECT COUNT(*) FROM members"),
-                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")],
-            ))
-        check("중간에 실패하거나 FK를 깨는 마이그레이션은 RuntimeError이고 DB는 버전 1 그대로(부분 반영 없음)",
-              outcomes == [(True, [(1,)], [(1,)], False)] * 2, outcomes)
-
-        write_second("SELECT * FROM no_such_table;")
-        baseline_db("restarts.db")
-        errors = [str(refuses_to_start()) for _ in range(3)]
-        first = pre_migration_copies()
-        check("실패하는 마이그레이션으로 재시작을 되풀이해도 사본은 하나이고 오류는 그 사본을 가리킨다",
-              len(first) == 1 and all(first[0] in e for e in errors), (first, errors))
-        query("INSERT INTO members (studio_id, name, phone, phone_last4) VALUES (1, '더한 회원', '01000000001', '0001')")
-        errors = [str(refuses_to_start()) for _ in range(2)]
-        copies = pre_migration_copies()
-        check("데이터를 더한 뒤 다시 올리면 그 데이터가 든 새 사본이 생기고 오류는 새 사본을 가리킨다(옛 사본은 그대로)",
-              len(copies) == 2 and copies[0] == first[0] and all(copies[1] in e for e in errors)
-              and [saved_members(c) for c in copies] == [(1, ["옛 회원"]), (1, ["옛 회원", "더한 회원"])], (copies, errors))
-
-        write_second("""
-            CREATE TRIGGER fake_trigger AFTER INSERT ON studios BEGIN SELECT 1; END;
-            ALTER TABLE studios ADD COLUMN added TEXT; -- 끝 주석""")
-        baseline_db("trigger.db")
-        error = refuses_to_start()
-        accepted = error, query("PRAGMA user_version")
-        outcomes = []
-        add = "ALTER TABLE studios ADD COLUMN doomed TEXT;\n"
-        for n, sql in enumerate((add + "COMMIT;\nSELECT * FROM no_such_table;", add + "COMMIT;", add + "END;", add + "ROLLBACK;",
-                                 add + "SAVEPOINT s;\nROLLBACK TO s;\nRELEASE s;", add + "PRAGMA user_version = 2;", add + "/* 안 닫힘", add + "SELECT 1", "")):
-            write_second(sql)
-            baseline_db(f"refused-{n}.db")
-            older = database.DB_PATH + ".pre-migration-v1.20000101-000000"
-            with open(older, "wb") as f:
-                f.write(b"first backup")
-            error = refuses_to_start()
-            copies = pre_migration_copies()
-            outcomes.append((
-                "버전 1 그대로" in str(error), query("PRAGMA user_version"),
-                "doomed" in [r[1] for r in query("PRAGMA table_info(studios)")], read_bytes(older),
-                len(copies) == 2 and (copies[-1] in str(error) or "닫히지 않았습니다" in str(error)),
-            ))
-        check("마이그레이션 파일의 COMMIT·END·ROLLBACK·SAVEPOINT·버전 변경·덜 닫힌 끝은 거부(DB·버전 그대로, 옛 사본은 두고 새 사본을 안내), 트리거와 끝 주석은 통과",
-              accepted == (None, [(2,)]) and outcomes == [(True, [(1,)], False, b"first backup", True)] * 9, (accepted, outcomes))
-
-        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
-        baseline_db("locked.db")
-        holder = database.get_conn()
-        holder.execute("BEGIN IMMEDIATE")
-        conn = sqlite3.connect(database.DB_PATH, timeout=0.1, isolation_level=None)
-        try:
-            database.apply_migration(conn, 2, second, "unused")
-            message = ""
-        except RuntimeError as e:
-            message = str(e)
-        conn.close()
-        holder.close()
-        check("다른 프로세스가 DB를 쓰고 있으면 되돌렸다고 하지 않고 시작하지 못했다고 알린다",
-              "시작하지 못했습니다" in message and "되돌렸습니다" not in message and query("PRAGMA user_version") == [(1,)], message)
-
-        write_second("SELECT * FROM no_such_table;")
-        baseline_db("unsaved.db")
-        conn = sqlite3.connect(database.DB_PATH, isolation_level=None)
-        try:
-            database.apply_migration(conn, 2, second, None)
-            message = ""
-        except RuntimeError as e:
-            message = str(e)
-        conn.close()
-        check("적용 전 백업이 없으면 실패 메시지에 백업 문장이 없다", "되돌렸습니다" in message and "백업" not in message, message)
-
-        write_second("UPDATE studios SET name = name || '!';")
-        baseline_db("twice.db")
-        database.init_db()
-        conn = database.get_conn()
-        conn.isolation_level = None
-        skipped = []
-        for sql in ("UPDATE studios SET name = name || '!';", "ALTER TABLE studios ADD COLUMN phone TEXT;"):
-            write_second(sql)
-            try:
-                database.apply_migration(conn, 2, second, "unused")
-                skipped.append(conn.in_transaction)
-            except RuntimeError as e:
-                skipped.append(str(e))
-        conn.close()
-        check("다른 프로세스가 이미 올린 번호는 다시 적용하지 않고 건너뛴다(데이터 변경·DDL 모두)",
-              skipped == [False, False] and query("SELECT name FROM studios") == [("옛 스튜디오!",)], (skipped, query("SELECT name FROM studios")))
-
-        baseline_db("rebuild.db")
-        query("INSERT INTO studios (code, name) VALUES ('gone', '지운 번호')")
-        query("DELETE FROM studios WHERE code = 'gone'")
-        table = query("SELECT sql FROM sqlite_master WHERE name = 'studios'")[0][0].replace("CREATE TABLE studios", "CREATE TABLE studios_new", 1)
-        index = query("SELECT sql FROM sqlite_master WHERE name = 'idx_studios_owner_email'")[0][0]
-        write_second(f"""
-            {table};
-            INSERT INTO studios_new SELECT * FROM studios;
-            INSERT INTO sqlite_sequence(name,seq) SELECT 'studios_new',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='studios_new');
-            UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='studios') WHERE name='studios_new';
-            DROP TABLE studios;
-            ALTER TABLE studios_new RENAME TO studios;
-            {index};
-        """)
-        database.init_db()
-        rebuilt = query("SELECT s.name, m.name FROM studios s JOIN members m ON m.studio_id = s.id"), query("SELECT seq FROM sqlite_sequence WHERE name = 'studios'")
-        check("참조되는 테이블을 다시 만드는 마이그레이션 뒤에도 참조 행과 AUTOINCREMENT 번호가 남는다",
-              rebuilt == ([("옛 스튜디오", "옛 회원")], [(2,)]), rebuilt)
-
-        os.remove(second)
-        baseline_db("versions.db")
-        refused = []
-        for version in (0, 2):
-            query(f"PRAGMA user_version = {version}")
-            refused.append(bool(refuses_to_start()) and query("PRAGMA user_version") == [(version,)])
-        query("PRAGMA user_version = 1")
-        with open(os.path.join(fake, "0003_gap.sql"), "w", encoding="utf-8") as f:
-            f.write("SELECT 1;")
-        refused.append(bool(refuses_to_start()))
-        check("버전이 0이거나 코드보다 큰 기존 DB, 번호가 빠진 마이그레이션 폴더는 시작을 거부한다", refused == [True] * 3, refused)
-    finally:
-        database.DB_PATH, database.MIGRATIONS_DIR = scenario_db, real_dir
-
-
-def backup_restore_check():
-    scenario_db = database.DB_PATH
-    try:
-        database.DB_PATH = os.path.join(TMP_DIR, "live.db")
-        database.init_db()
-        folder = os.path.join(TMP_DIR, "backups")
-        os.mkdir(folder)
-        for name in ("goyo-20000101-000000.db", "goyo-20000102-000000.db"):
-            open(os.path.join(folder, name), "w").close()
-        names = lambda: [r[0] for r in query("SELECT name FROM studios ORDER BY id")]
-        query("INSERT INTO studios (code, name) VALUES ('bk', '백업 시점')")
-        made = run_manage("backup", folder, "--keep", "2")[0]
-        files = sorted(os.listdir(folder))
-        copy = os.path.join(folder, files[-1])
-        mode = os.stat(copy).st_mode & 0o777
-        query("UPDATE studios SET name = '바뀐 뒤'")
-        holder = database.get_conn()
-        holder.execute("BEGIN IMMEDIATE")
-        code, out = run_manage("restore", copy, "--yes")
-        holder.close()
-        busy = code, "쓰는 중" in out, names(), os.path.exists(database.DB_PATH + ".before-restore")
-        dry = run_manage("restore", copy)[0], names()
-        done = run_manage("restore", copy, "--yes")[0], names(), query("PRAGMA journal_mode")
-        undone = run_manage("restore", database.DB_PATH + ".before-restore", "--yes")[0], names()
-        broken = os.path.join(TMP_DIR, "broken.db")
-        with open(broken, "wb") as f:
-            f.write(b"not a database" * 100)
-        rejected = run_manage("restore", broken, "--yes")[0], names()
-        check("백업(0600, --keep만큼만 남김) → 변경 → 복원하면 백업 시점, --yes 없이는 그대로, 복원 전 DB로 되돌릴 수 있고 깨진 파일은 거부",
-              made == 0 and len(files) == 2 and files[0] == "goyo-20000102-000000.db" and mode == 0o600 and dry == (0, ["바뀐 뒤"])
-              and done == (0, ["백업 시점"], [("wal",)]) and undone == (0, ["바뀐 뒤"]) and rejected == (1, ["바뀐 뒤"])
-              and busy == (1, True, ["바뀐 뒤"], False),
-              (made, files, oct(mode), dry, done, undone, rejected, busy))
-    finally:
-        database.DB_PATH = scenario_db
-
-
-def backup_guard_check():
-    scenario_db, real_dir = database.DB_PATH, database.MIGRATIONS_DIR
-    try:
-        folder = os.path.join(TMP_DIR, "guarded")
-        database.DB_PATH = os.path.join(TMP_DIR, "missing.db")
-        missing = run_manage("backup", folder)[0], os.path.exists(database.DB_PATH), os.path.exists(folder)
-        open(database.DB_PATH, "w").close()
-        empty = run_manage("backup", folder)[0], os.path.exists(folder)
-        database.init_db()
-        os.makedirs(folder, exist_ok=True)
-        open(os.path.join(folder, "goyo-manual.db"), "w").close()
-        open(os.path.join(folder, "goyo-20000101-000000.db"), "w").close()
-        code, out = run_manage("backup", folder, "--keep", "1")
-        made = out.split(": ", 1)[-1].strip()
-        check("DB가 없거나 비어 있으면 backup은 아무것도 만들지 않고 실패하고, 정리는 goyo-날짜-시각.db만 지운다",
-              missing == (1, False, False) and empty == (1, False) and code == 0
-              and sorted(os.listdir(folder)) == sorted(["goyo-manual.db", os.path.basename(made)]),
-              (missing, empty, code, os.listdir(folder)))
-
-        fake = os.path.join(TMP_DIR, "restore-migrations")
-        os.mkdir(fake)
-        shutil.copy(database.load_migrations()[0], fake)
-        database.MIGRATIONS_DIR = fake
-        second = os.path.join(fake, "0002_fake.sql")
-
-        def write_second(sql):
-            with open(second, "w", encoding="utf-8") as f:
-                f.write(sql)
-
-        baseline_db("old.db")
-        old = database.DB_PATH
-        other = os.path.join(TMP_DIR, "other.db")
-        conn = sqlite3.connect(other)
-        conn.executescript("CREATE TABLE notes (body TEXT); PRAGMA user_version = 1;")
-        conn.close()
-        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
-        database.DB_PATH = os.path.join(TMP_DIR, "current.db")
-        database.init_db()
-        query("INSERT INTO studios (code, name) VALUES ('now', '지금 것')")
-        before = database.DB_PATH + ".before-restore"
-
-        def state(path):
-            conn = sqlite3.connect(path)
-            found = [r[0] for r in conn.execute("SELECT name FROM studios")], conn.execute("PRAGMA user_version").fetchone()[0]
-            conn.close()
-            return found
-
-        foreign = run_manage("restore", other, "--yes")[0], state(database.DB_PATH), os.path.exists(before)
-        newer = os.path.join(TMP_DIR, "newer.db")
-        shutil.copy(old, newer)
-        conn = sqlite3.connect(newer)
-        conn.execute("PRAGMA user_version = 99")
-        conn.close()
-        code, out = run_manage("restore", newer, "--yes")
-        check("코드보다 높은 버전의 파일은 복원 거부, DB는 그대로",
-              code == 1 and "파일 버전(99)" in out and state(database.DB_PATH) == (["지금 것"], 2) and not os.path.exists(before), (code, out))
-        earlier = database.DB_PATH + ".pre-migration-v1.20000101-000000"
-        with open(earlier, "wb") as f:
-            f.write(b"earlier copy")
-        write_second("SELECT * FROM no_such_table;")
-        failed = []
-        for _ in range(2):
-            code, out = run_manage("restore", old, "--yes")
-            failed.append((code, "no_such_table" in out and f"{database.DB_PATH}.pre-migration" not in out, state(database.DB_PATH), state(before)))
-        check("복원 뒤 마이그레이션이 실패하면 이번에 생긴 사전 백업만 지우고 전부터 있던 사본은 둔다",
-              pre_migration_copies() == [earlier] and read_bytes(earlier) == b"earlier copy", pre_migration_copies())
-        plain = database.DB_PATH
-        database.DB_PATH = f"{TMP_DIR}//current.db"
-        code, out = run_manage("restore", old, "--yes")
-        database.DB_PATH = plain
-        check("DB 경로에 //가 있어도 지운 사전 백업의 경로를 안내하지 않는다",
-              code == 1 and "사전 백업은 지웠어요" in out and ".pre-migration-v" not in out and pre_migration_copies() == [earlier], out)
-        write_second("ALTER TABLE studios ADD COLUMN added TEXT;")
-        upgraded = run_manage("restore", old, "--yes")[0], state(database.DB_PATH), state(before)
-        current = (["지금 것"], 2)
-        check("고요 DB가 아닌 파일은 복원 거부, 복원 뒤 마이그레이션이 실패하면 복원 전으로 되돌리고 .before-restore도 보존(반복해도 같음), 옛 버전 파일은 올려서 복원",
-              foreign == (1, current, False) and failed == [(1, True, current, current)] * 2 and upgraded == (0, (["옛 스튜디오"], 2), current),
-              (foreign, failed, upgraded))
-
-        database.DB_PATH = os.path.join(TMP_DIR, "nothing.db")
-        write_second("SELECT * FROM no_such_table;")
-        code = run_manage("restore", old, "--yes")[0]
-        check("DB가 없던 자리에 복원하다 실패하면 만들어진 DB와 사전 백업을 남기지 않는다",
-              code == 1 and not os.path.exists(database.DB_PATH) and not pre_migration_copies(), (code, pre_migration_copies()))
-    finally:
-        database.DB_PATH, database.MIGRATIONS_DIR = scenario_db, real_dir
-
-
-def wal_purge_check():
-    scenario_db = database.DB_PATH
-    try:
-        database.DB_PATH = os.path.join(TMP_DIR, "wal.db")
-        database.init_db()
-        # 연결이 하나라도 열려 있어야 서버가 떠 있을 때처럼 WAL 파일이 남는다
-        holder = database.get_conn()
-        marker = "지워질입금자표식".encode()
-
-        def on_disk():
-            found = []
-            for path in (database.DB_PATH, database.DB_PATH + "-wal"):
-                with open(path, "rb") as f:
-                    found.append(marker in f.read())
-            return found
-
-        query("INSERT INTO studios (code, name) VALUES ('wal', '흔적')")
-        query("INSERT INTO members (studio_id, name, phone, phone_last4, register_paid_at, register_depositor) VALUES (1, '회원', '01000000000', '0000', '2000-01-01T00:00:00', ?)", marker.decode())
-        mode = holder.execute("PRAGMA journal_mode").fetchone()[0]
-        before = on_disk()
-        code = run_manage("purge")[0]
-        after = on_disk()
-        holder.close()
-        check("WAL 모드이고 purge 뒤에는 지운 값이 DB 파일과 -wal 파일 어디에도 남지 않는다",
-              mode == "wal" and any(before) and code == 0 and after == [False, False], (mode, before, code, after))
-
-        wal = database.DB_PATH + "-wal"
-        holder = database.get_conn()
-        holder.execute("SELECT COUNT(*) FROM studios").fetchone()
-        query("INSERT INTO studios (code, name) VALUES ('doomed', '삭제될 곳')")
-        size = os.path.getsize(wal)
-        deleted = run_manage("delete-studio", "doomed", "--yes")[0], os.path.getsize(wal)
-        check("delete-studio 뒤에도 WAL 파일이 비워진다", size > 0 and deleted == (0, 0), (size, deleted))
-
-        holder.execute("BEGIN")
-        holder.execute("SELECT COUNT(*) FROM studios").fetchone()
-        query("UPDATE studios SET name = '읽는 중에 바뀜'")
-        code, out = run_manage("purge")
-        holder.close()
-        check("읽는 연결 때문에 WAL을 못 비우면 purge는 알리고 종료 코드 1", code == 1 and "WAL 파일을 비우지 못했어요" in out, (code, out))
-    finally:
-        database.DB_PATH = scenario_db
 
 
 def run_manage(*argv):
@@ -1772,7 +1393,7 @@ def owner_protection_check(demo_client):
     goyo.SIGNUP_LOG.clear()
     create_studio("lock-a", "잠금에이"); create_studio("lock-b", "잠금비")
     cc, _, _ = create_studio("lock-c", "잠금씨")
-    device_cookie = lambda code: f"goyo_dev_{goyo.load_studio_by_code(code)['id']}"
+    device_cookie = lambda code: f"goyo_dev_{query('SELECT id FROM studios WHERE code=%s', code)[0][0]}"
     cc.delete_cookie(device_cookie("lock-c"))
     goyo.LOGIN_FAILS.clear()
     fails = [login("lock-a", "wrong-password", n) for n in range(5)]
@@ -1884,7 +1505,7 @@ def owner_protection_check(demo_client):
     other_id = conn.execute("SELECT id FROM studios WHERE code='rep-other'").fetchone()[0]
     yesterday = (database.now_kst() - timedelta(days=1)).isoformat(timespec="seconds")
     for i in range(10):
-        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at) VALUES (?, ?, ?)", (other_id, f"어제 신고 {i}", yesterday))
+        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at) VALUES (%s, %s, %s)", (other_id, f"어제 신고 {i}", yesterday))
     conn.commit(); conn.close()
     other = post("rep-other", 0)
     conn = database.get_conn(); stored = conn.execute("SELECT COUNT(*) FROM studio_reports WHERE studio_id=(SELECT id FROM studios WHERE code='rep-cap')").fetchone()[0]; conn.close()
@@ -1898,10 +1519,10 @@ def owner_protection_check(demo_client):
     conn = database.get_conn()
     sid = conn.execute("SELECT id FROM studios WHERE code='rep-purge'").fetchone()[0]
     for reason, reported, handled_at in (("처리91", 100, 91), ("접수366", 366, None), ("처리89", 100, 89), ("미처리364", 364, None)):
-        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at, handled_at) VALUES (?, ?, ?, ?)", (sid, reason, ago(reported), ago(handled_at) if handled_at else None))
+        conn.execute("INSERT INTO studio_reports (studio_id, reason, reported_at, handled_at) VALUES (%s, %s, %s, %s)", (sid, reason, ago(reported), ago(handled_at) if handled_at else None))
     conn.commit()
     code, out = run_manage("purge-reports")
-    kept = sorted(r[0] for r in conn.execute("SELECT reason FROM studio_reports WHERE studio_id=?", (sid,)))
+    kept = sorted(r[0] for r in conn.execute("SELECT reason FROM studio_reports WHERE studio_id=%s", (sid,)))
     conn.close()
     check("purge-reports: 처리 91일·접수 366일 지난 신고만 지우고 처리 89일·미처리 364일은 남김", code == 0 and kept == sorted(["처리89", "미처리364"]), (code, out, kept))
 
@@ -1936,23 +1557,23 @@ def retention_check():
     call(c, "POST", f"/api/members/{mid}/extend", "keep-a", {"product_id": pid, "payment_method": "CARD"})
     call(c, "POST", f"/api/members/{mid}/pass/cancel", "keep-a", {"refund_amount": 1000, "payment_method": "CASH"})
     conn = database.get_conn()
-    conn.execute("UPDATE payments SET paid_at=? WHERE studio_id=? AND kind='REFUND'", (ago(366), sid))
-    first, second = [r[0] for r in conn.execute("SELECT id FROM attendance_cancellations WHERE studio_id=? ORDER BY id", (sid,))]
-    conn.executemany("UPDATE attendance_cancellations SET cancelled_at=? WHERE id=?", [(ago(366), first), (ago(364), second)])
+    conn.execute("UPDATE payments SET paid_at=%s WHERE studio_id=%s AND kind='REFUND'", (ago(366), sid))
+    first, second = [r[0] for r in conn.execute("SELECT id FROM attendance_cancellations WHERE studio_id=%s ORDER BY id", (sid,))]
+    conn.cursor().executemany("UPDATE attendance_cancellations SET cancelled_at=%s WHERE id=%s", [(ago(366), first), (ago(364), second)])
     for days in (91, 89):
-        conn.execute("INSERT INTO members (studio_id, name, phone, phone_last4, register_paid_at, register_depositor) VALUES (?, ?, '01000000000', '0000', ?, '입금인')", (sid, f"카드{days}", ago(days)))
-        conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, requested_at) VALUES (?, ?, ?, '입금인', ?)", (sid, mid, f"요청{days}", ago(days)))
-        conn.execute("INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, depositor_name, payment_status, status, requested_at, updated_at) VALUES (?, ?, ?, ?, '01000000000', '입금인', 'REFUND_NEEDED', 'CANCELLED', ?, ?)",
+        conn.execute("INSERT INTO members (studio_id, name, phone, phone_last4, register_paid_at, register_depositor) VALUES (%s, %s, '01000000000', '0000', %s, '입금인')", (sid, f"카드{days}", ago(days)))
+        conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, requested_at) VALUES (%s, %s, %s, '입금인', %s)", (sid, mid, f"요청{days}", ago(days)))
+        conn.execute("INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, depositor_name, payment_status, status, requested_at, updated_at) VALUES (%s, %s, %s, %s, '01000000000', '입금인', 'REFUND_NEEDED', 'CANCELLED', %s, %s)",
                      (sid, cls, today_iso, f"체험{days}", ago(200), ago(days)))
-    conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, status, refund_status, requested_at, confirmed_at) VALUES (?, ?, '최근반려', '입금인', 'REJECTED', 'NEEDED', ?, ?)", (sid, mid, ago(200), ago(1)))
+    conn.execute("INSERT INTO renewal_requests (studio_id, member_id, pass_title, depositor_name, status, refund_status, requested_at, confirmed_at) VALUES (%s, %s, '최근반려', '입금인', 'REJECTED', 'NEEDED', %s, %s)", (sid, mid, ago(200), ago(1)))
     conn.commit(); conn.close()
     status, out = run_manage("purge")
     restored = call(c, "POST", f"/api/members/{mid}/pass/restore", "keep-a")[0]
-    kept = (rows("SELECT name FROM members WHERE studio_id=? AND register_depositor <> ''", sid),
-            rows("SELECT pass_title FROM renewal_requests WHERE studio_id=? AND depositor_name <> '' ORDER BY pass_title", sid),
-            rows("SELECT name FROM trial_bookings WHERE studio_id=? AND depositor_name <> ''", sid),
-            rows("SELECT kind FROM payments WHERE studio_id=?", sid),
-            rows("SELECT COUNT(*) FROM attendance_cancellations WHERE studio_id=?", sid))
+    kept = (rows("SELECT name FROM members WHERE studio_id=%s AND register_depositor <> ''", sid),
+            rows("SELECT pass_title FROM renewal_requests WHERE studio_id=%s AND depositor_name <> '' ORDER BY pass_title", sid),
+            rows("SELECT name FROM trial_bookings WHERE studio_id=%s AND depositor_name <> ''", sid),
+            rows("SELECT kind FROM payments WHERE studio_id=%s", sid),
+            rows("SELECT COUNT(*) FROM attendance_cancellations WHERE studio_id=%s", sid))
     check("purge: 1년 지난 결제·취소 이력은 지우고 90일 넘게 방치된 입금자명만 비우며 건수만 출력, 환불 줄이 지워진 취소 수강권도 복원된다",
           status == 0 and kept == ([("카드89",)], [("요청89",), ("최근반려",)], [("체험89",)], [("EXTEND",)], [(1,)]) and restored == 200
           and not any(word in out for word in ("입금인", "카드9", "010")), (kept, out, restored))
@@ -1965,11 +1586,11 @@ def decision_guard_check():
     cls = call(c, "POST", "/api/classes", "guard-a", {"title": "체험반", "weekdays": "1,2,3,4,5,6,7", "start_time": "10:00"})[1]["id"]
     tid = call(new_client(), "POST", "/api/trials", "guard-a", {"name": "확정전", "phone": "010-8282-0001", "class_id": cls, "target_date": (today_kst() + timedelta(days=1)).isoformat(), "privacy_agreed": True, "liability_agreed": True})[1]["booking"]["id"]
     early = [call(c, "POST", f"/api/trials/{tid}/decision", "guard-a", {"decision": d})[0] for d in ("ATTENDED", "NO_SHOW")]
-    state = database.get_conn().execute("SELECT status FROM trial_bookings WHERE id=?", (tid,)).fetchone()[0]
+    state = database.get_conn().execute("SELECT status FROM trial_bookings WHERE id=%s", (tid,)).fetchone()[0]
     mid = call(c, "POST", "/api/members", "guard-a", {"name": "보강", "phone": "010-8282-0002"})[1]["id"]
     log = call(c, "POST", "/api/attendance/manual", "guard-a", {"date": today_kst().isoformat(), "class_id": cls, "member_id": mid})[1]["log_id"]
     makeups = [call(c, "POST", f"/api/attendance/{log}/makeup", "guard-a")[0] for _ in range(2)]
-    note = database.get_conn().execute("SELECT note FROM attendance_logs WHERE id=?", (log,)).fetchone()[0]
+    note = database.get_conn().execute("SELECT note FROM attendance_logs WHERE id=%s", (log,)).fetchone()[0]
     check("확정 전 체험의 출석·노쇼 처리는 409이고 상태 그대로, 보강 인정은 한 번만(두 번째 409)",
           early == [409, 409] and state == "REQUESTED" and makeups == [200, 409] and note.count("보강 인정") == 1, (early, state, makeups, note))
 
@@ -1983,8 +1604,9 @@ def consent_check():
     agreed_at, version = query("SELECT terms_agreed_at, legal_version FROM studios WHERE code='agree-a'")[0]
     check("개설: 약관에 동의하지 않으면 400, 동의하면 시각과 약관 판 저장, 데모 스튜디오는 빈 값",
           refused == [400] * 4 and made == 201 and agreed_at and version == goyo.LEGAL_VERSION
-          and query("SELECT terms_agreed_at, legal_version FROM studios WHERE code=?", DEMO) == [(None, "")], (refused, made, agreed_at, version))
-    documents = read_bytes(os.path.join(database.BASE_DIR, "web", "src", "legal", "documents.ts")).decode()
+          and query("SELECT terms_agreed_at, legal_version FROM studios WHERE code=%s", DEMO) == [(None, "")], (refused, made, agreed_at, version))
+    with open(os.path.join(goyo.BASE_DIR, "web", "src", "legal", "documents.ts"), encoding="utf-8") as f:
+        documents = f.read()
     check("서버의 약관 판은 documents.ts의 LEGAL_VERSION과 같다", f"LEGAL_VERSION = '{goyo.LEGAL_VERSION}'" in documents)
 
     run_manage("approve", "agree-a")
@@ -2020,22 +1642,22 @@ def consent_check():
     pid = call(owner, "GET", "/api/public/products", "agree-a")[1][0]["id"]
     call(owner, "POST", f"/api/trials/{tid}/decision", "agree-a", {"decision": "CONFIRMED"})
     converted = call(owner, "POST", f"/api/trials/{tid}/convert", "agree-a", {"product_id": pid, "payment_method": "CARD"})[1]["member"]["id"]
-    original = query("SELECT health_agreed, agreed_at, legal_version FROM trial_bookings WHERE id=?", tid)
+    original = query("SELECT health_agreed, agreed_at, legal_version FROM trial_bookings WHERE id=%s", tid)
     check("본 등록 전환은 체험 때의 동의 기록을 옮긴다",
-          query("SELECT health_agreed, agreed_at, legal_version FROM members WHERE id=?", converted) == original and original[0][0] == 1, original)
+          query("SELECT health_agreed, agreed_at, legal_version FROM members WHERE id=%s", converted) == original and original[0][0] == 1, original)
 
     old = (today_kst() - timedelta(days=366)).isoformat()
     recent = (today_kst() - timedelta(days=365)).isoformat()
     other = trial("010-3131-0005")[1]["booking"]["id"]
-    query("UPDATE trial_bookings SET target_date=? WHERE id=?", old, tid)
-    query("UPDATE trial_bookings SET target_date=? WHERE id=?", recent, other)
+    query("UPDATE trial_bookings SET target_date=%s WHERE id=%s", old, tid)
+    query("UPDATE trial_bookings SET target_date=%s WHERE id=%s", recent, other)
     status, out = run_manage("purge")
     check("purge: 체험일이 1년 지난 신청만 지우고 그 결제 줄과 전환된 회원은 남는다",
           status == 0 and "체험 신청 삭제 1건" in out
-          and query("SELECT id FROM trial_bookings WHERE id IN (?, ?)", tid, other) == [(other,)]
-          and query("SELECT member_id, kind FROM payments WHERE trial_booking_id=? ORDER BY id", tid) == [(None, "TRIAL"), (converted, "REGISTER")]
-          and query("SELECT registered_via FROM members WHERE id=?", converted) == [("TRIAL_CONVERT",)]
-          and not query("PRAGMA foreign_key_check"), (status, out))
+          and query("SELECT id FROM trial_bookings WHERE id IN (%s, %s)", tid, other) == [(other,)]
+          and query("SELECT member_id, kind FROM payments WHERE trial_booking_id=%s ORDER BY id", tid) == [(None, "TRIAL"), (converted, "REGISTER")]
+          and query("SELECT registered_via FROM members WHERE id=%s", converted) == [("TRIAL_CONVERT",)]
+          , (status, out))
 
     members = {m["id"]: m for m in call(owner, "GET", "/api/members", "agree-a")[1]}
     check("강사의 회원 응답에는 health_agreed가 불리언으로 실린다(수강생 응답에는 없음)",
@@ -2049,16 +1671,16 @@ def consent_check():
     foreign = drop(stranger, "agree-b", gone)
     removed = drop(owner, "agree-a", gone)
     check("체험 신청 삭제: 진행 중이면 409, 다른 스튜디오는 404, 처리가 끝난 신청은 200",
-          (opened, foreign, removed) == (409, 404, 200) and not query("SELECT 1 FROM trial_bookings WHERE id=?", gone), (opened, foreign, removed))
+          (opened, foreign, removed) == (409, 404, 200) and not query("SELECT 1 FROM trial_bookings WHERE id=%s", gone), (opened, foreign, removed))
 
     owed = trial("010-3131-0008")[1]["booking"]["id"]
     call(anon, "POST", f"/api/trials/{owed}/paid", "agree-a", {"phone": "010-3131-0008"})
     call(owner, "POST", f"/api/trials/{owed}/decision", "agree-a", {"decision": "REJECTED"})
     past = trial("010-3131-0009")[1]["booking"]["id"]
     call(owner, "POST", f"/api/trials/{past}/decision", "agree-a", {"decision": "CONFIRMED"})
-    query("UPDATE trial_bookings SET target_date=? WHERE id=?", today_kst().isoformat(), past)
+    query("UPDATE trial_bookings SET target_date=%s WHERE id=%s", today_kst().isoformat(), past)
     today_drop = drop(owner, "agree-a", past)
-    query("UPDATE trial_bookings SET target_date=? WHERE id=?", (today_kst() - timedelta(days=1)).isoformat(), past)
+    query("UPDATE trial_bookings SET target_date=%s WHERE id=%s", (today_kst() - timedelta(days=1)).isoformat(), past)
     settled = (drop(owner, "agree-a", owed), today_drop, drop(owner, "agree-a", past))
     check("체험 신청 삭제: 환불이 남은 거절 건과 오늘인 확정 건은 409, 체험일이 지난 입금 확인 확정 건은 200", settled == (409, 409, 200), settled)
 
@@ -2067,8 +1689,8 @@ def consent_check():
     member_id = call(owner, "POST", f"/api/trials/{linked}/convert", "agree-a", {"product_id": pid, "payment_method": "CARD"})[1]["member"]["id"]
     deleted = call(owner, "DELETE", f"/api/members/{member_id}", "agree-a")[0]
     check("회원 삭제는 연결된 체험 신청도 지우고 결제 줄은 남긴다",
-          deleted == 200 and not query("SELECT 1 FROM trial_bookings WHERE id=?", linked)
-          and query("SELECT kind FROM payments WHERE trial_booking_id=? ORDER BY id", linked) == [("TRIAL",), ("REGISTER",)], deleted)
+          deleted == 200 and not query("SELECT 1 FROM trial_bookings WHERE id=%s", linked)
+          and query("SELECT kind FROM payments WHERE trial_booking_id=%s ORDER BY id", linked) == [("TRIAL",), ("REGISTER",)], deleted)
 
     moved = [(r.status_code, r.headers.get("Location")) for r in (anon.get(path) for path in ("/Terms", "/terms/", "/Privacy/?a=1", "/Support", "/support/"))]
     check("약관·문의 주소의 대문자·끝 슬래시는 /terms·/privacy·/support로 301",
@@ -2088,7 +1710,7 @@ def delete_studio_check():
     demo = run_manage("delete-studio", DEMO, "--yes")[0]
     done = run_manage("delete-studio", "bye-a", "--yes")[0]
     removed = [b - count(t) for b, t in zip(before, tables)]
-    orphans = database.get_conn().execute("PRAGMA foreign_key_check").fetchall()
+    orphans = query("SELECT 1 FROM members WHERE studio_id NOT IN (SELECT id FROM studios)")
     gone = call(c, "GET", "/api/dashboard", "bye-a")[0]
     goyo.SIGNUP_LOG.clear()
     create_studio("bye-a", "같은 코드")
@@ -2144,7 +1766,7 @@ def social_login_check():
         return social(client, identity, provider, "link") if status == 200 else status
 
     def rows(code):
-        return query("SELECT l.provider, l.provider_uid FROM studio_social_links l JOIN studios s ON s.id = l.studio_id WHERE s.code=? ORDER BY l.provider", code)
+        return query("SELECT l.provider, l.provider_uid FROM studio_social_links l JOIN studios s ON s.id = l.studio_id WHERE s.code=%s ORDER BY l.provider", code)
 
     def studio(code, name):
         goyo.SIGNUP_LOG.clear()
@@ -2228,7 +1850,7 @@ def social_login_check():
         call(ca, "POST", "/api/auth/logout")
         gone = "linked" in call(ca, "GET", "/api/auth/social")[1]
         entered = social(ca, owner)
-        cookie = ca.get_cookie(f"goyo_dev_{goyo.load_studio_by_code('soc-a')['id']}")
+        cookie = ca.get_cookie(f"goyo_dev_{query("SELECT id FROM studios WHERE code='soc-a'")[0][0]}")
         check("연결 → 로그아웃 → 소셜 로그인 성공(기기 쿠키 발급), 허가는 한 번만, 이미 연결된 제공자는 409, linked는 강사 세션에만",
               granted == {"url": "/api/auth/social/kakao/start?intent=link"} and done == admin("soc-a", "linked") and used_up == admin("soc-a", "failed")
               and [(r["provider"], bool(r["linked_at"])) for r in mine["linked"]] == [("kakao", True)] and twice == 409 and not gone
@@ -2272,7 +1894,7 @@ def social_login_check():
         stale_hash = query("SELECT password_hash FROM studios WHERE code='soc-b'")[0][0]
         query("UPDATE studios SET password_hash='changed' WHERE code='soc-b'")
         stale = finish(cb)
-        query("UPDATE studios SET password_hash=? WHERE code='soc-b'", stale_hash)
+        query("UPDATE studios SET password_hash=%s WHERE code='soc-b'", stale_hash)
         check("만료·다른 스튜디오·다른 제공자의 허가와 흐름, 그 사이 비밀번호가 바뀐 세션은 연결하지 않는다",
               [expired, late, swapped, borrowed, *wrong_provider, crossed] == [admin("soc-b", "failed")] * 7
               and stale == "/?social=failed" and rows("soc-b") == [],
@@ -2462,7 +2084,7 @@ def social_login_check():
         goyo.social_identity = fake_identity
         goyo.SOCIAL_LOG.clear()
 
-        columns = [r[1] for r in query("PRAGMA table_info(studio_social_links)")]
+        columns = [r[0] for r in query("SELECT column_name FROM information_schema.columns WHERE table_name='studio_social_links' ORDER BY ordinal_position")]
         had = rows("soc-new")
         run_manage("delete-studio", "soc-new", "--yes")
         orphans = query("SELECT COUNT(*) FROM studio_social_links WHERE studio_id NOT IN (SELECT id FROM studios)")
@@ -2603,8 +2225,8 @@ def production_check():
     from_blocked = lambda client: client.post("/api/auth/login", json=body, environ_overrides={"REMOTE_ADDR": "10.9.0.3"}).status_code
     by_cookie = [from_blocked(device) for _ in range(31)]
     wrong_cookie = from_blocked(stranger)
-    memo = query("SELECT memo FROM trial_bookings WHERE id=?", booked)
-    stored = tuple(database.get_conn().execute("SELECT memo, emergency_contact, emergency_relation FROM members WHERE id=?", (card,)).fetchone())
+    memo = query("SELECT memo FROM trial_bookings WHERE id=%s", booked)
+    stored = tuple(database.get_conn().execute("SELECT memo, emergency_contact, emergency_relation FROM members WHERE id=%s", (card,)).fetchone())
     check("운영 데모는 글을 받는 쓰기만 403(버튼 상태 전이는 허용)이고 공개 폼의 자유 글은 저장하지 않으며, 로그인은 접속 주소별 10분 30번 뒤 429",
           blocked == [403] * 6 and allowed == [200] * 8 and stored == ("", "", "") and memo == [("",)] and tries == [401] * 30 + [429] and other == 401, (blocked, allowed, stored, memo, tries, other))
     check("접속 주소 한도에 걸려도 그 스튜디오의 기기 쿠키면 로그인되고(기기별 10분 30번 뒤 429), 다른 스튜디오의 쿠키는 429",
@@ -2620,7 +2242,8 @@ def share_address_check():
     run_manage("suspend", "share-off")
     create_studio("share-ok", "승인된곳")
     run_manage("approve", "share-ok")
-    call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x00 줄\u202e\n둘째 👩\u200d👧"})
+    nul = call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x00 줄"})[0]
+    call(cs, "POST", "/api/studio", "share-yoga", {"intro_tagline": "첫\x01 줄\u202e\n둘째 👩\u200d👧"})
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     dist = os.path.join(TMP_DIR, "dist")
@@ -2655,7 +2278,7 @@ def share_address_check():
               'og:title" content="공유&quot;&gt;&lt;script&gt;x()&lt;/script&gt; · 체험 신청"' in trial and "<script>x()" not in trial
               and "/api/public/photos/" in trial and "?studio=share-yoga" in trial and "head:meta" not in trial
               and all('og:title" content="고요 스튜디오"' in t and "og-default.png" in t for t in (admin, off)), trial)
-        check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial, trial)
+        check("미리보기 설명에서 제어·방향 전환 문자를 빼고 결합 이모지는 둔다, NUL이 낀 입력은 400", 'og:description" content="첫 줄 둘째 👩\u200d👧"' in trial and nul == 400, (nul, trial))
         legal = [get("/terms"), get("/privacy"), get("/support")]
         check("/terms·/privacy·/support는 200, 문서 제목, 홈처럼 검색에 노출",
               [r.status_code for r in legal] == [200, 200, 200] and all('<div id="root">' in r.text and "noindex" not in r.text for r in legal)
@@ -2736,6 +2359,7 @@ def proxy_cache_check():
                 os.environ.pop(name, None)
                 if value is not None:
                     os.environ[name] = value
+        RELOADED.append(module)
         return module
 
     def search(module, forwarded):
@@ -2789,17 +2413,14 @@ def proxy_cache_check():
 
 
 def daily_check():
-    real = database.DB_PATH, manage.purge, manage.backup, manage.write_time, manage.now_kst, manage.ping_opener.open
-    real_purge, real_backup, real_write = real[1:4]
-    folder = tempfile.mkdtemp(dir=TMP_DIR)
-    database.DB_PATH = os.path.join(folder, "goyo.db")
-    database.init_db()
+    real = os.environ["GOYO_DATA_DIR"], manage.purge, manage.write_time, manage.now_kst, manage.ping_opener.open
+    real_purge, real_write = real[1:3]
+    os.environ["GOYO_DATA_DIR"] = tempfile.mkdtemp(dir=TMP_DIR)
     pings, sleeps, attempts = [], [], []
     manage.ping_opener.open = lambda url, timeout: pings.append((url, timeout)) or io.BytesIO()
     os.environ["GOYO_JOBS_PING_URL"] = "https://ping.example/secret"
     at = datetime.strptime("04:30", "%H:%M").time()
     due = datetime(2030, 1, 2, 4, 30)
-    backups = lambda: len(os.listdir(os.path.join(folder, "backups")))
     out = io.StringIO()
 
     def tick(now):
@@ -2818,43 +2439,24 @@ def daily_check():
               and manage.read_time("daily-success") is None and not pings, (early, waiting, len(attempts), sleeps, pings))
         manage.purge = real_purge
         ran = tick(due + timedelta(days=1))
-        made = backups()
         again = tick(due + timedelta(days=1, hours=5))
         check("daily: 성공하면 성공 파일과 핑 한 번, 같은 날에는 다시 돌지 않고 핑 주소는 출력에 없음",
-              ran and not again and manage.read_time("daily-success") == due + timedelta(days=1) and backups() == made
+              ran and not again and manage.read_time("daily-success") == due + timedelta(days=1)
               and pings == [("https://ping.example/secret", 5)] and "secret" not in out.getvalue(), (ran, again, pings, out.getvalue()))
-        stored = os.path.join(folder, "backups")
-        renewed = []
-        for day, content in ((10, b""), (11, b"not a database" * 100)):
-            with open(os.path.join(stored, f"goyo-203001{2 + day}-000000.db"), "wb") as f:
-                f.write(content)
-            count = backups()
-            tick(due + timedelta(days=day))
-            renewed.append(backups() - count)
-        check("daily: 그날 백업 파일이 비었거나 깨졌으면 새로 뜨고, 열 수 없는 파일은 온전하지 않다고 본다",
-              renewed == [1, 1] and not manage.is_good_copy(stored)
-              and all(f"온전하지 않은 백업 파일이 있어요: goyo-203001{d}-000000.db\n" in out.getvalue() for d in (12, 13)), renewed)
-        manage.write_time("daily-success", due + timedelta(days=1))
-        del pings[1:]
         manage.purge = lambda: 1
         tick(due + timedelta(days=2))
         health = [manage.daily_check(due + timedelta(days=1, hours=h)) for h in (25, 26)]
-        made = backups()
-        tick(due + timedelta(days=2, hours=1))
-        restarted = backups() - made
 
         def broken(*args):
             raise OSError("disk")
 
-        manage.purge, manage.backup = real_purge, broken
-        ran = tick(due + timedelta(days=3))
-        manage.backup, manage.write_time = real_backup, broken
+        manage.purge, manage.write_time = real_purge, broken
         unwritten = tick(due + timedelta(days=4))
         manage.write_time = real_write
         os.environ["GOYO_JOBS_PING_URL"] = "http://ping.example/secret"
-        check("daily: 실패한 날(백업만 실패, 성공 시각 쓰기 실패 포함)은 성공 시각과 핑이 그대로이고 그날 다시 돌아도 백업은 안 늘며, 26시간이 지나면 unhealthy",
-              ran and unwritten and restarted == 0 and manage.read_time("daily-success") == due + timedelta(days=1)
-              and len(pings) == 1 and health == [0, 1], (ran, unwritten, restarted, health, pings))
+        check("daily: 실패한 날(정리 실패, 성공 시각 쓰기 실패)은 성공 시각과 핑이 그대로이고, 26시간이 지나면 unhealthy",
+              unwritten and manage.read_time("daily-success") == due + timedelta(days=1)
+              and len(pings) == 1 and health == [0, 1], (unwritten, health, pings))
 
         manage.write_time("daily-success", due + timedelta(days=30))
         future = manage.daily_check(due + timedelta(days=5)), tick(due + timedelta(days=5))
@@ -2867,7 +2469,7 @@ def daily_check():
         check("daily: 미래의 성공 시각은 무효, http 핑 주소와 넘김은 안 따라감, GOYO_JOBS_AT 형식 오류는 종료 코드 1",
               future == (1, True) and len(pings) == 1 and redirects == [(manage.NoRedirect, None)] and bad_at == 1, (future, pings, redirects, bad_at))
     finally:
-        database.DB_PATH, manage.purge, manage.backup, manage.write_time, manage.now_kst, manage.ping_opener.open = real
+        os.environ["GOYO_DATA_DIR"], manage.purge, manage.write_time, manage.now_kst, manage.ping_opener.open = real
         del os.environ["GOYO_JOBS_PING_URL"]
 
 
@@ -2924,7 +2526,7 @@ def main():
     _, held = call(ca, "POST", "/api/members", "studio-a", {"name": "홀딩권", "phone": "010-3333-6666", "pass_type": "PERIOD"})
     call(ca, "PUT", f"/api/members/{held['id']}", "studio-a", {"pass_status": "PAUSED"})
     _, ended = call(ca, "POST", "/api/members", "studio-a", {"name": "먼저끝", "phone": "010-3333-7777", "pass_type": "PERIOD", "end_date": (today_kst() + timedelta(days=1)).isoformat()})
-    end_of = lambda m: query("SELECT end_date FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", m["id"])[0][0]
+    end_of = lambda m: query("SELECT end_date FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", m["id"])[0][0]
     plus = lambda iso, days: (date.fromisoformat(iso) + timedelta(days=days)).isoformat()
     ends = lambda: [end_of(m) for m in (period, weekly, held, ended)]
     base = ends()
@@ -3168,17 +2770,16 @@ def main():
     social_login_check()
     share_address_check()
     production_check()
-    frozen_migration_check()
-    migration_checks()
-    backup_restore_check()
-    backup_guard_check()
-    wal_purge_check()
     proxy_cache_check()
     daily_check()
 
     failed = RESULTS.count(False)
     print(f"\n{RESULTS.count(True)} PASS / {failed} FAIL")
     shutil.rmtree(TMP_DIR, ignore_errors=True)
+    for module in (goyo, *RELOADED):
+        module.POOL.close()
+    with psycopg.connect(SERVER_URL, autocommit=True) as admin:
+        admin.execute(f"DROP DATABASE {SMOKE_DB} WITH (FORCE)")
     sys.exit(1 if failed else 0)
 
 

@@ -4,20 +4,23 @@ import json
 import os
 import re
 import secrets
-import sqlite3
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from functools import wraps
 from html import escape
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
-from flask import Flask, Response, abort, g, has_app_context, jsonify, make_response, redirect, request, send_from_directory, session
+
+import psycopg
+from flask import Flask, Response, abort, g, jsonify, make_response, redirect, request, send_from_directory, session
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.routing import BaseConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.serving import WSGIRequestHandler
 
-from database import get_conn as open_conn, init_db, normalize_email, now_kst, seed_default_products, today_kst
+from database import DATABASE_URL, lock_for_write, normalize_email, now_kst, seed_default_products, today_kst
 from seed import seed_demo_data, seed_templates, get_default_template_body
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -220,15 +223,21 @@ def not_found(error):
     return error
 
 
-@app.errorhandler(sqlite3.OperationalError)
-def database_busy(error):
-    if str(error) != "database is locked":
-        raise error
+@app.errorhandler(psycopg.DataError)
+def unstorable_input(error):
+    # Postgres는 글자 사이의 NUL(0x00)처럼 저장할 수 없는 값을 거절한다
+    return jsonify({"error": "입력에 쓸 수 없는 문자가 있어요."}), 400
+
+
+@app.errorhandler(psycopg.OperationalError)
+def database_unavailable(error):
+    app.logger.error("DB 연결 오류: %s", type(error).__name__)
     return jsonify({"error": "잠시 후 다시 시도해 주세요."}), 503
 
 
-init_db()
 seed_demo_data(force=False)
+# gunicorn 스레드 수(8)만큼만 연다. 끊긴 연결은 꺼낼 때 확인해 바꾼다
+POOL = ConnectionPool(DATABASE_URL, kwargs={"row_factory": dict_row}, min_size=1, max_size=8, check=ConnectionPool.check_connection, open=True)
 
 OCCUPIED_TRIAL_STATUSES = ("REQUESTED", "CONFIRMED", "ATTENDED")
 WINDOW_MARGIN_MIN = 30
@@ -338,34 +347,31 @@ TOO_MANY_MESSAGE = "요청이 너무 많아요. 잠시 후 다시 시도해 주�
 SIGNUP_LIMIT_MESSAGE = "스튜디오 개설 요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
 
 OWNED_ROW_SQL = {
-    "classes": "SELECT * FROM classes WHERE id=? AND studio_id=?",
-    "members": "SELECT * FROM members WHERE id=? AND studio_id=?",
-    "trial_bookings": "SELECT * FROM trial_bookings WHERE id=? AND studio_id=?",
-    "renewal_requests": "SELECT * FROM renewal_requests WHERE id=? AND studio_id=?",
-    "attendance_logs": "SELECT * FROM attendance_logs WHERE id=? AND studio_id=?",
-    "message_templates": "SELECT * FROM message_templates WHERE id=? AND studio_id=?",
-    "pass_products": "SELECT * FROM pass_products WHERE id=? AND studio_id=?",
-    "payments": "SELECT * FROM payments WHERE id=? AND studio_id=?",
+    "classes": "SELECT * FROM classes WHERE id=%s AND studio_id=%s",
+    "members": "SELECT * FROM members WHERE id=%s AND studio_id=%s",
+    "trial_bookings": "SELECT * FROM trial_bookings WHERE id=%s AND studio_id=%s",
+    "renewal_requests": "SELECT * FROM renewal_requests WHERE id=%s AND studio_id=%s",
+    "attendance_logs": "SELECT * FROM attendance_logs WHERE id=%s AND studio_id=%s",
+    "message_templates": "SELECT * FROM message_templates WHERE id=%s AND studio_id=%s",
+    "pass_products": "SELECT * FROM pass_products WHERE id=%s AND studio_id=%s",
+    "payments": "SELECT * FROM payments WHERE id=%s AND studio_id=%s",
 }
 
 
 def get_conn():
-    conn = open_conn()
-    if has_app_context():
-        g.setdefault("conns", []).append(conn)
-    return conn
+    # 요청 하나가 연결 하나를 쓴다. 커밋하지 않은 변경은 요청이 끝날 때 되돌린다
+    if "conn" not in g:
+        g.conn = POOL.getconn()
+    return g.conn
 
 
 @app.teardown_appcontext
-def close_request_connections(_):
-    # 핸들러가 예외로 끝나면 conn.close()가 건너뛰어져 쓰기 잠금을 쥔 연결이 남는다.
-    for conn in g.pop("conns", []):
-        conn.close()
-
-
-def lock_for_write(conn):
-    # 상태를 읽고 판단한 뒤 쓰는 사이에 같은 요청이 끼어들면 결제 줄이 두 번 생기므로, 읽기 전에 쓰기 잠금을 잡는다.
-    conn.execute("BEGIN IMMEDIATE")
+def release_request_connection(_):
+    conn = g.pop("conn", None)
+    if conn:
+        if not conn.broken:
+            conn.rollback()
+        POOL.putconn(conn)
 
 
 def json_body():
@@ -400,17 +406,17 @@ REFUND_MAX = 9_999_999
 
 
 def record_payment(conn, studio_id, member_id, member_name, kind, product_title, amount, method, renewal_request_id=None, trial_booking_id=None):
-    enabled = conn.execute("SELECT cash_receipt_enabled FROM studios WHERE id = ?", (studio_id,)).fetchone()[0]
+    enabled = conn.execute("SELECT cash_receipt_enabled FROM studios WHERE id = %s", (studio_id,)).fetchone()["cash_receipt_enabled"]
     needs_receipt = enabled and kind != "REFUND_REVERSAL" and method in ("TRANSFER", "CASH") and amount >= CASH_RECEIPT_THRESHOLD
     cur = conn.execute(
         """
         INSERT INTO payments (studio_id, member_id, member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status, renewal_request_id, trial_booking_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """,
         (studio_id, member_id, member_name, kind, product_title, amount, method, now_kst().isoformat(timespec="seconds"),
          "NEEDED" if needs_receipt else "NONE", renewal_request_id, trial_booking_id),
     )
-    return cur.lastrowid
+    return cur.fetchone()["id"]
 
 
 def is_sql_int(value):
@@ -421,7 +427,7 @@ def find_active_product(conn, studio_id, product_id):
     if not is_sql_int(product_id):
         return None
     return conn.execute(
-        "SELECT * FROM pass_products WHERE id = ? AND studio_id = ? AND is_active = 1", (product_id, studio_id)
+        "SELECT * FROM pass_products WHERE id = %s AND studio_id = %s AND is_active = 1", (product_id, studio_id)
     ).fetchone()
 
 
@@ -565,7 +571,7 @@ def public_trial(booking):
 
 def member_with_phone(conn, studio_id, phone):
     digits = only_digits(phone)
-    rows = conn.execute("SELECT id, name, phone FROM members WHERE studio_id=? AND phone_last4=?", (studio_id, digits[-4:]))
+    rows = conn.execute("SELECT id, name, phone FROM members WHERE studio_id=%s AND phone_last4=%s ORDER BY id", (studio_id, digits[-4:]))
     return next((m for m in rows if only_digits(m["phone"]) == digits), None)
 
 
@@ -574,7 +580,7 @@ def guest_member(conn, studio, data):
     member_id = data.get("member_id")
     if not is_sql_int(member_id):
         return None
-    m = conn.execute("SELECT * FROM members WHERE id=? AND studio_id=?", (member_id, studio["id"])).fetchone()
+    m = conn.execute("SELECT * FROM members WHERE id=%s AND studio_id=%s", (member_id, studio["id"])).fetchone()
     if not m or m["phone_last4"] != last4:
         return None
     return m
@@ -593,8 +599,7 @@ def error_response(message, status, **extra):
 
 def load_studio_by_code(code):
     conn = get_conn()
-    studio = conn.execute("SELECT * FROM studios WHERE code=?", (code,)).fetchone()
-    conn.close()
+    studio = conn.execute("SELECT * FROM studios WHERE code=%s", (code,)).fetchone()
     if studio and studio["is_demo"] and str(studio["created_at"])[:10] != today_kst().isoformat():
         seed_demo_data(force=True)
         return load_studio_by_code(code)
@@ -678,7 +683,7 @@ def demo_write_allowed(studio):
         return data.keys() <= {"is_active", "allow_trial", "closed_dates"}
     if request.endpoint == "product_detail":
         # 숨기기 버튼은 상품 전체를 다시 보내므로 이름이 그대로일 때만 받는다
-        row = get_conn().execute("SELECT title FROM pass_products WHERE id=? AND studio_id=?", (request.view_args["product_id"], studio["id"])).fetchone()
+        row = get_conn().execute("SELECT title FROM pass_products WHERE id=%s AND studio_id=%s", (request.view_args["product_id"], studio["id"])).fetchone()
         return bool(row) and data.get("title") == row["title"]
     if request.endpoint in DEMO_PRESET_TEXTS:
         key, presets = DEMO_PRESET_TEXTS[request.endpoint]
@@ -852,10 +857,10 @@ def get_classes_on_date(conn, studio_id, target_date, ignore_studio_closed=False
     wd = str(target_date.isoweekday())
     date_iso = target_date.isoformat()
     rows = conn.execute(
-        "SELECT * FROM classes WHERE studio_id = ? AND is_active = 1 ORDER BY start_time ASC, id ASC",
+        "SELECT * FROM classes WHERE studio_id = %s AND is_active = 1 ORDER BY start_time ASC, id ASC",
         (studio_id,),
     ).fetchall()
-    studio_closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (studio_id,)).fetchone()["closed_dates"]
+    studio_closed = conn.execute("SELECT closed_dates FROM studios WHERE id = %s", (studio_id,)).fetchone()["closed_dates"]
     if not ignore_studio_closed and date_iso in studio_closed.split(","):
         return []
     result = []
@@ -883,23 +888,22 @@ def trial_expires_at(t, start_time):
 
 
 def expire_unpaid_trials(conn, studio_id):
-    # 쓰기 잠금 안(BEGIN IMMEDIATE)에서 불리면 호출한 쪽이 커밋할 때까지 잠금을 놓지 않는다.
-    caller_owns_transaction = conn.in_transaction
     now = now_kst()
     rows = conn.execute(
         """
         SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND t.status = 'REQUESTED' AND t.payment_status = 'UNPAID' AND t.price > 0
+        WHERE t.studio_id = %s AND t.status = 'REQUESTED' AND t.payment_status = 'UNPAID' AND t.price > 0
         """,
         (studio_id,),
     ).fetchall()
     ids = [t["id"] for t in rows if trial_expires_at(t, t["start_time"]) <= now]
     for trial_id in ids:
         conn.execute(
-            "UPDATE trial_bookings SET status='EXPIRED', updated_at=? WHERE id=? AND status='REQUESTED' AND payment_status='UNPAID'",
+            "UPDATE trial_bookings SET status='EXPIRED', updated_at=%s WHERE id=%s AND status='REQUESTED' AND payment_status='UNPAID'",
             (now.isoformat(timespec="seconds"), trial_id),
         )
-    if ids and not caller_owns_transaction:
+    # 쓰기 잠금 안에서 불리면 호출한 쪽이 커밋할 때까지 잠금을 놓지 않는다.
+    if ids and not conn.execute("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()").fetchone():
         conn.commit()
 
 
@@ -913,7 +917,7 @@ def count_occupied_trials(conn, studio_id, class_id, target_date_iso):
     row = conn.execute(
         """
         SELECT COUNT(*) AS cnt FROM trial_bookings
-        WHERE studio_id = ? AND class_id = ? AND target_date = ?
+        WHERE studio_id = %s AND class_id = %s AND target_date = %s
           AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED')
         """,
         (studio_id, class_id, target_date_iso),
@@ -926,8 +930,8 @@ def count_week_visits(conn, member_id, target_date):
     row = conn.execute(
         """
         SELECT COUNT(*) AS cnt FROM attendance_logs
-        WHERE member_id = ?
-          AND COALESCE(session_date, substr(checked_at, 1, 10)) BETWEEN ? AND ?
+        WHERE member_id = %s
+          AND COALESCE(session_date, substr(checked_at, 1, 10)) BETWEEN %s AND %s
           AND check_status IN ('NORMAL', 'EXPIRING')
         """,
         (member_id, mon, sun),
@@ -939,8 +943,8 @@ def count_today_visits(conn, member_id, date_iso):
     row = conn.execute(
         """
         SELECT COUNT(*) AS cnt FROM attendance_logs
-        WHERE member_id = ?
-          AND COALESCE(session_date, substr(checked_at, 1, 10)) = ?
+        WHERE member_id = %s
+          AND COALESCE(session_date, substr(checked_at, 1, 10)) = %s
           AND check_status IN ('NORMAL', 'EXPIRING', 'OVERDUE_VISIT', 'MAKEUP_APPROVED')
         """,
         (member_id, date_iso),
@@ -1007,37 +1011,37 @@ def evaluate_member(conn, member_row, pass_row, studio_row, today=None):
 
 
 def row_to_member_dict(conn, m, studio):
-    p = conn.execute("SELECT * FROM passes WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id = %s ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     ev = evaluate_member(conn, m, p, studio)
     if ev["state"] == "PAUSED":
         ev["paused_at"] = p["paused_at"]
     if p and ev["state"] not in ("PENDING", "CANCELLED"):
         extended = conn.execute(
-            "SELECT MAX(closed_date) FROM closure_extensions WHERE pass_id = ? AND reverted_at IS NULL AND closed_date >= ?",
+            "SELECT MAX(closed_date) AS day FROM closure_extensions WHERE pass_id = %s AND reverted_at IS NULL AND closed_date >= %s",
             (p["id"], (today_kst() - timedelta(days=CLOSURE_NOTICE_DAYS)).isoformat()),
-        ).fetchone()[0]
+        ).fetchone()["day"]
         if extended:
             ev["closure_extended"] = extended
     today_prefix = today_kst().isoformat()
     contacted_today = conn.execute(
-        "SELECT channel, sent_at FROM contact_logs WHERE member_id = ? AND sent_at LIKE ? ORDER BY id DESC LIMIT 1",
+        "SELECT channel, sent_at FROM contact_logs WHERE member_id = %s AND sent_at LIKE %s ORDER BY id DESC LIMIT 1",
         (m["id"], f"{today_prefix}%"),
     ).fetchone()
     overdue_cnt = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE member_id = ? AND check_status = 'OVERDUE_VISIT'",
+        "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE member_id = %s AND check_status = 'OVERDUE_VISIT'",
         (m["id"],),
     ).fetchone()["cnt"]
     pending_renewal = conn.execute(
-        "SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'REQUESTED' ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM renewal_requests WHERE member_id = %s AND status = 'REQUESTED' ORDER BY id DESC LIMIT 1",
         (m["id"],),
     ).fetchone()
     last_renewal = conn.execute(
-        "SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'APPROVED' ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM renewal_requests WHERE member_id = %s AND status = 'APPROVED' ORDER BY id DESC LIMIT 1",
         (m["id"],),
     ).fetchone()
-    rejected_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = ? AND status = 'REJECTED' ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    rejected_renewal = conn.execute("SELECT * FROM renewal_requests WHERE member_id = %s AND status = 'REJECTED' ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     if rejected_renewal and rejected_renewal["refund_status"] != "NEEDED":
-        last_request_id = conn.execute("SELECT MAX(id) FROM renewal_requests WHERE member_id = ?", (m["id"],)).fetchone()[0]
+        last_request_id = conn.execute("SELECT MAX(id) AS id FROM renewal_requests WHERE member_id = %s", (m["id"],)).fetchone()["id"]
         notice_ends = datetime.fromisoformat(rejected_renewal["confirmed_at"]) + timedelta(days=REJECTED_RENEWAL_NOTICE_DAYS)
         if rejected_renewal["id"] != last_request_id or notice_ends <= now_kst():
             rejected_renewal = None
@@ -1084,10 +1088,9 @@ def pass_defaults_from_choice(pass_type, total_count=None, weekly_limit=None, ti
 def public_products():
     conn = get_conn()
     rows = conn.execute(
-        "SELECT id, title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = ? AND is_active = 1 ORDER BY sort_order, id",
+        "SELECT id, title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = %s AND is_active = 1 ORDER BY sort_order, id",
         (g.studio["id"],),
     ).fetchall()
-    conn.close()
     return jsonify([dict(r) for r in rows])
 
 
@@ -1117,7 +1120,6 @@ def render_index(code=None, page=None):
         description = intro[:OG_DESCRIPTION_MAX] or fallback
         conn = get_conn()
         photo = photo_ids(conn, studio["id"])["profile"]
-        conn.close()
         if photo:
             image = f"{base}/api/public/photos/{photo}?studio={studio['code']}"
     properties = {"og:type": "website", "og:site_name": SITE_NAME, "og:title": title, "og:description": description,
@@ -1205,10 +1207,9 @@ def search_studios():
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     conn = get_conn()
     rows = conn.execute(
-        "SELECT code, name, categories FROM studios WHERE status = 'VERIFIED' AND name LIKE ? ESCAPE '\\' ORDER BY name ASC LIMIT 10",
+        "SELECT code, name, categories FROM studios WHERE status = 'VERIFIED' AND name ILIKE %s ESCAPE '\\' ORDER BY name ASC LIMIT 10",
         (like,),
     ).fetchall()
-    conn.close()
     return jsonify({"studios": [dict(r) for r in rows]})
 
 
@@ -1264,21 +1265,17 @@ def create_studio():
     recent = [t for t in SIGNUP_LOG.get(client_ip(), []) if now - t < 3600]
     SIGNUP_LOG[client_ip()] = recent
     if len(recent) >= SIGNUP_MAX_PER_HOUR:
-        conn.close()
         return error_response(SIGNUP_LIMIT_MESSAGE, 429)
-    if conn.execute("SELECT 1 FROM studios WHERE code=?", (code,)).fetchone():
-        conn.close()
+    if conn.execute("SELECT 1 FROM studios WHERE code=%s", (code,)).fetchone():
         return error_response("이미 사용 중인 스튜디오 코드예요.", 409)
-    if conn.execute("SELECT 1 FROM studios WHERE owner_email=? AND owner_email <> ''", (owner_email,)).fetchone():
+    if conn.execute("SELECT 1 FROM studios WHERE owner_email=%s AND owner_email <> ''", (owner_email,)).fetchone():
         # 가입된 이메일인지 무제한으로 알아보지 못하도록 성공한 개설과 같은 한도에 센다
         recent.append(now)
-        conn.close()
         return error_response("이미 가입된 이메일이에요. 그 이메일로 로그인해 주세요.", 409)
     if social and social_link_owner(conn, social["provider"], social["uid"]):
-        conn.close()
         return error_response(SOCIAL_TAKEN_MESSAGE, 409, code="SOCIAL_TAKEN")
     cur = conn.execute(
-        "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at, terms_agreed_at, legal_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO studios (code, name, instructor_name, password_hash, owner_email, owner_phone, verify_channel, msg_soft, msg_plain, created_at, terms_agreed_at, legal_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             code, name, instructor_name, password_hash, owner_email, owner_phone, "\n".join(verify_channels),
             get_default_template_body("CARE_OVERDUE", "soft"),
@@ -1288,18 +1285,17 @@ def create_studio():
             LEGAL_VERSION,
         ),
     )
-    seed_templates(conn, cur.lastrowid)
-    seed_default_products(conn, cur.lastrowid)
+    studio_id = cur.fetchone()["id"]
+    seed_templates(conn, studio_id)
+    seed_default_products(conn, studio_id)
     if social:
         try:
-            save_social_link(conn, cur.lastrowid, social["provider"], social["uid"])
-        except sqlite3.IntegrityError:
-            conn.close()
+            save_social_link(conn, studio_id, social["provider"], social["uid"])
+        except psycopg.errors.UniqueViolation:
             return error_response(SOCIAL_TAKEN_MESSAGE, 409, code="SOCIAL_TAKEN")
     recent.append(now)
     conn.commit()
-    studio = conn.execute("SELECT * FROM studios WHERE id=?", (cur.lastrowid,)).fetchone()
-    conn.close()
+    studio = conn.execute("SELECT * FROM studios WHERE id=%s", (studio_id,)).fetchone()
 
     login_session(studio)
     return issue_device_cookie(jsonify({"ok": True, "studio": public_studio(studio)}), studio), 201
@@ -1317,11 +1313,10 @@ def report_studio():
     now = now_kst()
     conn = get_conn()
     saved = conn.execute(
-        "INSERT INTO studio_reports (studio_id, reason, reported_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM studio_reports WHERE studio_id=? AND substr(reported_at, 1, 10)=?) < ?",
+        "INSERT INTO studio_reports (studio_id, reason, reported_at) SELECT %s, %s, %s WHERE (SELECT COUNT(*) FROM studio_reports WHERE studio_id=%s AND substr(reported_at, 1, 10)=%s) < %s",
         (g.studio["id"], reason, now.isoformat(timespec="seconds"), g.studio["id"], now.date().isoformat(), REPORT_DAILY_MAX),
     ).rowcount
     conn.commit()
-    conn.close()
     if not saved:
         return error_response("오늘은 이 스튜디오의 신고를 더 받을 수 없어요. 내일 다시 보내 주세요.", 429)
     return jsonify({"ok": True}), 201
@@ -1333,8 +1328,7 @@ def auth_login():
     email = normalize_email(body.get("email")) if isinstance(body, dict) else None
 
     conn = get_conn()
-    studio = conn.execute("SELECT * FROM studios WHERE owner_email=? AND owner_email <> ''", (email,)).fetchone() if email else None
-    conn.close()
+    studio = conn.execute("SELECT * FROM studios WHERE owner_email=%s AND owner_email <> ''", (email,)).fetchone() if email else None
     # 없는 이메일·형식 오류도 기기 쿠키가 없는 시도로 센다. 그래야 응답으로 가입 여부가 드러나지 않는다
     limit_key = device_nonce(studio) or client_ip()
     if len(recent_times(LOGIN_IP_LOG, limit_key, LOGIN_IP_WINDOW_SEC)) >= LOGIN_IP_MAX:
@@ -1389,10 +1383,9 @@ def auth_password():
         return error_response(f"비밀번호는 {MIN_PASSWORD_LEN}자 이상 128자 이하로 입력해 주세요.", 400)
     conn = get_conn()
     new_hash = generate_password_hash(new_password)
-    conn.execute("UPDATE studios SET password_hash=? WHERE id=?", (new_hash, studio["id"]))
-    conn.execute("DELETE FROM studio_social_links WHERE studio_id=?", (studio["id"],))
+    conn.execute("UPDATE studios SET password_hash=%s WHERE id=%s", (new_hash, studio["id"]))
+    conn.execute("DELETE FROM studio_social_links WHERE studio_id=%s", (studio["id"],))
     conn.commit()
-    conn.close()
     session.pop("social_link", None)
     session.pop("social_flow", None)
     session["pw"] = password_token({"password_hash": new_hash})
@@ -1400,7 +1393,7 @@ def auth_password():
 
 
 def session_studio(conn):
-    studio = conn.execute("SELECT * FROM studios WHERE id=?", (session.get("studio_id"),)).fetchone()
+    studio = conn.execute("SELECT * FROM studios WHERE id=%s", (session.get("studio_id"),)).fetchone()
     return studio if studio and is_logged_in(studio) else None
 
 
@@ -1408,18 +1401,17 @@ def session_studio(conn):
 def auth_session():
     conn = get_conn()
     studio = session_studio(conn)
-    conn.close()
     return jsonify({"studio": {"code": studio["code"], "name": studio["name"]} if studio else None})
 
 
 def social_link_owner(conn, provider, uid):
-    row = conn.execute("SELECT studio_id FROM studio_social_links WHERE provider=? AND provider_uid=?", (provider, uid)).fetchone()
+    row = conn.execute("SELECT studio_id FROM studio_social_links WHERE provider=%s AND provider_uid=%s", (provider, uid)).fetchone()
     return row["studio_id"] if row else None
 
 
 def save_social_link(conn, studio_id, provider, uid):
     conn.execute(
-        "INSERT INTO studio_social_links (studio_id, provider, provider_uid, linked_at) VALUES (?, ?, ?, ?) "
+        "INSERT INTO studio_social_links (studio_id, provider, provider_uid, linked_at) VALUES (%s, %s, %s, %s) "
         "ON CONFLICT(studio_id, provider) DO UPDATE SET provider_uid=excluded.provider_uid, linked_at=excluded.linked_at",
         (studio_id, provider, uid, now_kst().isoformat(timespec="seconds")),
     )
@@ -1431,9 +1423,8 @@ def social_providers():
     conn = get_conn()
     studio = session_studio(conn)
     if studio:
-        rows = conn.execute("SELECT provider, linked_at FROM studio_social_links WHERE studio_id=? ORDER BY id", (studio["id"],))
+        rows = conn.execute("SELECT provider, linked_at FROM studio_social_links WHERE studio_id=%s ORDER BY id", (studio["id"],))
         result["linked"] = [dict(r) for r in rows]
-    conn.close()
     return jsonify(result)
 
 
@@ -1450,7 +1441,6 @@ def social_start(provider):
     if intent == "link":
         conn = get_conn()
         studio = session_studio(conn)
-        conn.close()
         # fetch가 아니라 화면 이동이라 JSON 오류는 원문이 그대로 보인다
         if studio:
             failed_to = f"/{studio['code']}/admin?tab=settings&social=failed"
@@ -1491,8 +1481,7 @@ def social_link(provider):
         return error_response(message, 403, code="PASSWORD_REQUIRED")
     LOGIN_FAILS.pop(fail_key, None)
     conn = get_conn()
-    linked = conn.execute("SELECT 1 FROM studio_social_links WHERE studio_id=? AND provider=?", (studio["id"], provider)).fetchone()
-    conn.close()
+    linked = conn.execute("SELECT 1 FROM studio_social_links WHERE studio_id=%s AND provider=%s", (studio["id"], provider)).fetchone()
     if linked:
         return error_response("이미 연결돼 있어요. 연결을 끊은 뒤 다시 해 주세요.", 409)
     session["social_link"] = {"provider": provider, "studio_id": studio["id"], "exp": time.time() + SOCIAL_TTL_SEC}
@@ -1511,7 +1500,6 @@ def social_callback(provider):
     if not flow or flow["provider"] != provider or flow["state"] != request.args.get("state"):
         conn = get_conn()
         studio = session_studio(conn)
-        conn.close()
         return redirect(f"/{studio['code']}/admin?tab=settings&social=failed" if studio else "/?social=failed")
     del session["social_flow"]
     intent = flow["intent"]
@@ -1547,19 +1535,16 @@ def social_callback(provider):
                 try:
                     save_social_link(conn, studio["id"], provider, uid)
                     result = "linked"
-                except sqlite3.IntegrityError:
+                except psycopg.errors.UniqueViolation:
                     result = "taken"
         conn.commit()
-        conn.close()
         return redirect(f"/{studio['code']}/admin?tab=settings&social={result}" if studio else f"/?social={result}")
 
     if failure:
-        conn.close()
         return redirect(f"/?social={failure}")
     studio = conn.execute(
-        "SELECT s.* FROM studios s JOIN studio_social_links l ON l.studio_id = s.id WHERE l.provider=? AND l.provider_uid=?", (provider, uid)
+        "SELECT s.* FROM studios s JOIN studio_social_links l ON l.studio_id = s.id WHERE l.provider=%s AND l.provider_uid=%s", (provider, uid)
     ).fetchone()
-    conn.close()
     if not studio:
         session["social_pending"] = {"provider": provider, "uid": uid, "email": normalize_email(email), "exp": time.time() + SOCIAL_TTL_SEC}
         return redirect("/?social=signup")
@@ -1584,16 +1569,15 @@ def social_unlink(provider):
     if g.studio["is_demo"]:
         return error_response("데모 스튜디오는 소셜 계정을 연결할 수 없어요.", 403)
     conn = get_conn()
-    removed = conn.execute("DELETE FROM studio_social_links WHERE studio_id=? AND provider=?", (g.studio["id"], provider)).rowcount
+    removed = conn.execute("DELETE FROM studio_social_links WHERE studio_id=%s AND provider=%s", (g.studio["id"], provider)).rowcount
     conn.commit()
-    conn.close()
     if not removed:
         return error_response("연결된 소셜 계정이 없어요.", 404)
     return jsonify({"ok": True})
 
 
 def photo_ids(conn, studio_id):
-    rows = conn.execute("SELECT id, kind FROM studio_photos WHERE studio_id=? ORDER BY id ASC", (studio_id,)).fetchall()
+    rows = conn.execute("SELECT id, kind FROM studio_photos WHERE studio_id=%s ORDER BY id ASC", (studio_id,)).fetchall()
     last = {r["kind"]: r["id"] for r in rows}
     return {"profile": last.get("PROFILE"), "logo": last.get("LOGO"), "studio": [r["id"] for r in rows if r["kind"] == "STUDIO"]}
 
@@ -1604,15 +1588,14 @@ def public_about():
     s = g.studio
     conn = get_conn()
     classes = conn.execute(
-        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price, closed_dates, one_off_date FROM classes WHERE studio_id=? AND is_active=1 ORDER BY start_time ASC, id ASC",
+        "SELECT title, weekdays, start_time, duration_min, allow_trial, trial_price, closed_dates, one_off_date FROM classes WHERE studio_id=%s AND is_active=1 ORDER BY start_time ASC, id ASC",
         (s["id"],),
     ).fetchall()
     photos = photo_ids(conn, s["id"])
     products = conn.execute(
-        "SELECT title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = ? AND is_active = 1 ORDER BY sort_order, id",
+        "SELECT title, pass_type, total_count, weekly_limit, days, price FROM pass_products WHERE studio_id = %s AND is_active = 1 ORDER BY sort_order, id",
         (s["id"],),
     ).fetchall()
-    conn.close()
     today_iso = today_kst().isoformat()
     week_start, week_end = week_bounds(today_kst())
     items = []
@@ -1638,8 +1621,7 @@ def public_about():
 @studio_api(query_code=True)
 def public_photo(photo_id):
     conn = get_conn()
-    row = conn.execute("SELECT mime, data FROM studio_photos WHERE id=? AND studio_id=?", (photo_id, g.studio["id"])).fetchone()
-    conn.close()
+    row = conn.execute("SELECT mime, data FROM studio_photos WHERE id=%s AND studio_id=%s", (photo_id, g.studio["id"])).fetchone()
     if not row:
         return error_response("사진을 찾을 수 없어요.", 404)
     return Response(row["data"], mimetype=row["mime"], headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
@@ -1667,28 +1649,24 @@ def upload_studio_photo():
 
     conn = get_conn()
     if kind != "STUDIO":
-        conn.execute("DELETE FROM studio_photos WHERE studio_id=? AND kind=?", (s["id"], kind))
+        conn.execute("DELETE FROM studio_photos WHERE studio_id=%s AND kind=%s", (s["id"], kind))
     elif len(photo_ids(conn, s["id"])["studio"]) >= STUDIO_PHOTO_MAX:
-        conn.close()
         return error_response(f"스튜디오 사진은 {STUDIO_PHOTO_MAX}장까지 올릴 수 있어요.", 400)
-    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (?, ?, ?, ?)", (s["id"], kind, mime, data))
+    cur = conn.execute("INSERT INTO studio_photos (studio_id, kind, mime, data) VALUES (%s, %s, %s, %s) RETURNING id", (s["id"], kind, mime, data))
     conn.commit()
     photos = photo_ids(conn, s["id"])
-    conn.close()
-    return jsonify({"id": cur.lastrowid, "kind": kind, "photos": photos}), 201
+    return jsonify({"id": cur.fetchone()["id"], "kind": kind, "photos": photos}), 201
 
 
 @app.route("/api/studio/photos/<int:photo_id>", methods=["DELETE"])
 @studio_api(instructor=True)
 def delete_studio_photo(photo_id):
     conn = get_conn()
-    cur = conn.execute("DELETE FROM studio_photos WHERE id=? AND studio_id=?", (photo_id, g.studio["id"]))
+    cur = conn.execute("DELETE FROM studio_photos WHERE id=%s AND studio_id=%s", (photo_id, g.studio["id"]))
     if not cur.rowcount:
-        conn.close()
         return error_response("사진을 찾을 수 없어요.", 404)
     conn.commit()
     photos = photo_ids(conn, g.studio["id"])
-    conn.close()
     return jsonify({"photos": photos})
 
 
@@ -1791,12 +1769,12 @@ def studio_endpoint():
     conn.execute(
         """
         UPDATE studios
-        SET name=?, instructor_name=?, categories=?, phone=?, phone_public=?, hold_guide=?, studio_guide=?,
-            intro_tagline=?, intro_studio=?, intro_instructor=?, link_instagram=?, link_kakao=?, link_map=?,
-            grace_days=?, remind_days=?, remind_count=?,
-            bank_info=?, bank_name=?, bank_account=?, bank_holder=?, toss_link_enabled=?, kakaopay_url=?,
-            renewal_guide=?, msg_soft=?, msg_plain=?, closed_dates=?, cash_receipt_enabled=?
-        WHERE id=?
+        SET name=%s, instructor_name=%s, categories=%s, phone=%s, phone_public=%s, hold_guide=%s, studio_guide=%s,
+            intro_tagline=%s, intro_studio=%s, intro_instructor=%s, link_instagram=%s, link_kakao=%s, link_map=%s,
+            grace_days=%s, remind_days=%s, remind_count=%s,
+            bank_info=%s, bank_name=%s, bank_account=%s, bank_holder=%s, toss_link_enabled=%s, kakaopay_url=%s,
+            renewal_guide=%s, msg_soft=%s, msg_plain=%s, closed_dates=%s, cash_receipt_enabled=%s
+        WHERE id=%s
         """,
         (
             text.get("name", s["name"]),
@@ -1820,18 +1798,17 @@ def studio_endpoint():
 
     if "msg_soft" in data:
         conn.execute(
-            "UPDATE message_templates SET body=?, updated_at=CURRENT_TIMESTAMP WHERE studio_id=? AND code='CARE_OVERDUE' AND tone='soft'",
+            "UPDATE message_templates SET body=%s, updated_at=CURRENT_TIMESTAMP WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='soft'",
             (text["msg_soft"], sid),
         )
     if "msg_plain" in data:
         conn.execute(
-            "UPDATE message_templates SET body=?, updated_at=CURRENT_TIMESTAMP WHERE studio_id=? AND code='CARE_OVERDUE' AND tone='plain'",
+            "UPDATE message_templates SET body=%s, updated_at=CURRENT_TIMESTAMP WHERE studio_id=%s AND code='CARE_OVERDUE' AND tone='plain'",
             (text["msg_plain"], sid),
         )
 
     conn.commit()
-    updated = studio_dict(conn.execute("SELECT * FROM studios WHERE id=?", (sid,)).fetchone())
-    conn.close()
+    updated = studio_dict(conn.execute("SELECT * FROM studios WHERE id=%s", (sid,)).fetchone())
     return jsonify(updated)
 
 
@@ -1860,9 +1837,9 @@ def closure_plan(conn, studio_id, day):
         SELECT m.id AS member_id, m.name, p.id AS pass_id, p.end_date
         FROM members m
         JOIN passes p ON p.id = (SELECT MAX(id) FROM passes WHERE member_id = m.id)
-        WHERE m.studio_id = ? AND p.status = 'ACTIVE' AND p.start_date <= ? AND p.end_date >= ? AND p.end_date < ?
+        WHERE m.studio_id = %s AND p.status = 'ACTIVE' AND p.start_date <= %s AND p.end_date >= %s AND p.end_date < %s
           AND (COALESCE(p.pass_type, 'BOTH') != 'BOTH' OR p.used_count < p.total_count)
-          AND NOT EXISTS (SELECT 1 FROM closure_extensions e WHERE e.pass_id = p.id AND e.closed_date = ? AND e.reverted_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM closure_extensions e WHERE e.pass_id = p.id AND e.closed_date = %s AND e.reverted_at IS NULL)
         ORDER BY m.name, m.id
         """,
         (studio_id, day_iso, day_iso, (today + timedelta(days=PASS_END_MAX_DAYS)).isoformat(), day_iso),
@@ -1880,10 +1857,9 @@ def preview_closure():
     sid = g.studio["id"]
     classes, targets = closure_plan(conn, sid, day)
     extended_count = conn.execute(
-        "SELECT COUNT(*) FROM closure_extensions WHERE studio_id = ? AND closed_date = ? AND reverted_at IS NULL", (sid, day.isoformat())
-    ).fetchone()[0]
-    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
-    conn.close()
+        "SELECT COUNT(*) AS n FROM closure_extensions WHERE studio_id = %s AND closed_date = %s AND reverted_at IS NULL", (sid, day.isoformat())
+    ).fetchone()["n"]
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = %s", (sid,)).fetchone()["closed_dates"]
     return jsonify({
         "date": day.isoformat(),
         "already_closed": day.isoformat() in closed.split(","),
@@ -1907,22 +1883,21 @@ def add_closure():
     lock_for_write(conn)
     sid = g.studio["id"]
     day_iso = day.isoformat()
-    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
-    conn.execute("UPDATE studios SET closed_dates = ? WHERE id = ?", (",".join(sorted({x for x in closed.split(",") if x} | {day_iso})), sid))
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = %s", (sid,)).fetchone()["closed_dates"]
+    conn.execute("UPDATE studios SET closed_dates = %s WHERE id = %s", (",".join(sorted({x for x in closed.split(",") if x} | {day_iso})), sid))
     extended = []
     if extend:
         now = now_kst().isoformat(timespec="seconds")
         for t in closure_plan(conn, sid, day)[1]:
             new_end = (parse_date(t["end_date"]) + timedelta(days=1)).isoformat()
-            conn.execute("UPDATE passes SET end_date = ? WHERE id = ?", (new_end, t["pass_id"]))
+            conn.execute("UPDATE passes SET end_date = %s WHERE id = %s", (new_end, t["pass_id"]))
             conn.execute(
-                "INSERT INTO closure_extensions (studio_id, closed_date, pass_id, member_id, end_date_before, end_date_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO closure_extensions (studio_id, closed_date, pass_id, member_id, end_date_before, end_date_after, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (sid, day_iso, t["pass_id"], t["member_id"], t["end_date"], new_end, now),
             )
             extended.append({"id": t["member_id"], "name": t["name"], "end_date": new_end})
     conn.commit()
-    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = ?", (sid,)).fetchone())
-    conn.close()
+    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = %s", (sid,)).fetchone())
     return jsonify({"studio": studio, "extended": extended})
 
 
@@ -1936,8 +1911,8 @@ def remove_closure(date_iso):
     lock_for_write(conn)
     sid = g.studio["id"]
     day_iso = day.isoformat()
-    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = ?", (sid,)).fetchone()["closed_dates"]
-    conn.execute("UPDATE studios SET closed_dates = ? WHERE id = ?", (",".join(x for x in closed.split(",") if x and x != day_iso), sid))
+    closed = conn.execute("SELECT closed_dates FROM studios WHERE id = %s", (sid,)).fetchone()["closed_dates"]
+    conn.execute("UPDATE studios SET closed_dates = %s WHERE id = %s", (",".join(x for x in closed.split(",") if x and x != day_iso), sid))
     reverted, skipped = 0, []
     if request.args.get("revert") == "1":
         rows = conn.execute(
@@ -1946,7 +1921,7 @@ def remove_closure(date_iso):
             FROM closure_extensions e
             JOIN passes p ON p.id = e.pass_id
             JOIN members m ON m.id = e.member_id
-            WHERE e.studio_id = ? AND e.closed_date = ? AND e.reverted_at IS NULL
+            WHERE e.studio_id = %s AND e.closed_date = %s AND e.reverted_at IS NULL
             ORDER BY e.id
             """,
             (sid, day_iso),
@@ -1955,21 +1930,20 @@ def remove_closure(date_iso):
         for e in rows:
             # 이 연장 뒤에 얹힌 다른 휴무 연장까지만 더한 값이어야, 재등록·홀딩 해제·직접 수정으로 바뀐 만료일을 깎지 않는다
             later = conn.execute(
-                "SELECT COUNT(*) FROM closure_extensions WHERE pass_id = ? AND id > ? AND reverted_at IS NULL", (e["pass_id"], e["id"])
-            ).fetchone()[0]
+                "SELECT COUNT(*) AS n FROM closure_extensions WHERE pass_id = %s AND id > %s AND reverted_at IS NULL", (e["pass_id"], e["id"])
+            ).fetchone()["n"]
             if e["status"] == "CANCELLED" or parse_date(e["end_date"]) != parse_date(e["end_date_after"]) + timedelta(days=later):
                 skipped.append(e["name"])
                 continue
-            conn.execute("UPDATE passes SET end_date = date(end_date, '-1 day') WHERE id = ?", (e["pass_id"],))
+            conn.execute("UPDATE passes SET end_date = to_char(end_date::date - 1, 'YYYY-MM-DD') WHERE id = %s", (e["pass_id"],))
             conn.execute(
-                "UPDATE closure_extensions SET end_date_before = date(end_date_before, '-1 day'), end_date_after = date(end_date_after, '-1 day') WHERE pass_id = ? AND id > ? AND reverted_at IS NULL",
+                "UPDATE closure_extensions SET end_date_before = to_char(end_date_before::date - 1, 'YYYY-MM-DD'), end_date_after = to_char(end_date_after::date - 1, 'YYYY-MM-DD') WHERE pass_id = %s AND id > %s AND reverted_at IS NULL",
                 (e["pass_id"], e["id"]),
             )
-            conn.execute("UPDATE closure_extensions SET reverted_at = ? WHERE id = ?", (now, e["id"]))
+            conn.execute("UPDATE closure_extensions SET reverted_at = %s WHERE id = %s", (now, e["id"]))
             reverted += 1
     conn.commit()
-    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = ?", (sid,)).fetchone())
-    conn.close()
+    studio = studio_dict(conn.execute("SELECT * FROM studios WHERE id = %s", (sid,)).fetchone())
     return jsonify({"studio": studio, "reverted": reverted, "skipped": skipped})
 
 
@@ -1980,12 +1954,12 @@ def dashboard():
     studio = g.studio
     expire_unpaid_trials(conn, studio["id"])
 
-    rows = conn.execute("SELECT * FROM members WHERE studio_id = ? ORDER BY id DESC", (studio["id"],)).fetchall()
+    rows = conn.execute("SELECT * FROM members WHERE studio_id = %s ORDER BY id DESC", (studio["id"],)).fetchall()
     members = [row_to_member_dict(conn, r, studio) for r in rows]
     pending = [m for m in members if m["status"]["state"] == "PENDING"]
     today_iso = today_kst().isoformat()
     visited_today = {r["member_id"] for r in conn.execute(
-        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
+        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = %s AND COALESCE(session_date, substr(checked_at,1,10)) = %s",
         (studio["id"], today_iso),
     ).fetchall()}
     dormant_ids = {m["id"] for m in members if m["status"].get("dormant") and m["id"] not in visited_today}
@@ -1998,7 +1972,7 @@ def dashboard():
         SELECT r.*, m.name AS member_name, m.phone, m.phone_last4
         FROM renewal_requests r
         JOIN members m ON m.id = r.member_id
-        WHERE r.studio_id = ? AND (r.status = 'REQUESTED' OR r.refund_status = 'NEEDED')
+        WHERE r.studio_id = %s AND (r.status = 'REQUESTED' OR r.refund_status = 'NEEDED')
         ORDER BY r.requested_at DESC
         """,
         (studio["id"],),
@@ -2009,9 +1983,9 @@ def dashboard():
         SELECT t.*, c.title AS class_title, c.start_time, c.duration_min
         FROM trial_bookings t
         JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND t.closed_at IS NULL
+        WHERE t.studio_id = %s AND t.closed_at IS NULL
           AND (t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED', 'REJECTED', 'NO_SHOW', 'CONVERTED') OR (t.status IN ('EXPIRED', 'CANCELLED') AND t.payment_status = 'REFUND_NEEDED'))
-          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < ? AND t.payment_status != 'REFUND_NEEDED')
+          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED', 'NO_SHOW', 'REJECTED') AND t.target_date < %s AND t.payment_status != 'REFUND_NEEDED')
         ORDER BY
           CASE t.status WHEN 'REQUESTED' THEN 0 WHEN 'CONFIRMED' THEN 1 WHEN 'ATTENDED' THEN 2 ELSE 3 END,
           t.target_date ASC, c.start_time ASC, t.id DESC
@@ -2020,42 +1994,41 @@ def dashboard():
     ).fetchall()
 
     classes_rows = conn.execute(
-        "SELECT * FROM classes WHERE studio_id = ? ORDER BY is_active DESC, start_time ASC, id ASC",
+        "SELECT * FROM classes WHERE studio_id = %s ORDER BY is_active DESC, start_time ASC, id ASC",
         (studio["id"],),
     ).fetchall()
 
     tpl_rows = conn.execute(
-        "SELECT * FROM message_templates WHERE studio_id = ? ORDER BY id ASC",
+        "SELECT * FROM message_templates WHERE studio_id = %s ORDER BY id ASC",
         (studio["id"],),
     ).fetchall()
 
     product_rows = conn.execute(
-        "SELECT * FROM pass_products WHERE studio_id = ? ORDER BY sort_order, id",
+        "SELECT * FROM pass_products WHERE studio_id = %s ORDER BY sort_order, id",
         (studio["id"],),
     ).fetchall()
 
     cash_receipt_rows = conn.execute(
-        "SELECT id, member_name, product_title, kind, amount, payment_method, paid_at FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED' ORDER BY paid_at, id",
+        "SELECT id, member_name, product_title, kind, amount, payment_method, paid_at FROM payments WHERE studio_id = %s AND cash_receipt_status = 'NEEDED' ORDER BY paid_at, id",
         (studio["id"],),
     ).fetchall() if studio["cash_receipt_enabled"] else []
 
     today_checkins = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ?",
+        "SELECT COUNT(*) AS cnt FROM attendance_logs WHERE studio_id = %s AND COALESCE(session_date, substr(checked_at,1,10)) = %s",
         (studio["id"], today_iso),
     ).fetchone()["cnt"]
     held_today = {r["member_id"] for r in conn.execute(
-        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = ? AND COALESCE(session_date, substr(checked_at,1,10)) = ? AND check_status = 'OVERDUE_VISIT' AND note LIKE ?",
+        "SELECT DISTINCT member_id FROM attendance_logs WHERE studio_id = %s AND COALESCE(session_date, substr(checked_at,1,10)) = %s AND check_status = 'OVERDUE_VISIT' AND note LIKE %s",
         (studio["id"], today_iso, f"%{HOLD_VISIT_NOTE}%"),
     ).fetchall()}
     paused_visits = [m for m in members if m["status"]["state"] == "PAUSED" and m["id"] in held_today]
     trial_pending_cnt = sum(1 for t in trial_rows if t["status"] == "REQUESTED")
 
     closure_counts = {r["closed_date"]: r["cnt"] for r in conn.execute(
-        "SELECT closed_date, COUNT(*) AS cnt FROM closure_extensions WHERE studio_id = ? AND reverted_at IS NULL GROUP BY closed_date",
+        "SELECT closed_date, COUNT(*) AS cnt FROM closure_extensions WHERE studio_id = %s AND reverted_at IS NULL GROUP BY closed_date",
         (studio["id"],),
     ).fetchall()}
 
-    conn.close()
     return jsonify({
         "studio": studio_dict(studio),
         "today": today_iso,
@@ -2101,10 +2074,9 @@ def classes_endpoint():
     studio = g.studio
     if request.method == "GET":
         rows = conn.execute(
-            "SELECT * FROM classes WHERE studio_id = ? ORDER BY is_active DESC, start_time ASC, id ASC",
+            "SELECT * FROM classes WHERE studio_id = %s ORDER BY is_active DESC, start_time ASC, id ASC",
             (studio["id"],),
         ).fetchall()
-        conn.close()
         return jsonify([dict(r) for r in rows])
 
     data = json_body()
@@ -2117,22 +2089,17 @@ def classes_endpoint():
                 raise ValueError
             one_off = parse_date(one_off_date)
         except ValueError:
-            conn.close()
             return jsonify({"error": "날짜를 확인해 주세요."}), 400
         if one_off < today_kst():
-            conn.close()
             return jsonify({"error": "오늘 이후 날짜를 골라 주세요."}), 400
         one_off_date, weekdays = one_off.isoformat(), str(one_off.isoweekday())
     start_time = str(data.get("start_time", "10:00")).strip()
     if not title:
-        conn.close()
         return error_response(CLASS_TITLE_MESSAGE, 400)
     if not weekdays or not valid_start_time(start_time):
-        conn.close()
         return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
     numbers = class_numbers(data, 50, 4, 25000)
     if not numbers:
-        conn.close()
         return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
     duration_min, capacity, trial_price = numbers
 
@@ -2148,14 +2115,13 @@ def classes_endpoint():
     cur = conn.execute(
         """
         INSERT INTO classes (studio_id, title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, one_off_date, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1) RETURNING id
         """,
         (studio["id"], title, weekdays, start_time, duration_min, capacity, allow_trial, trial_price, closed_dates, one_off_date),
     )
-    cid = cur.lastrowid
+    cid = cur.fetchone()["id"]
     conn.commit()
-    created = dict(conn.execute("SELECT * FROM classes WHERE id=?", (cid,)).fetchone())
-    conn.close()
+    created = dict(conn.execute("SELECT * FROM classes WHERE id=%s", (cid,)).fetchone())
     return jsonify(created), 201
 
 
@@ -2165,37 +2131,31 @@ def class_detail(class_id):
     conn = get_conn()
     c = get_owned(conn, "classes", class_id, g.studio["id"])
     if not c:
-        conn.close()
         return jsonify({"error": "수업을 찾을 수 없어요."}), 404
 
     if request.method == "DELETE":
         lock_for_write(conn)
         expire_unpaid_trials(conn, g.studio["id"])
         open_trial = conn.execute(
-            f"SELECT 1 FROM trial_bookings WHERE class_id=? AND {OPEN_TRIAL_SQL}",
+            f"SELECT 1 FROM trial_bookings WHERE class_id=%s AND {OPEN_TRIAL_SQL}",
             (class_id,),
         ).fetchone()
         if open_trial:
-            conn.close()
             return jsonify({"error": "진행 중인 체험 신청이 있어 삭제할 수 없어요. 새 신청을 막으려면 수업을 중지해 주세요."}), 409
-        conn.execute("DELETE FROM classes WHERE id=?", (class_id,))
+        conn.execute("DELETE FROM classes WHERE id=%s", (class_id,))
         conn.commit()
-        conn.close()
         return jsonify({"ok": True})
 
     data = json_body()
     lock_for_write(conn)
     c = get_owned(conn, "classes", class_id, g.studio["id"])
     if not c:
-        conn.close()
         return jsonify({"error": "수업을 찾을 수 없어요."}), 404
     title = clean_text(data["title"], CLASS_TITLE_MAX) if "title" in data else c["title"]
     if not title:
-        conn.close()
         return error_response(CLASS_TITLE_MESSAGE, 400)
     numbers = class_numbers(data, c["duration_min"], c["capacity"], c["trial_price"])
     if not numbers:
-        conn.close()
         return jsonify({"error": CLASS_NUMBER_MESSAGE}), 400
     weekdays = str(data.get("weekdays", c["weekdays"]))
     weekdays = ",".join(sorted({x.strip() for x in weekdays.split(",") if x.strip() in set("1234567")})) or c["weekdays"]
@@ -2203,35 +2163,30 @@ def class_detail(class_id):
     if "closed_dates" in data:
         closed_raw = data["closed_dates"]
         if not isinstance(closed_raw, str):
-            conn.close()
             return error_response("휴강일은 날짜를 쉼표로 이어 보내 주세요.", 400)
         closed_days = {x.strip() for x in closed_raw.split(",") if x.strip()}
         if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in closed_days):
-            conn.close()
             return error_response("휴강일은 YYYY-MM-DD 형식의 날짜로 입력해 주세요.", 400)
         try:
             closed_dates = ",".join(sorted({parse_date(d).isoformat() for d in closed_days}))
         except ValueError:
-            conn.close()
             return error_response("휴강일 날짜를 확인해 주세요.", 400)
     start_time = str(data.get("start_time", c["start_time"])).strip() or c["start_time"]
     if not valid_start_time(start_time):
-        conn.close()
         return jsonify({"error": CLASS_INPUT_MESSAGE}), 400
     if start_time != c["start_time"] or set(weekdays.split(",")) != set(c["weekdays"].split(",")):
         expire_unpaid_trials(conn, g.studio["id"])
         upcoming = conn.execute(
-            "SELECT 1 FROM trial_bookings WHERE class_id=? AND status IN ('REQUESTED', 'CONFIRMED') AND target_date>=?",
+            "SELECT 1 FROM trial_bookings WHERE class_id=%s AND status IN ('REQUESTED', 'CONFIRMED') AND target_date>=%s",
             (class_id, today_kst().isoformat()),
         ).fetchone()
         if upcoming:
-            conn.close()
             return jsonify({"error": "진행 중인 체험 신청이 있어 요일·시간은 바꿀 수 없어요. 신청을 먼저 정리해 주세요."}), 409
     conn.execute(
         """
         UPDATE classes
-        SET title=?, weekdays=?, start_time=?, duration_min=?, capacity=?, allow_trial=?, trial_price=?, closed_dates=?, is_active=?
-        WHERE id=?
+        SET title=%s, weekdays=%s, start_time=%s, duration_min=%s, capacity=%s, allow_trial=%s, trial_price=%s, closed_dates=%s, is_active=%s
+        WHERE id=%s
         """,
         (
             title,
@@ -2247,8 +2202,7 @@ def class_detail(class_id):
         ),
     )
     conn.commit()
-    updated = dict(conn.execute("SELECT * FROM classes WHERE id=?", (class_id,)).fetchone())
-    conn.close()
+    updated = dict(conn.execute("SELECT * FROM classes WHERE id=%s", (class_id,)).fetchone())
     return jsonify(updated)
 
 
@@ -2282,7 +2236,6 @@ def monthly_schedule():
                 "booked": booked,
                 "remaining": max(0, c["capacity"] - booked),
             })
-    conn.close()
     return jsonify({"month": month, "sessions": sessions})
 
 
@@ -2326,8 +2279,8 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
             message = "곧 만료돼요! " + message
     else:
         new_used = p["used_count"] + 1
-        conn.execute("UPDATE passes SET used_count=? WHERE id=?", (new_used, p["id"]))
-        p_after = conn.execute("SELECT * FROM passes WHERE id=?", (p["id"],)).fetchone()
+        conn.execute("UPDATE passes SET used_count=%s WHERE id=%s", (new_used, p["id"]))
+        p_after = conn.execute("SELECT * FROM passes WHERE id=%s", (p["id"],)).fetchone()
         ev_after = evaluate_member(conn, m, p_after, studio, session_date)
         result_state = "EXPIRING" if ev_after["state"] in ("EXPIRING", "OVERDUE") else "NORMAL"
         deducted = 1
@@ -2343,14 +2296,14 @@ def record_attendance(conn, studio, m, p, ev_before, selected_class, session_dat
     cur = conn.execute(
         """
         INSERT INTO attendance_logs (studio_id, member_id, pass_id, class_id, session_date, checked_at, check_status, count_deducted, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """,
         (studio["id"], m["id"], p["id"], selected_cid, session_iso, now_iso, result_state, deducted, note),
     )
     today_cnt = count_today_visits(conn, m["id"], session_iso)
     if today_cnt >= 2 and result_state in ("NORMAL", "EXPIRING"):
         message += f" · 오늘 {today_cnt}번째 수업"
-    return {"log_id": cur.lastrowid, "check_status": result_state, "count_deducted": deducted, "message": message, "today_visit_count": today_cnt}
+    return {"log_id": cur.fetchone()["id"], "check_status": result_state, "count_deducted": deducted, "message": message, "today_visit_count": today_cnt}
 
 
 # ---------- 슬롯 기반 QR 출석 ----------
@@ -2374,15 +2327,13 @@ def checkin():
 
     m = guest_member(conn, studio, data)
     if not m:
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "해당 번호의 회원을 찾을 수 없어요."}), 404
 
     lock_for_write(conn)
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     ev_before = evaluate_member(conn, m, p, studio)
     if ev_before["state"] == "PENDING":
-        conn.close()
         return jsonify({"error": f"등록 카드 확인을 기다리는 중이에요. {studio['instructor_name']}께 수강권 등록을 요청해 주세요."}), 409
 
     today = today_kst()
@@ -2401,7 +2352,7 @@ def checkin():
 
     if class_id_explicit:
         if requested_class_id is not None:
-            row = conn.execute("SELECT * FROM classes WHERE id=? AND studio_id=?", (requested_class_id, studio["id"])).fetchone()
+            row = conn.execute("SELECT * FROM classes WHERE id=%s AND studio_id=%s", (requested_class_id, studio["id"])).fetchone()
             selected_class = dict(row) if row else None
     else:
         now_min = hhmm_to_min(check_hhmm)
@@ -2414,7 +2365,6 @@ def checkin():
         if len(matched) == 1:
             selected_class = matched[0]
         elif len(matched) >= 2:
-            conn.close()
             return jsonify({
                 "status": "NEED_CLASS_SELECTION",
                 "reason": "OVERLAP",
@@ -2425,7 +2375,6 @@ def checkin():
                 "message": "연강 전환 시간이에요. 참여할 수업을 선택해 주세요.",
             })
         elif today_classes:
-            conn.close()
             return jsonify({
                 "status": "NEED_CLASS_SELECTION",
                 "reason": "OUT_OF_WINDOW",
@@ -2442,7 +2391,7 @@ def checkin():
         dup = conn.execute(
             """
             SELECT * FROM attendance_logs
-            WHERE member_id = ? AND session_date = ? AND class_id = ?
+            WHERE member_id = %s AND session_date = %s AND class_id = %s
             ORDER BY id DESC LIMIT 1
             """,
             (m["id"], today_iso, selected_cid),
@@ -2450,7 +2399,6 @@ def checkin():
         if dup:
             prev_hhmm = dup["checked_at"][11:16]
             member_info = public_member(row_to_member_dict(conn, m, studio))
-            conn.close()
             return jsonify({
                 "status": "CHECKED",
                 "check_status": "DUPLICATE_SLOT",
@@ -2465,7 +2413,7 @@ def checkin():
         recent_free = conn.execute(
             """
             SELECT * FROM attendance_logs
-            WHERE member_id = ? AND class_id IS NULL AND session_date = ?
+            WHERE member_id = %s AND class_id IS NULL AND session_date = %s
             ORDER BY id DESC LIMIT 1
             """,
             (m["id"], today_iso),
@@ -2474,7 +2422,6 @@ def checkin():
             prev_dt = datetime.fromisoformat(recent_free["checked_at"][:19])
             if abs((now_dt - prev_dt).total_seconds()) < 300:
                 member_info = public_member(row_to_member_dict(conn, m, studio))
-                conn.close()
                 return jsonify({
                     "status": "CHECKED",
                     "check_status": "DUPLICATE_SLOT",
@@ -2491,7 +2438,6 @@ def checkin():
 
     conn.commit()
     member_info = public_member(row_to_member_dict(conn, m, studio))
-    conn.close()
     return jsonify({
         "status": "CHECKED",
         "check_status": result_state,
@@ -2508,7 +2454,7 @@ def checkin():
 
 def mark_trial_attended(conn, trial_id, note=""):
     conn.execute(
-        "UPDATE trial_bookings SET status='ATTENDED', decision_note=?, updated_at=? WHERE id=?",
+        "UPDATE trial_bookings SET status='ATTENDED', decision_note=%s, updated_at=%s WHERE id=%s",
         (note, now_kst().isoformat(timespec="seconds"), trial_id),
     )
 
@@ -2526,14 +2472,12 @@ def checkin_trial():
     conn = get_conn()
     studio = g.studio
     today = today_kst().isoformat()
-    lookup = "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id WHERE t.id = ? AND t.studio_id = ?"
+    lookup = "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id WHERE t.id = %s AND t.studio_id = %s"
     t = conn.execute(lookup, (trial_id, studio["id"])).fetchone()
     if not t or t["phone"][-4:] != data["phone_last4"] or t["target_date"] != today or t["status"] not in ("REQUESTED", "CONFIRMED", "ATTENDED"):
-        conn.close()
         note_verify_failure()
         return error_response("해당 번호의 체험 신청을 찾을 수 없어요.", 404)
     if t["status"] == "REQUESTED":
-        conn.close()
         return error_response("체험 신청이 아직 확정 전이에요. 운영자에게 말씀해 주세요.", 409)
     already = t["status"] == "ATTENDED"
     if not already:
@@ -2545,9 +2489,7 @@ def checkin_trial():
         elif t["status"] == "ATTENDED":
             already = True
         else:
-            conn.close()
             return error_response("해당 번호의 체험 신청을 찾을 수 없어요.", 404)
-    conn.close()
     return jsonify({"ok": True, "already": already, "trial": {"name": t["name"], "class_title": t["class_title"], "start_time": t["start_time"]}})
 
 
@@ -2565,26 +2507,23 @@ def lookup_pass():
     conn = get_conn()
     studio = g.studio
     if "member_id" not in data:
-        members = conn.execute("SELECT id, name FROM members WHERE studio_id = ? AND phone_last4 = ? ORDER BY id", (studio["id"], last4)).fetchall()
+        members = conn.execute("SELECT id, name FROM members WHERE studio_id = %s AND phone_last4 = %s ORDER BY id", (studio["id"], last4)).fetchall()
         rows = [{"id": m["id"], "name": m["name"], "kind": "member"} for m in members]
         if include_trials:
             trials = conn.execute(
-                "SELECT id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED') AND substr(phone, -4) = ? ORDER BY id",
+                "SELECT id, name FROM trial_bookings WHERE studio_id = %s AND target_date = %s AND status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED') AND right(phone, 4) = %s ORDER BY id",
                 (studio["id"], today_kst().isoformat(), last4),
             ).fetchall()
             rows += [{"id": t["id"], "name": t["name"], "kind": "trial"} for t in trials]
-        conn.close()
         if not rows:
             note_verify_failure()
             return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
         return jsonify({"candidates": rows})
     member = guest_member(conn, studio, data)
     if not member:
-        conn.close()
         note_verify_failure()
         return error_response("해당 번호의 회원을 찾을 수 없어요.", 404)
     res = public_member(row_to_member_dict(conn, member, studio))
-    conn.close()
     return jsonify({"member": res})
 
 
@@ -2606,20 +2545,17 @@ def update_attendance_class(log_id):
     if not member:
         note_verify_failure()
     if not log or not member or log["member_id"] != member["id"]:
-        conn.close()
         return jsonify({"error": "출석 기록을 찾을 수 없어요."}), 404
 
     if new_cid is not None:
         cls_row = get_owned(conn, "classes", new_cid, g.studio["id"])
         if not cls_row:
-            conn.close()
             return jsonify({"error": "수업을 찾을 수 없어요."}), 404
         dup = conn.execute(
-            "SELECT id FROM attendance_logs WHERE member_id=? AND session_date=? AND class_id=? AND id != ?",
+            "SELECT id FROM attendance_logs WHERE member_id=%s AND session_date=%s AND class_id=%s AND id != %s",
             (log["member_id"], log["session_date"], new_cid, log_id),
         ).fetchone()
         if dup:
-            conn.close()
             return jsonify({"error": "이미 해당 수업으로 출석한 기록이 있어요."}), 409
         label = f"[{cls_row['title']} {cls_row['start_time']}] "
     else:
@@ -2627,9 +2563,8 @@ def update_attendance_class(log_id):
         label = "[자율/기타] "
 
     cleaned_note = re.sub(r"^\[[^\]]+\]\s*", "", log["note"] or "")
-    conn.execute("UPDATE attendance_logs SET class_id=?, note=? WHERE id=?", (new_cid, label + cleaned_note, log_id))
+    conn.execute("UPDATE attendance_logs SET class_id=%s, note=%s WHERE id=%s", (new_cid, label + cleaned_note, log_id))
     conn.commit()
-    conn.close()
     return jsonify({"ok": True, "matched_class": dict(cls_row) if cls_row else None})
 
 
@@ -2667,7 +2602,6 @@ def trial_slots():
                 "remaining": max(0, c["capacity"] - booked),
                 "trial_price": c["trial_price"],
             })
-    conn.close()
     return jsonify({"slots": slots})
 
 
@@ -2703,23 +2637,19 @@ def create_trial():
 
     conn = get_conn()
     studio = g.studio
-    c = conn.execute("SELECT * FROM classes WHERE id=? AND studio_id=? AND is_active=1 AND allow_trial=1", (class_id, studio["id"])).fetchone()
+    c = conn.execute("SELECT * FROM classes WHERE id=%s AND studio_id=%s AND is_active=1 AND allow_trial=1", (class_id, studio["id"])).fetchone()
     if not c:
-        conn.close()
         return jsonify({"error": "체험 신청 가능한 수업을 찾을 수 없어요."}), 404
     if c["id"] not in {x["id"] for x in trial_classes_on(conn, studio["id"], day)}:
-        conn.close()
         return jsonify({"error": "그 날짜에는 신청할 수 없는 수업이에요. 다른 날짜나 시간을 선택해 주세요."}), 400
     lock_for_write(conn)
     expire_unpaid_trials(conn, studio["id"])
     # 잠금 전에 읽은 수업이 그 사이 삭제됐으면 INSERT가 외래 키 위반으로 500이 된다
-    if not conn.execute("SELECT 1 FROM classes WHERE id=?", (c["id"],)).fetchone():
-        conn.close()
+    if not conn.execute("SELECT 1 FROM classes WHERE id=%s", (c["id"],)).fetchone():
         return jsonify({"error": "체험 신청 가능한 수업을 찾을 수 없어요."}), 404
 
     booked = count_occupied_trials(conn, studio["id"], c["id"], target_date)
     if booked >= c["capacity"]:
-        conn.close()
         return jsonify({"error": "해당 시간대 정원이 마감되었어요. 다른 시간을 선택해 주세요."}), 409
 
     now_iso = now_kst().isoformat(timespec="seconds")
@@ -2727,7 +2657,7 @@ def create_trial():
     cur = conn.execute(
         """
         INSERT INTO trial_bookings (studio_id, class_id, target_date, name, phone, memo, price, payment_status, depositor_name, privacy_agreed, liability_agreed, status, requested_at, health_agreed, agreed_at, legal_version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'UNPAID', '', ?, ?, 'REQUESTED', ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'UNPAID', '', %s, %s, 'REQUESTED', %s, %s, %s, %s) RETURNING id
         """,
         (
             studio["id"], c["id"], target_date, name, phone,
@@ -2740,13 +2670,12 @@ def create_trial():
             LEGAL_VERSION,
         ),
     )
-    tid = cur.lastrowid
+    tid = cur.fetchone()["id"]
     conn.commit()
     booking = with_expiry(dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time, c.duration_min FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time, c.duration_min FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (tid,),
     ).fetchone()))
-    conn.close()
     return jsonify({
         "ok": True,
         "booking": public_trial(booking),
@@ -2761,30 +2690,26 @@ def report_trial_paid(trial_id):
     data = json_body()
     conn = get_conn()
     if not guest_trial(conn, trial_id, g.studio, data):
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     lock_for_write(conn)
     expire_unpaid_trials(conn, g.studio["id"])
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if t["payment_status"] != "UNPAID" or t["status"] not in ("REQUESTED", "CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"):
-        conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
     depositor = depositor_name_from(data, t["name"])
     if depositor is None:
-        conn.close()
         return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     pay_status = "REFUND_NEEDED" if t["status"] in ("REJECTED", "CANCELLED", "EXPIRED") else "PAID_REPORTED"
     conn.execute(
-        "UPDATE trial_bookings SET payment_status=?, depositor_name=?, updated_at=? WHERE id=? AND payment_status='UNPAID'",
+        "UPDATE trial_bookings SET payment_status=%s, depositor_name=%s, updated_at=%s WHERE id=%s AND payment_status='UNPAID'",
         (pay_status, depositor, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
     updated = with_expiry(dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (trial_id,),
     ).fetchone()))
-    conn.close()
     return jsonify({"ok": True, "booking": public_trial(updated)})
 
 
@@ -2797,14 +2722,12 @@ def trial_status(trial_id):
     expire_unpaid_trials(conn, g.studio["id"])
     t = guest_trial(conn, trial_id, g.studio, data)
     if not t:
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     booking = with_expiry(dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (trial_id,),
     ).fetchone()))
-    conn.close()
     return jsonify({"ok": True, "booking": public_trial(booking)})
 
 
@@ -2819,11 +2742,10 @@ def lookup_trial():
     expire_unpaid_trials(conn, studio["id"])
     oldest = (today_kst() - timedelta(days=TRIAL_LOOKUP_DAYS)).isoformat()
     rows = conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.studio_id=? AND t.target_date>=? ORDER BY t.id DESC",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.studio_id=%s AND t.target_date>=%s ORDER BY t.id DESC",
         (studio["id"], oldest),
     ).fetchall()
     found = next((r for r in rows if digits and only_digits(r["phone"]) == digits), None)
-    conn.close()
     if not found:
         note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
@@ -2841,31 +2763,26 @@ def cancel_trial(trial_id):
     data = json_body()
     conn = get_conn()
     if not guest_trial(conn, trial_id, g.studio, data):
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     lock_for_write(conn)
     expire_unpaid_trials(conn, g.studio["id"])
     t = conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (trial_id,),
     ).fetchone()
     if not t:
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     if t["status"] not in ("REQUESTED", "CONFIRMED"):
-        conn.close()
         return jsonify({"error": "이미 처리된 신청이에요. 화면을 새로 확인해 주세요."}), 409
     if now_kst() >= datetime.fromisoformat(f"{t['target_date']}T{t['start_time']}:00"):
-        conn.close()
         return jsonify({"error": "수업이 시작된 뒤에는 취소할 수 없어요. 운영자에게 문의해 주세요."}), 409
     pay_status = "REFUND_NEEDED" if t["payment_status"] in ("PAID_REPORTED", "CONFIRMED") else t["payment_status"]
     conn.execute(
-        "UPDATE trial_bookings SET status='CANCELLED', payment_status=?, updated_at=? WHERE id=?",
+        "UPDATE trial_bookings SET status='CANCELLED', payment_status=%s, updated_at=%s WHERE id=%s",
         (pay_status, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     conn.commit()
-    conn.close()
     cancelled = {**t, "status": "CANCELLED", "payment_status": pay_status}
     return jsonify({"ok": True, "booking": public_trial(with_expiry(cancelled))})
 
@@ -2877,19 +2794,16 @@ def delete_trial(trial_id):
     lock_for_write(conn)
     expire_unpaid_trials(conn, g.studio["id"])
     if not get_owned(conn, "trial_bookings", trial_id, g.studio["id"]):
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     # 지난 확정 건은 대시보드에서 빠져 출석·노쇼로 끝낼 수 없으므로 삭제를 연다
     if conn.execute(
-        f"""SELECT 1 FROM trial_bookings WHERE id=? AND {OPEN_TRIAL_SQL}
-        AND NOT (status='CONFIRMED' AND target_date < ? AND payment_status NOT IN ('PAID_REPORTED', 'REFUND_NEEDED'))""",
+        f"""SELECT 1 FROM trial_bookings WHERE id=%s AND {OPEN_TRIAL_SQL}
+        AND NOT (status='CONFIRMED' AND target_date < %s AND payment_status NOT IN ('PAID_REPORTED', 'REFUND_NEEDED'))""",
         (trial_id, today_kst().isoformat()),
     ).fetchone():
-        conn.close()
         return jsonify({"error": "진행 중인 체험 신청이에요. 수락·거절·환불을 마친 뒤에 삭제해 주세요."}), 409
-    conn.execute("DELETE FROM trial_bookings WHERE id=?", (trial_id,))
+    conn.execute("DELETE FROM trial_bookings WHERE id=%s", (trial_id,))
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -2900,14 +2814,11 @@ def close_trial(trial_id):
     lock_for_write(conn)
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     if t["status"] != "ATTENDED" or t["payment_status"] not in ("CONFIRMED", "REFUNDED") or t["closed_at"]:
-        conn.close()
         return jsonify({"error": "목록에서 내릴 수 없는 신청이에요."}), 409
-    conn.execute("UPDATE trial_bookings SET closed_at=? WHERE id=?", (now_kst().isoformat(timespec="seconds"), trial_id))
+    conn.execute("UPDATE trial_bookings SET closed_at=%s WHERE id=%s", (now_kst().isoformat(timespec="seconds"), trial_id))
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -2918,23 +2829,20 @@ def mark_trial_refunded(trial_id):
     lock_for_write(conn)
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     if t["payment_status"] != "REFUND_NEEDED":
-        conn.close()
         return jsonify({"error": "환불이 필요한 신청 건이 아니에요."}), 409
     conn.execute(
-        "UPDATE trial_bookings SET payment_status='REFUNDED', depositor_name='', updated_at=? WHERE id=?",
+        "UPDATE trial_bookings SET payment_status='REFUNDED', depositor_name='', updated_at=%s WHERE id=%s",
         (now_kst().isoformat(timespec="seconds"), trial_id),
     )
-    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = ? AND kind = 'TRIAL' AND amount > 0", (trial_id,)).fetchone():
+    if conn.execute("SELECT 1 FROM payments WHERE trial_booking_id = %s AND kind = 'TRIAL' AND amount > 0", (trial_id,)).fetchone():
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", -t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (trial_id,),
     ).fetchone())
-    conn.close()
     return jsonify({"ok": True, "booking": updated})
 
 
@@ -2955,21 +2863,16 @@ def decide_trial(trial_id):
     expire_unpaid_trials(conn, g.studio["id"])
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
 
     if t["status"] == "EXPIRED":
-        conn.close()
         return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     if t["status"] == "CANCELLED":
-        conn.close()
         return jsonify({"error": "수강생이 취소한 신청이에요. 화면을 새로 확인해 주세요."}), 409
     if decision in ("ATTENDED", "NO_SHOW") and t["status"] in ("REQUESTED", "REJECTED"):
-        conn.close()
         return error_response("확정한 체험만 출석·노쇼 처리할 수 있어요.", 409)
     pay_status = t["payment_status"]
     if decision == "CONFIRMED" and pay_status in ("REFUND_NEEDED", "REFUNDED"):
-        conn.close()
         return jsonify({"error": "환불 처리 대상인 신청은 확정할 수 없어요."}), 409
     if decision == "CONFIRMED":
         pay_status = "CONFIRMED"
@@ -2980,19 +2883,18 @@ def decide_trial(trial_id):
         mark_trial_attended(conn, trial_id, note)
     else:
         conn.execute(
-            "UPDATE trial_bookings SET status=?, payment_status=?, decision_note=?, updated_at=? WHERE id=?",
+            "UPDATE trial_bookings SET status=%s, payment_status=%s, decision_note=%s, updated_at=%s WHERE id=%s",
             (decision, pay_status, note, now_kst().isoformat(timespec="seconds"), trial_id),
         )
     if decision == "CONFIRMED":
-        conn.execute("UPDATE trial_bookings SET depositor_name='' WHERE id=?", (trial_id,))
+        conn.execute("UPDATE trial_bookings SET depositor_name='' WHERE id=%s", (trial_id,))
     if pay_status == "CONFIRMED" and t["payment_status"] != "CONFIRMED" and t["price"] > 0:
         record_payment(conn, g.studio["id"], None, t["name"], "TRIAL", "1회 체험", t["price"], "TRANSFER", trial_booking_id=trial_id)
     conn.commit()
     updated = dict(conn.execute(
-        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=?",
+        "SELECT t.*, c.title AS class_title, c.start_time FROM trial_bookings t JOIN classes c ON c.id=t.class_id WHERE t.id=%s",
         (trial_id,),
     ).fetchone())
-    conn.close()
     return jsonify({"ok": True, "booking": updated})
 
 
@@ -3006,41 +2908,34 @@ def convert_trial_to_member(trial_id):
     studio = g.studio
     t = get_owned(conn, "trial_bookings", trial_id, g.studio["id"])
     if not t:
-        conn.close()
         return jsonify({"error": "체험 신청 내역을 찾을 수 없어요."}), 404
     if t["status"] == "EXPIRED":
-        conn.close()
         return jsonify({"error": EXPIRED_TRIAL_MESSAGE}), 409
     if t["converted_member_id"]:
-        conn.close()
         return jsonify({"error": "이미 정식 회원으로 전환된 체험 신청이에요."}), 409
     if t["payment_status"] in ("PAID_REPORTED", "REFUND_NEEDED"):
-        conn.close()
         return jsonify({"error": "입금 확인이나 환불을 먼저 마친 뒤에 본 등록으로 전환해 주세요."}), 409
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
-        conn.close()
         return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
 
     pay_method = data.get("payment_method")
     if pay_method not in PAYMENT_METHODS:
-        conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
 
     digits = only_digits(t["phone"])
     same_phone = member_with_phone(conn, studio["id"], t["phone"])
     if same_phone:
-        conn.close()
         return jsonify({"error": f"같은 연락처의 회원이 이미 있어요. 회원 탭에서 {same_phone['name']}님을 확인해 주세요."}), 409
     last4 = digits[-4:]
     cur = conn.execute(
         """
         INSERT INTO members (studio_id, name, phone, phone_last4, memo, privacy_agreed, liability_agreed, health_agreed, agreed_at, legal_version, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TRIAL_CONVERT')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'TRIAL_CONVERT') RETURNING id
         """,
         (studio["id"], t["name"], t["phone"], last4, t["memo"], t["privacy_agreed"], t["liability_agreed"], t["health_agreed"], t["agreed_at"], t["legal_version"]),
     )
-    mid = cur.lastrowid
+    mid = cur.fetchone()["id"]
 
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
@@ -3051,18 +2946,17 @@ def convert_trial_to_member(trial_id):
     conn.execute(
         """
         INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')
+        VALUES (%s, %s, %s, %s, 0, %s, %s, %s, 'ACTIVE')
         """,
         (mid, title, ptype, total_cnt, wlim, today_d.isoformat(), end_s),
     )
     conn.execute(
-        "UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?",
+        "UPDATE trial_bookings SET status='CONVERTED', converted_member_id=%s, updated_at=%s WHERE id=%s",
         (mid, now_kst().isoformat(timespec="seconds"), trial_id),
     )
     record_payment(conn, studio["id"], mid, t["name"], "REGISTER", title, amount, pay_method, trial_booking_id=trial_id)
     conn.commit()
-    m = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio)
-    conn.close()
+    m = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=%s", (mid,)).fetchone(), studio)
     return jsonify({"ok": True, "member": m})
 
 
@@ -3101,18 +2995,16 @@ def self_register():
     if data.get("product_id") is not None:
         product = find_active_product(conn, studio["id"], data["product_id"])
         if not product:
-            conn.close()
             return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
     preferred = product["title"] if product else "상담 후 결정"
     lock_for_write(conn)
     if member_with_phone(conn, studio["id"], phone):
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "이 연락처로 이미 등록 카드나 회원 정보가 있어요. 내 수강권에서 확인해 주세요."}), 409
     cur = conn.execute(
         """
         INSERT INTO members (studio_id, name, phone, phone_last4, memo, emergency_contact, emergency_relation, preferred_pass, preferred_product_id, privacy_agreed, liability_agreed, health_agreed, agreed_at, legal_version, registered_via)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SELF_CARD')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'SELF_CARD') RETURNING id
         """,
         (
             studio["id"], name, phone, last4,
@@ -3128,15 +3020,14 @@ def self_register():
             LEGAL_VERSION,
         ),
     )
-    mid = cur.lastrowid
+    mid = cur.fetchone()["id"]
     today_s = today_kst().isoformat()
     conn.execute(
-        "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (?, ?, 'BOTH', 0, 0, ?, ?, 'PENDING')",
+        "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, start_date, end_date, status) VALUES (%s, %s, 'BOTH', 0, 0, %s, %s, 'PENDING')",
         (mid, preferred, today_s, today_s),
     )
     conn.commit()
-    res = public_member(row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio))
-    conn.close()
+    res = public_member(row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=%s", (mid,)).fetchone(), studio))
     return jsonify({
         "ok": True,
         "message": f"{name}님 등록 카드가 제출되었어요! {studio['instructor_name']} 확인 후 QR 출석을 바로 이용하실 수 있어요.",
@@ -3155,31 +3046,25 @@ def report_register_paid(member_id):
     m = get_owned(conn, "members", member_id, g.studio["id"])
     phone = normalize_mobile(data.get("phone"))
     if not m or not phone or only_digits(m["phone"]) != phone:
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "등록 카드를 찾을 수 없어요."}), 404
     lock_for_write(conn)
     m = get_owned(conn, "members", member_id, g.studio["id"])
-    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    current = conn.execute("SELECT status FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if not current or current["status"] != "PENDING":
-        conn.close()
         return jsonify({"error": "이미 등록이 끝난 회원이에요."}), 409
     if m["register_paid_at"]:
-        conn.close()
         return jsonify({"error": "이미 입금 확인을 요청했어요."}), 409
     if not m["preferred_product_id"]:
-        conn.close()
         return jsonify({"error": "수강권이 정해진 뒤에 입금 확인을 요청할 수 있어요."}), 409
     depositor = depositor_name_from(data, m["name"])
     if depositor is None:
-        conn.close()
         return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     conn.execute(
-        "UPDATE members SET register_paid_at=?, register_depositor=? WHERE id=?",
+        "UPDATE members SET register_paid_at=%s, register_depositor=%s WHERE id=%s",
         (now_kst().isoformat(timespec="seconds"), depositor, member_id),
     )
     conn.commit()
-    conn.close()
     return jsonify({"ok": True, "paid_reported": True, "depositor_name": depositor})
 
 
@@ -3192,40 +3077,33 @@ def members_endpoint():
         q = request.args.get("q", "").strip()
         if q:
             rows = conn.execute(
-                "SELECT * FROM members WHERE studio_id=? AND (name LIKE ? OR phone_last4 LIKE ?) ORDER BY id DESC",
+                "SELECT * FROM members WHERE studio_id=%s AND (name ILIKE %s OR phone_last4 LIKE %s) ORDER BY id DESC",
                 (studio["id"], f"%{q}%", f"%{q}%"),
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM members WHERE studio_id=? ORDER BY id DESC", (studio["id"],)).fetchall()
+            rows = conn.execute("SELECT * FROM members WHERE studio_id=%s ORDER BY id DESC", (studio["id"],)).fetchall()
         res = [row_to_member_dict(conn, r, studio) for r in rows]
-        conn.close()
         return jsonify(res)
 
     data = json_body()
     name, phone, memo, error = person_fields(data)
     if error:
-        conn.close()
         return error_response(error, 400)
 
     end_s = data.get("end_date") or (today_kst() + timedelta(days=30)).isoformat()
     try:
         end_s = parse_date(end_s).isoformat()
     except (TypeError, ValueError):
-        conn.close()
         return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
     if date.fromisoformat(end_s) > today_kst() + timedelta(days=PASS_END_MAX_DAYS):
-        conn.close()
         return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
 
     pass_type, total_count, weekly_limit = data.get("pass_type", "BOTH"), data.get("total_count"), data.get("weekly_limit")
     if pass_type not in ("BOTH", "WEEKLY", "PERIOD"):
-        conn.close()
         return error_response("수강권 유형을 선택해 주세요.", 400)
     if (pass_type == "BOTH" and total_count is not None and not is_int_in(total_count, 1, 999)) or (pass_type == "WEEKLY" and weekly_limit is not None and not is_int_in(weekly_limit, 1, 7)):
-        conn.close()
         return error_response("횟수는 1~999, 주당 횟수는 1~7 사이의 정수로 입력해 주세요.", 400)
     if clean_text(data.get("pass_title", ""), 20) is None:
-        conn.close()
         return error_response("수강권 이름은 줄바꿈 없이 20자 이하로 입력해 주세요.", 400)
 
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(
@@ -3237,28 +3115,25 @@ def members_endpoint():
     used_cnt = 0
     if "remaining_count" in data:
         if ptype != "BOTH":
-            conn.close()
             return jsonify({"error": REMAINING_ONLY_MESSAGE}), 400
         if not is_int_in(data["remaining_count"], 0, total_cnt):
-            conn.close()
             return jsonify({"error": REMAINING_RANGE_MESSAGE}), 400
         used_cnt = total_cnt - data["remaining_count"]
     cur = conn.execute(
-        "INSERT INTO members (studio_id, name, phone, phone_last4, memo, registered_via) VALUES (?, ?, ?, ?, ?, 'INSTRUCTOR')",
+        "INSERT INTO members (studio_id, name, phone, phone_last4, memo, registered_via) VALUES (%s, %s, %s, %s, %s, 'INSTRUCTOR') RETURNING id",
         (studio["id"], name, phone, phone[-4:], memo),
     )
-    mid = cur.lastrowid
+    mid = cur.fetchone()["id"]
     today_s = today_kst().isoformat()
     conn.execute(
         """
         INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVE')
         """,
         (mid, title, ptype, total_cnt, used_cnt, wlim, today_s, end_s),
     )
     conn.commit()
-    res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (mid,)).fetchone(), studio)
-    conn.close()
+    res = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=%s", (mid,)).fetchone(), studio)
     return jsonify(res), 201
 
 
@@ -3270,44 +3145,39 @@ def activate_member(member_id):
     lock_for_write(conn)
     studio = g.studio
     if not get_owned(conn, "members", member_id, studio["id"]):
-        conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
-        conn.close()
         return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
     pay_method = data.get("payment_method")
     if pay_method not in PAYMENT_METHODS:
-        conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     ptype, total_cnt, wlim, title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     days = product["days"]
     today_d = today_kst()
     end_s = (today_d + timedelta(days=days)).isoformat()
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if p and p["status"] != "PENDING":
-        conn.close()
         return jsonify({"error": "이미 승인된 회원이에요."}), 409
     if p:
         conn.execute(
-            "UPDATE passes SET title=?, pass_type=?, total_count=?, used_count=0, weekly_limit=?, start_date=?, end_date=?, status='ACTIVE' WHERE id=?",
+            "UPDATE passes SET title=%s, pass_type=%s, total_count=%s, used_count=0, weekly_limit=%s, start_date=%s, end_date=%s, status='ACTIVE' WHERE id=%s",
             (title, ptype, total_cnt, wlim, today_d.isoformat(), end_s, p["id"]),
         )
     else:
         conn.execute(
-            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
+            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (%s, %s, %s, %s, 0, %s, %s, %s, 'ACTIVE')",
             (member_id, title, ptype, total_cnt, wlim, today_d.isoformat(), end_s),
         )
-    conn.execute("UPDATE members SET register_depositor='' WHERE id=?", (member_id,))
-    member = conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone()
+    conn.execute("UPDATE members SET register_depositor='' WHERE id=%s", (member_id,))
+    member = conn.execute("SELECT * FROM members WHERE id=%s", (member_id,)).fetchone()
     record_payment(conn, studio["id"], member_id, member["name"], "REGISTER", title, product["price"], pay_method)
     digits = only_digits(member["phone"])
-    for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=? AND status='ATTENDED'", (studio["id"],)).fetchall():
+    for trial in conn.execute("SELECT id, phone FROM trial_bookings WHERE studio_id=%s AND status='ATTENDED'", (studio["id"],)).fetchall():
         if only_digits(trial["phone"]) == digits:
-            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=?, updated_at=? WHERE id=?", (member_id, now_kst().isoformat(timespec="seconds"), trial["id"]))
+            conn.execute("UPDATE trial_bookings SET status='CONVERTED', converted_member_id=%s, updated_at=%s WHERE id=%s", (member_id, now_kst().isoformat(timespec="seconds"), trial["id"]))
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
-    conn.close()
     return jsonify({"ok": True, "member": res})
 
 
@@ -3318,40 +3188,33 @@ def member_detail(member_id):
     studio = g.studio
     m = get_owned(conn, "members", member_id, studio["id"])
     if not m:
-        conn.close()
         return error_response("찾을 수 없어요.", 404)
 
     if request.method == "DELETE":
         # 회원을 먼저 지우면 ON DELETE SET NULL로 연결이 끊겨 신청의 이름·연락처·메모가 남는다
-        conn.execute("DELETE FROM trial_bookings WHERE converted_member_id=?", (member_id,))
-        conn.execute("DELETE FROM members WHERE id=?", (member_id,))
+        conn.execute("DELETE FROM trial_bookings WHERE converted_member_id=%s", (member_id,))
+        conn.execute("DELETE FROM members WHERE id=%s", (member_id,))
         conn.commit()
-        conn.close()
         return jsonify({"ok": True})
 
     data = json_body()
     lock_for_write(conn)
     m = get_owned(conn, "members", member_id, studio["id"])
     if not m:
-        conn.close()
         return error_response("찾을 수 없어요.", 404)
     name, phone, memo, error = person_fields(data, m)
     if error:
-        conn.close()
         return error_response(error, 400)
     if "pass_status" in data and data["pass_status"] not in ("ACTIVE", "PAUSED"):
-        conn.close()
         return error_response("수강권 상태는 이용 중 또는 홀딩만 고를 수 있어요.", 400)
 
     p = None
     held_days = None
     if any(k in data for k in ("pass_status", "end_date", "remaining_count")):
-        p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+        p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
         if not p or p["status"] == "PENDING":
-            conn.close()
             return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 409
         if p["status"] == "CANCELLED":
-            conn.close()
             return error_response(CANCELLED_PASS_MESSAGE, 409)
     end_s = p["end_date"] if p else None
     used_count = p["used_count"] if p else None
@@ -3359,39 +3222,34 @@ def member_detail(member_id):
         try:
             end_s = parse_date(data["end_date"]).isoformat()
         except (TypeError, ValueError):
-            conn.close()
             return jsonify({"error": "만료일은 YYYY-MM-DD 형식의 실제 날짜로 입력해 주세요."}), 400
         if not p["start_date"] <= end_s <= (today_kst() + timedelta(days=PASS_END_MAX_DAYS)).isoformat():
-            conn.close()
             return jsonify({"error": PASS_END_RANGE_MESSAGE}), 400
     if "remaining_count" in data:
         if p["pass_type"] != "BOTH":
-            conn.close()
             return jsonify({"error": REMAINING_ONLY_MESSAGE}), 400
         if not is_int_in(data["remaining_count"], 0, p["total_count"]):
-            conn.close()
             return jsonify({"error": REMAINING_RANGE_MESSAGE}), 400
         used_count = p["total_count"] - data["remaining_count"]
 
     if "memo" in data or "name" in data or "phone" in data:
         conn.execute(
-            "UPDATE members SET name=?, phone=?, phone_last4=?, memo=? WHERE id=?",
+            "UPDATE members SET name=%s, phone=%s, phone_last4=%s, memo=%s WHERE id=%s",
             (name, phone, phone[-4:], memo, member_id),
         )
     if "end_date" in data or "remaining_count" in data:
-        conn.execute("UPDATE passes SET end_date=?, used_count=? WHERE id=?", (end_s, used_count, p["id"]))
+        conn.execute("UPDATE passes SET end_date=%s, used_count=%s WHERE id=%s", (end_s, used_count, p["id"]))
     if "pass_status" in data:
         today = today_kst()
         if data["pass_status"] == "PAUSED" and p["status"] != "PAUSED":
-            conn.execute("UPDATE passes SET status='PAUSED', paused_at=? WHERE id=?", (today.isoformat(), p["id"]))
+            conn.execute("UPDATE passes SET status='PAUSED', paused_at=%s WHERE id=%s", (today.isoformat(), p["id"]))
         elif data["pass_status"] == "ACTIVE" and p["status"] == "PAUSED":
             held_days = (today - parse_date(p["paused_at"])).days
             new_end = (parse_date(end_s) + timedelta(days=held_days)).isoformat()
-            conn.execute("UPDATE passes SET status='ACTIVE', end_date=?, paused_at=NULL WHERE id=?", (new_end, p["id"]))
+            conn.execute("UPDATE passes SET status='ACTIVE', end_date=%s, paused_at=NULL WHERE id=%s", (new_end, p["id"]))
 
     conn.commit()
-    updated = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (member_id,)).fetchone(), studio)
-    conn.close()
+    updated = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=%s", (member_id,)).fetchone(), studio)
     if held_days is not None:
         updated["held_days"] = held_days
     return jsonify(updated)
@@ -3412,20 +3270,17 @@ def cancel_pass(member_id):
     studio = g.studio
     member = get_owned(conn, "members", member_id, studio["id"])
     if not member:
-        conn.close()
         return error_response("회원을 찾을 수 없어요.", 404)
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if not p or p["status"] not in ("ACTIVE", "PAUSED"):
-        conn.close()
         return error_response("취소할 수 있는 수강권이 아니에요. 화면을 새로 확인해 주세요.", 409)
     payment_id = record_payment(conn, studio["id"], member_id, member["name"], "REFUND", p["title"], -refund, method) if refund else None
     conn.execute(
-        "UPDATE passes SET status='CANCELLED', status_before_cancel=?, cancelled_at=?, cancel_refund_payment_id=? WHERE id=?",
+        "UPDATE passes SET status='CANCELLED', status_before_cancel=%s, cancelled_at=%s, cancel_refund_payment_id=%s WHERE id=%s",
         (p["status"], now_kst().isoformat(timespec="seconds"), payment_id, p["id"]),
     )
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
-    conn.close()
     return jsonify({"ok": True, "member": res})
 
 
@@ -3437,23 +3292,20 @@ def restore_pass(member_id):
     studio = g.studio
     member = get_owned(conn, "members", member_id, studio["id"])
     if not member:
-        conn.close()
         return error_response("회원을 찾을 수 없어요.", 404)
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if not p or p["status"] != "CANCELLED":
-        conn.close()
         return error_response("복원할 수 있는 취소된 수강권이 아니에요. 화면을 새로 확인해 주세요.", 409)
     # 보유 기간이 지나 환불 줄이 정리됐으면 상쇄할 대상도 없다
-    refund = conn.execute("SELECT * FROM payments WHERE id=?", (p["cancel_refund_payment_id"],)).fetchone()
+    refund = conn.execute("SELECT * FROM payments WHERE id=%s", (p["cancel_refund_payment_id"],)).fetchone()
     if refund:
         record_payment(conn, studio["id"], member_id, member["name"], "REFUND_REVERSAL", refund["product_title"], -refund["amount"], refund["payment_method"])
     conn.execute(
-        "UPDATE passes SET status=?, status_before_cancel=NULL, cancelled_at=NULL, cancel_refund_payment_id=NULL WHERE id=?",
+        "UPDATE passes SET status=%s, status_before_cancel=NULL, cancelled_at=NULL, cancel_refund_payment_id=NULL WHERE id=%s",
         (p["status_before_cancel"], p["id"]),
     )
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
-    conn.close()
     return jsonify({"ok": True, "member": res})
 
 
@@ -3466,25 +3318,20 @@ def extend_pass(member_id):
     studio = g.studio
     member = get_owned(conn, "members", member_id, studio["id"])
     if not member:
-        conn.close()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
-    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    current = conn.execute("SELECT status FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if not current or current["status"] == "PENDING":
-        conn.close()
         return jsonify({"error": "승인 대기 중인 회원은 먼저 등록을 승인해 주세요."}), 400
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
-        conn.close()
         return jsonify({"error": "수강권을 찾을 수 없어요."}), 404
     pay_method = data.get("payment_method")
     if pay_method not in PAYMENT_METHODS:
-        conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     apply_pass_extension(conn, studio, member_id, product["title"], product["pass_type"], product["total_count"], product["weekly_limit"], product["days"])
     record_payment(conn, studio["id"], member_id, member["name"], "EXTEND", product["title"], product["price"], pay_method)
     conn.commit()
     res = row_to_member_dict(conn, member, studio)
-    conn.close()
     return jsonify({"ok": True, "member": res})
 
 
@@ -3503,7 +3350,7 @@ def validate_product(conn, studio_id, data, own_id=None):
         return None, "수강권 이름을 1~20자로 입력해 주세요."
     if title == "상담 후 결정":
         return None, "다른 이름을 써 주세요."
-    if conn.execute("SELECT 1 FROM pass_products WHERE studio_id = ? AND title = ? AND id IS NOT ?", (studio_id, title, own_id)).fetchone():
+    if conn.execute("SELECT 1 FROM pass_products WHERE studio_id = %s AND title = %s AND id IS DISTINCT FROM %s", (studio_id, title, own_id)).fetchone():
         return None, DUPLICATE_PRODUCT_MESSAGE
     pass_type = data.get("pass_type")
     if pass_type not in ("BOTH", "WEEKLY", "PERIOD"):
@@ -3528,25 +3375,22 @@ def create_product():
     studio_id = g.studio["id"]
     conn = get_conn()
     values, error = validate_product(conn, studio_id, data)
-    if not error and conn.execute("SELECT COUNT(*) FROM pass_products WHERE studio_id = ?", (studio_id,)).fetchone()[0] >= MAX_PRODUCTS:
+    if not error and conn.execute("SELECT COUNT(*) AS n FROM pass_products WHERE studio_id = %s", (studio_id,)).fetchone()["n"] >= MAX_PRODUCTS:
         error = f"수강권은 {MAX_PRODUCTS}개까지 만들 수 있어요."
     if error:
-        conn.close()
         return error_response(error, 400)
     try:
         cur = conn.execute(
             """
             INSERT INTO pass_products (studio_id, title, pass_type, total_count, weekly_limit, days, price, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pass_products WHERE studio_id = ?))
+            VALUES (%s, %s, %s, %s, %s, %s, %s, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM pass_products WHERE studio_id = %s)) RETURNING id
             """,
             (studio_id, *values, studio_id),
         )
-    except sqlite3.IntegrityError:
-        conn.close()
+    except psycopg.errors.UniqueViolation:
         return error_response(DUPLICATE_PRODUCT_MESSAGE, 400)
     conn.commit()
-    created = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (cur.lastrowid,)).fetchone())
-    conn.close()
+    created = dict(conn.execute("SELECT * FROM pass_products WHERE id = %s", (cur.fetchone()["id"],)).fetchone())
     return jsonify(created), 201
 
 
@@ -3556,12 +3400,10 @@ def product_detail(product_id):
     conn = get_conn()
     product = get_owned(conn, "pass_products", product_id, g.studio["id"])
     if not product:
-        conn.close()
         return error_response("수강권을 찾을 수 없어요.", 404)
     if request.method == "DELETE":
-        conn.execute("DELETE FROM pass_products WHERE id = ?", (product_id,))
+        conn.execute("DELETE FROM pass_products WHERE id = %s", (product_id,))
         conn.commit()
-        conn.close()
         return jsonify({"ok": True})
     data = json_body()
     is_active = data.get("is_active", bool(product["is_active"]))
@@ -3569,19 +3411,16 @@ def product_detail(product_id):
     if not error and not isinstance(is_active, bool):
         error = "표시 여부를 확인해 주세요."
     if error:
-        conn.close()
         return error_response(error, 400)
     try:
         conn.execute(
-            "UPDATE pass_products SET title=?, pass_type=?, total_count=?, weekly_limit=?, days=?, price=?, is_active=? WHERE id=?",
+            "UPDATE pass_products SET title=%s, pass_type=%s, total_count=%s, weekly_limit=%s, days=%s, price=%s, is_active=%s WHERE id=%s",
             (*values, int(is_active), product_id),
         )
-    except sqlite3.IntegrityError:
-        conn.close()
+    except psycopg.errors.UniqueViolation:
         return error_response(DUPLICATE_PRODUCT_MESSAGE, 400)
     conn.commit()
-    updated = dict(conn.execute("SELECT * FROM pass_products WHERE id = ?", (product_id,)).fetchone())
-    conn.close()
+    updated = dict(conn.execute("SELECT * FROM pass_products WHERE id = %s", (product_id,)).fetchone())
     return jsonify(updated)
 
 
@@ -3602,51 +3441,44 @@ def create_renewal_request():
     studio = g.studio
     m = guest_member(conn, studio, data)
     if not m:
-        conn.close()
         note_verify_failure()
         return jsonify({"error": "회원을 찾을 수 없어요."}), 404
 
     lock_for_write(conn)
-    current = conn.execute("SELECT status FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    current = conn.execute("SELECT status FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     if not current or current["status"] == "PENDING":
-        conn.close()
         return jsonify({"error": "등록 승인 후에 재등록을 요청할 수 있어요."}), 400
 
     existing = conn.execute(
-        "SELECT id FROM renewal_requests WHERE member_id=? AND status='REQUESTED'", (member_id,)
+        "SELECT id FROM renewal_requests WHERE member_id=%s AND status='REQUESTED'", (member_id,)
     ).fetchone()
     if existing:
-        conn.close()
         return jsonify({"error": "이미 재등록 확인 대기 중인 요청이 있어요."}), 409
 
     product = find_active_product(conn, studio["id"], data.get("product_id"))
     if not product:
-        conn.close()
         return jsonify({"error": "수강권을 다시 선택해 주세요."}), 400
     ptype, add_count, wlim, pass_title = pass_defaults_from_choice(product["pass_type"], product["total_count"], product["weekly_limit"], product["title"])
     add_days = product["days"]
     amount = product["price"]
     payment_method = data.get("payment_method") or "TRANSFER"
     if not isinstance(payment_method, str) or payment_method not in PAYMENT_METHODS:
-        conn.close()
         return jsonify({"error": "결제 수단을 선택해 주세요."}), 400
     depositor_name = depositor_name_from(data, m["name"])
     if depositor_name is None:
-        conn.close()
         return error_response(DEPOSITOR_TOO_LONG_MESSAGE, 400)
     now_iso = now_kst().isoformat(timespec="seconds")
 
     cur = conn.execute(
         """
         INSERT INTO renewal_requests (studio_id, member_id, pass_title, pass_type, add_count, weekly_limit, add_days, amount, payment_method, depositor_name, status, requested_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'REQUESTED', %s) RETURNING id
         """,
         (studio["id"], member_id, pass_title, ptype, add_count, wlim, add_days, amount, payment_method, depositor_name, now_iso),
     )
-    req_id = cur.lastrowid
+    req_id = cur.fetchone()["id"]
     conn.commit()
-    created = dict(conn.execute("SELECT * FROM renewal_requests WHERE id=?", (req_id,)).fetchone())
-    conn.close()
+    created = dict(conn.execute("SELECT * FROM renewal_requests WHERE id=%s", (req_id,)).fetchone())
     return jsonify({
         "ok": True,
         "message": f"재등록 확인 요청이 접수되었어요! {studio['instructor_name']} 확인 후 자동으로 갱신돼요.",
@@ -3656,7 +3488,7 @@ def create_renewal_request():
 
 
 def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekly_limit, add_days):
-    p = conn.execute("SELECT * FROM passes WHERE member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id=%s ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
     today = today_kst()
 
     if p:
@@ -3669,35 +3501,35 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             carry = not fresh and (p["pass_type"] or "BOTH") == "BOTH" and (today - end_d).days <= studio["grace_days"]
             new_total = ((p["total_count"] or 0) if carry else 0) + (add_count or (0 if carry else 10))
             new_used = p["used_count"] if carry else 0
-            counted_after = p["counted_after_log_id"] if carry else conn.execute("SELECT COALESCE(MAX(id), 0) FROM attendance_logs").fetchone()[0]
+            counted_after = p["counted_after_log_id"] if carry else conn.execute("SELECT COALESCE(MAX(id), 0) AS id FROM attendance_logs").fetchone()["id"]
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='BOTH', total_count=?, used_count=?, counted_after_log_id=?, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                "UPDATE passes SET title=%s, pass_type='BOTH', total_count=%s, used_count=%s, counted_after_log_id=%s, weekly_limit=NULL, end_date=%s, status=%s WHERE id=%s",
                 (title, new_total, new_used, counted_after, new_end, status, p["id"]),
             )
         elif ptype == "WEEKLY":
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='WEEKLY', total_count=NULL, weekly_limit=?, end_date=?, status=? WHERE id=?",
+                "UPDATE passes SET title=%s, pass_type='WEEKLY', total_count=NULL, weekly_limit=%s, end_date=%s, status=%s WHERE id=%s",
                 (title, weekly_limit or 2, new_end, status, p["id"]),
             )
         else:
             conn.execute(
-                "UPDATE passes SET title=?, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=?, status=? WHERE id=?",
+                "UPDATE passes SET title=%s, pass_type='PERIOD', total_count=NULL, weekly_limit=NULL, end_date=%s, status=%s WHERE id=%s",
                 (title, new_end, status, p["id"]),
             )
         if fresh:
             conn.execute(
-                "UPDATE passes SET start_date=?, used_count=0, paused_at=NULL, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
+                "UPDATE passes SET start_date=%s, used_count=0, paused_at=NULL, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=%s",
                 (today.isoformat(), p["id"]),
             )
             # 같은 줄에서 새로 시작한 수강권이 취소 전의 휴무 연장을 물려받지 않게 한다
             conn.execute(
-                "UPDATE closure_extensions SET reverted_at=? WHERE pass_id=? AND reverted_at IS NULL",
+                "UPDATE closure_extensions SET reverted_at=%s WHERE pass_id=%s AND reverted_at IS NULL",
                 (now_kst().isoformat(timespec="seconds"), p["id"]),
             )
     else:
         new_end = (today + timedelta(days=add_days)).isoformat()
         conn.execute(
-            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE')",
+            "INSERT INTO passes (member_id, title, pass_type, total_count, used_count, weekly_limit, start_date, end_date, status) VALUES (%s, %s, %s, %s, 0, %s, %s, %s, 'ACTIVE')",
             (member_id, title, ptype, add_count, weekly_limit, today.isoformat(), new_end),
         )
 
@@ -3710,18 +3542,16 @@ def approve_renewal(renewal_id):
     studio = g.studio
     r = get_owned(conn, "renewal_requests", renewal_id, studio["id"])
     if not r or r["status"] != "REQUESTED":
-        conn.close()
         return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
 
     apply_pass_extension(conn, studio, r["member_id"], r["pass_title"], r["pass_type"] or "BOTH", r["add_count"], r["weekly_limit"], r["add_days"])
 
     now_iso = now_kst().isoformat(timespec="seconds")
-    conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=?, depositor_name='' WHERE id=?", (now_iso, renewal_id))
-    member_row = conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone()
+    conn.execute("UPDATE renewal_requests SET status='APPROVED', confirmed_at=%s, depositor_name='' WHERE id=%s", (now_iso, renewal_id))
+    member_row = conn.execute("SELECT * FROM members WHERE id=%s", (r["member_id"],)).fetchone()
     record_payment(conn, studio["id"], r["member_id"], member_row["name"], "RENEWAL", r["pass_title"], int(r["amount"] or 0), r["payment_method"], renewal_request_id=renewal_id)
     conn.commit()
-    member_info = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=?", (r["member_id"],)).fetchone(), studio)
-    conn.close()
+    member_info = row_to_member_dict(conn, conn.execute("SELECT * FROM members WHERE id=%s", (r["member_id"],)).fetchone(), studio)
 
     return jsonify({
         "ok": True,
@@ -3738,22 +3568,22 @@ def payments_summary():
     conn = get_conn()
     studio_id = g.studio["id"]
     paid = {"total": 0, "by_method": dict.fromkeys(PAYMENT_METHODS, 0), "by_kind": dict.fromkeys(("REGISTER", "RENEWAL", "EXTEND", "TRIAL", "REFUND"), 0)}
-    for r in conn.execute("SELECT kind, payment_method, amount FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ?", (studio_id, month)):
+    for r in conn.execute("SELECT kind, payment_method, amount FROM payments WHERE studio_id = %s AND substr(paid_at, 1, 7) = %s", (studio_id, month)):
         paid["total"] += r["amount"]
         paid["by_method"][r["payment_method"]] += r["amount"]
         paid["by_kind"]["REFUND" if r["kind"].startswith("REFUND") else r["kind"]] += r["amount"]
 
     items = [{"kind": "RENEWAL", "name": r["name"], "amount": r["amount"]} for r in conn.execute(
-        "SELECT m.name, r.amount FROM renewal_requests r JOIN members m ON m.id = r.member_id WHERE r.studio_id = ? AND r.status = 'REQUESTED' AND r.amount > 0 ORDER BY r.requested_at",
+        "SELECT m.name, r.amount FROM renewal_requests r JOIN members m ON m.id = r.member_id WHERE r.studio_id = %s AND r.status = 'REQUESTED' AND r.amount > 0 ORDER BY r.requested_at",
         (studio_id,),
     )]
     now = now_kst()
     for t in conn.execute(
         """
         SELECT t.*, c.start_time FROM trial_bookings t JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND t.closed_at IS NULL AND t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED')
+        WHERE t.studio_id = %s AND t.closed_at IS NULL AND t.status IN ('REQUESTED', 'CONFIRMED', 'ATTENDED')
           AND t.payment_status IN ('UNPAID', 'PAID_REPORTED') AND t.price > 0
-          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED') AND t.target_date < ?)
+          AND NOT (t.status IN ('CONFIRMED', 'ATTENDED') AND t.target_date < %s)
         ORDER BY t.requested_at
         """,
         (studio_id, (today_kst() - timedelta(days=TRIAL_KEEP_DAYS)).isoformat()),
@@ -3764,14 +3594,13 @@ def payments_summary():
     items += [{"kind": "REGISTER", "name": r["name"], "amount": r["amount"], "payment_status": "PAID_REPORTED" if r["register_paid_at"] else "UNPAID"} for r in conn.execute(
         """
         SELECT m.name, m.register_paid_at, p.price AS amount FROM members m JOIN pass_products p ON p.id = m.preferred_product_id
-        WHERE m.studio_id = ? AND p.price > 0
+        WHERE m.studio_id = %s AND p.price > 0
           AND COALESCE((SELECT status FROM passes WHERE member_id = m.id ORDER BY id DESC LIMIT 1), 'PENDING') = 'PENDING'
         ORDER BY m.id
         """,
         (studio_id,),
     )]
-    cash_receipt_needed = conn.execute("SELECT COUNT(*) FROM payments WHERE studio_id = ? AND cash_receipt_status = 'NEEDED'", (studio_id,)).fetchone()[0] if g.studio["cash_receipt_enabled"] else 0
-    conn.close()
+    cash_receipt_needed = conn.execute("SELECT COUNT(*) AS n FROM payments WHERE studio_id = %s AND cash_receipt_status = 'NEEDED'", (studio_id,)).fetchone()["n"] if g.studio["cash_receipt_enabled"] else 0
     return jsonify({
         "month": month,
         "paid": paid,
@@ -3787,17 +3616,14 @@ def mark_cash_receipt_issued(payment_id):
     lock_for_write(conn)
     payment = get_owned(conn, "payments", payment_id, g.studio["id"])
     if not payment:
-        conn.close()
         return error_response("결제 내역을 찾을 수 없어요.", 404)
     if payment["cash_receipt_status"] != "NEEDED":
-        conn.close()
         return error_response("발급이 필요한 결제가 아니에요.", 400)
     conn.execute(
-        "UPDATE payments SET cash_receipt_status='ISSUED', cash_receipt_issued_at=? WHERE id=?",
+        "UPDATE payments SET cash_receipt_status='ISSUED', cash_receipt_issued_at=%s WHERE id=%s",
         (now_kst().isoformat(timespec="seconds"), payment_id),
     )
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -3817,17 +3643,14 @@ def reject_renewal(renewal_id):
     lock_for_write(conn)
     r = get_owned(conn, "renewal_requests", renewal_id, g.studio["id"])
     if not r:
-        conn.close()
         return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
     if r["status"] != "REQUESTED":
-        conn.close()
         return error_response("이미 처리된 요청이에요. 화면을 새로 확인해 주세요.", 409)
     conn.execute(
-        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=?, decision_note=?, refund_status=?, depositor_name=? WHERE id=?",
+        "UPDATE renewal_requests SET status='REJECTED', confirmed_at=%s, decision_note=%s, refund_status=%s, depositor_name=%s WHERE id=%s",
         (now_kst().isoformat(timespec="seconds"), note, "NEEDED" if refund_needed else "NONE", r["depositor_name"] if refund_needed else "", renewal_id),
     )
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -3838,14 +3661,11 @@ def mark_renewal_refunded(renewal_id):
     lock_for_write(conn)
     r = get_owned(conn, "renewal_requests", renewal_id, g.studio["id"])
     if not r:
-        conn.close()
         return jsonify({"error": "처리할 재등록 요청을 찾을 수 없어요."}), 404
     if r["refund_status"] != "NEEDED":
-        conn.close()
         return error_response("환불이 필요한 요청이 아니에요.", 409)
-    conn.execute("UPDATE renewal_requests SET refund_status='DONE', depositor_name='' WHERE id=?", (renewal_id,))
+    conn.execute("UPDATE renewal_requests SET refund_status='DONE', depositor_name='' WHERE id=%s", (renewal_id,))
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -3853,22 +3673,22 @@ def mark_renewal_refunded(renewal_id):
 HISTORY_ITEMS_SQL = {
     "payments": """
         SELECT member_name, kind, product_title, amount, payment_method, paid_at, cash_receipt_status
-        FROM payments WHERE studio_id = ? AND substr(paid_at, 1, 7) = ? ORDER BY paid_at DESC, id DESC
+        FROM payments WHERE studio_id = %s AND substr(paid_at, 1, 7) = %s ORDER BY paid_at DESC, id DESC
     """,
     "trials": """
         SELECT t.id, t.name, t.target_date, c.start_time, c.title AS class_title, t.status, t.payment_status, t.price
         FROM trial_bookings t JOIN classes c ON c.id = t.class_id
-        WHERE t.studio_id = ? AND substr(t.target_date, 1, 7) = ? ORDER BY t.target_date DESC, c.start_time DESC, t.id DESC
+        WHERE t.studio_id = %s AND substr(t.target_date, 1, 7) = %s ORDER BY t.target_date DESC, c.start_time DESC, t.id DESC
     """,
     "cancellations": """
         SELECT m.name AS member_name, x.session_date, x.class_title, x.checked_at, x.count_restored, x.cancelled_at
         FROM attendance_cancellations x JOIN members m ON m.id = x.member_id
-        WHERE x.studio_id = ? AND substr(x.session_date, 1, 7) = ? ORDER BY x.cancelled_at DESC, x.id DESC
+        WHERE x.studio_id = %s AND substr(x.session_date, 1, 7) = %s ORDER BY x.cancelled_at DESC, x.id DESC
     """,
     "contacts": """
         SELECT m.name AS member_name, l.channel, l.reason, l.sent_at
         FROM contact_logs l JOIN members m ON m.id = l.member_id
-        WHERE m.studio_id = ? AND substr(l.sent_at, 1, 7) = ? ORDER BY l.sent_at DESC, l.id DESC
+        WHERE m.studio_id = %s AND substr(l.sent_at, 1, 7) = %s ORDER BY l.sent_at DESC, l.id DESC
     """,
 }
 
@@ -3885,7 +3705,6 @@ def history():
             return error_response("기록 종류는 attendance, payments, trials, contacts, cancellations 중에서 골라 주세요.", 400)
         conn = get_conn()
         items = [dict(r) for r in conn.execute(HISTORY_ITEMS_SQL[kind], (g.studio["id"], month))]
-        conn.close()
         return jsonify({"month": month, "kind": kind, "items": items})
     status_filter = request.args.get("status", "ALL")
     q = request.args.get("q", "").strip()
@@ -3897,24 +3716,23 @@ def history():
         FROM attendance_logs l
         JOIN members m ON m.id = l.member_id
         LEFT JOIN classes c ON c.id = l.class_id
-        WHERE l.studio_id = ? AND l.checked_at LIKE ?
+        WHERE l.studio_id = %s AND l.checked_at LIKE %s
     """
     params = [studio["id"], f"{month}%"]
     if status_filter != "ALL":
-        sql += " AND l.check_status = ?"
+        sql += " AND l.check_status = %s"
         params.append(status_filter)
     if q:
-        sql += " AND (m.name LIKE ? OR m.phone_last4 LIKE ?)"
+        sql += " AND (m.name ILIKE %s OR m.phone_last4 LIKE %s)"
         params.extend([f"%{q}%", f"%{q}%"])
     sql += " ORDER BY l.checked_at DESC"
 
     logs = [dict(r) for r in conn.execute(sql, params).fetchall()]
     all_month = conn.execute(
-        "SELECT check_status, COUNT(*) AS cnt FROM attendance_logs WHERE studio_id=? AND checked_at LIKE ? GROUP BY check_status",
+        "SELECT check_status, COUNT(*) AS cnt FROM attendance_logs WHERE studio_id=%s AND checked_at LIKE %s GROUP BY check_status",
         (studio["id"], f"{month}%"),
     ).fetchall()
     counts = {r["check_status"]: r["cnt"] for r in all_month}
-    conn.close()
     return jsonify({
         "month": month,
         "kpi": {
@@ -3950,17 +3768,16 @@ def attendance_roster():
         """
         SELECT l.id AS log_id, l.member_id, l.class_id, m.name, m.phone_last4, l.checked_at, l.check_status, l.count_deducted
         FROM attendance_logs l JOIN members m ON m.id = l.member_id
-        WHERE l.studio_id = ? AND COALESCE(l.session_date, substr(l.checked_at, 1, 10)) = ?
+        WHERE l.studio_id = %s AND COALESCE(l.session_date, substr(l.checked_at, 1, 10)) = %s
         ORDER BY l.checked_at, l.id
         """,
         (sid, day_iso),
     ).fetchall()]
     trials = conn.execute(
-        "SELECT class_id, name FROM trial_bookings WHERE studio_id = ? AND target_date = ? AND status = 'CONFIRMED' ORDER BY id",
+        "SELECT class_id, name FROM trial_bookings WHERE studio_id = %s AND target_date = %s AND status = 'CONFIRMED' ORDER BY id",
         (sid, day_iso),
     ).fetchall()
     classes = get_classes_on_date(conn, sid, day)
-    conn.close()
     open_ids = {c["id"] for c in classes}
     return jsonify({
         "date": day_iso,
@@ -3986,27 +3803,22 @@ def manual_attendance():
     classes = get_classes_on_date(conn, studio["id"], day) if day else []
     selected_class = next((c for c in classes if is_sql_int(data.get("class_id")) and c["id"] == data["class_id"]), None)
     if not selected_class:
-        conn.close()
         return error_response("최근 7일 안의 수업만 출석 처리할 수 있어요.", 400)
     lock_for_write(conn)
-    m = conn.execute("SELECT * FROM members WHERE id = ? AND studio_id = ?", (data.get("member_id") if is_sql_int(data.get("member_id")) else None, studio["id"])).fetchone()
+    m = conn.execute("SELECT * FROM members WHERE id = %s AND studio_id = %s", (data.get("member_id") if is_sql_int(data.get("member_id")) else None, studio["id"])).fetchone()
     if not m:
-        conn.close()
         return error_response("회원을 찾을 수 없어요.", 404)
-    p = conn.execute("SELECT * FROM passes WHERE member_id = ? ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
+    p = conn.execute("SELECT * FROM passes WHERE member_id = %s ORDER BY id DESC LIMIT 1", (m["id"],)).fetchone()
     ev = evaluate_member(conn, m, p, studio, day)
     if ev["state"] == "PENDING":
-        conn.close()
         return error_response("등록 승인 대기 중인 회원이에요. 먼저 등록을 승인해 주세요.", 409)
     if conn.execute(
-        "SELECT 1 FROM attendance_logs WHERE member_id = ? AND session_date = ? AND class_id = ?",
+        "SELECT 1 FROM attendance_logs WHERE member_id = %s AND session_date = %s AND class_id = %s",
         (m["id"], day.isoformat(), selected_class["id"]),
     ).fetchone():
-        conn.close()
         return error_response("이미 출석한 수업이에요.", 409)
     rec = record_attendance(conn, studio, m, p, ev, selected_class, day, now_kst().isoformat(timespec="seconds"), " (운영자 수동 출석)")
     conn.commit()
-    conn.close()
     return jsonify({"ok": True, "check_status": rec["check_status"], "log_id": rec["log_id"]})
 
 
@@ -4017,31 +3829,28 @@ def cancel_attendance(log_id):
     lock_for_write(conn)
     log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
     if not log:
-        conn.close()
         return error_response("출석 기록을 찾을 수 없어요.", 404)
     session_date = log["session_date"] or log["checked_at"][:10]
     if not parse_recent_date(session_date):
-        conn.close()
         return error_response("최근 7일 안의 출석만 취소할 수 있어요.", 400)
-    conn.execute("DELETE FROM attendance_logs WHERE id = ?", (log_id,))
+    conn.execute("DELETE FROM attendance_logs WHERE id = %s", (log_id,))
     restored = 0
     if log["count_deducted"] and log["pass_id"]:
         counted = conn.execute(
-            "SELECT used_count FROM passes WHERE id = ? AND (counted_after_log_id IS NULL OR counted_after_log_id < ?)",
+            "SELECT used_count FROM passes WHERE id = %s AND (counted_after_log_id IS NULL OR counted_after_log_id < %s)",
             (log["pass_id"], log_id),
         ).fetchone()
         if counted:
             restored = min(log["count_deducted"], counted["used_count"])
-            conn.execute("UPDATE passes SET used_count = used_count - ? WHERE id = ?", (restored, log["pass_id"]))
+            conn.execute("UPDATE passes SET used_count = used_count - %s WHERE id = %s", (restored, log["pass_id"]))
     conn.execute(
         """
         INSERT INTO attendance_cancellations (studio_id, member_id, class_id, class_title, session_date, checked_at, count_restored, cancelled_at)
-        VALUES (?, ?, ?, COALESCE((SELECT title FROM classes WHERE id = ?), ''), ?, ?, ?, ?)
+        VALUES (%s, %s, %s, COALESCE((SELECT title FROM classes WHERE id = %s), ''), %s, %s, %s, %s)
         """,
         (log["studio_id"], log["member_id"], log["class_id"], log["class_id"], session_date, log["checked_at"], restored, now_kst().isoformat(timespec="seconds")),
     )
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -4052,17 +3861,14 @@ def approve_makeup(log_id):
     lock_for_write(conn)
     log = get_owned(conn, "attendance_logs", log_id, g.studio["id"])
     if not log:
-        conn.close()
         return jsonify({"error": "출석 기록을 찾을 수 없어요."}), 404
     if log["check_status"] == "MAKEUP_APPROVED":
-        conn.close()
         return error_response("이미 보강 인정한 출석이에요.", 409)
     conn.execute(
-        "UPDATE attendance_logs SET check_status='MAKEUP_APPROVED', note=note || ' (보강 인정)' WHERE id=?",
+        "UPDATE attendance_logs SET check_status='MAKEUP_APPROVED', note=note || ' (보강 인정)' WHERE id=%s",
         (log_id,),
     )
     conn.commit()
-    conn.close()
     return jsonify({"ok": True})
 
 
@@ -4073,8 +3879,7 @@ def templates_endpoint():
     conn = get_conn()
     studio = g.studio
     if request.method == "GET":
-        rows = conn.execute("SELECT * FROM message_templates WHERE studio_id=? ORDER BY id ASC", (studio["id"],)).fetchall()
-        conn.close()
+        rows = conn.execute("SELECT * FROM message_templates WHERE studio_id=%s ORDER BY id ASC", (studio["id"],)).fetchall()
         return jsonify([dict(r) for r in rows])
 
     data = json_body()
@@ -4082,20 +3887,17 @@ def templates_endpoint():
     body = clean_text(data.get("body", ""), TEMPLATE_BODY_MAX, single_line=False)
     tone = data.get("tone", "soft")
     if not title or not body:
-        conn.close()
         return error_response(TEMPLATE_MESSAGE, 400)
     if tone not in TEMPLATE_TONES:
-        conn.close()
         return error_response("말투는 부드럽게 또는 담백하게 중에서 골라 주세요.", 400)
     code = f"CUSTOM_{secrets.token_hex(6)}"
     cur = conn.execute(
-        "INSERT INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin) VALUES (?, ?, ?, ?, ?, 1, 0)",
+        "INSERT INTO message_templates (studio_id, code, title, tone, body, is_custom, is_builtin) VALUES (%s, %s, %s, %s, %s, 1, 0) RETURNING id",
         (studio["id"], code, title, tone, body),
     )
-    tid = cur.lastrowid
+    tid = cur.fetchone()["id"]
     conn.commit()
-    created = dict(conn.execute("SELECT * FROM message_templates WHERE id=?", (tid,)).fetchone())
-    conn.close()
+    created = dict(conn.execute("SELECT * FROM message_templates WHERE id=%s", (tid,)).fetchone())
     return jsonify(created), 201
 
 
@@ -4105,34 +3907,29 @@ def template_detail(tpl_id):
     conn = get_conn()
     tp = get_owned(conn, "message_templates", tpl_id, g.studio["id"])
     if not tp:
-        conn.close()
         return jsonify({"error": "템플릿을 찾을 수 없어요."}), 404
 
     if request.method == "DELETE":
         if tp["is_builtin"]:
-            conn.close()
             return jsonify({"error": "기본 템플릿은 삭제 대신 내용 수정 또는 복원을 이용해 주세요."}), 400
-        conn.execute("DELETE FROM message_templates WHERE id=?", (tpl_id,))
+        conn.execute("DELETE FROM message_templates WHERE id=%s", (tpl_id,))
         conn.commit()
-        conn.close()
         return jsonify({"ok": True})
 
     data = json_body()
     new_title = clean_text(data["title"], TEMPLATE_TITLE_MAX) if "title" in data else tp["title"]
     new_body = clean_text(data["body"], TEMPLATE_BODY_MAX, single_line=False) if "body" in data else tp["body"]
     if not new_title or not new_body:
-        conn.close()
         return error_response(TEMPLATE_MESSAGE, 400)
     conn.execute(
-        "UPDATE message_templates SET title=?, body=?, is_custom=1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        "UPDATE message_templates SET title=%s, body=%s, is_custom=1, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
         (new_title, new_body, tpl_id),
     )
     if tp["code"] == "CARE_OVERDUE":
         col = "msg_plain" if tp["tone"] == "plain" else "msg_soft"
-        conn.execute(f"UPDATE studios SET {col}=? WHERE id=?", (new_body, tp["studio_id"]))
+        conn.execute(f"UPDATE studios SET {col}=%s WHERE id=%s", (new_body, tp["studio_id"]))
     conn.commit()
-    updated = dict(conn.execute("SELECT * FROM message_templates WHERE id=?", (tpl_id,)).fetchone())
-    conn.close()
+    updated = dict(conn.execute("SELECT * FROM message_templates WHERE id=%s", (tpl_id,)).fetchone())
     return jsonify(updated)
 
 
@@ -4142,22 +3939,19 @@ def reset_template(tpl_id):
     conn = get_conn()
     tp = get_owned(conn, "message_templates", tpl_id, g.studio["id"])
     if not tp:
-        conn.close()
         return jsonify({"error": "템플릿을 찾을 수 없어요."}), 404
     default_body = get_default_template_body(tp["code"], tp["tone"])
     if not default_body:
-        conn.close()
         return jsonify({"error": "사용자 추가 템플릿은 기본 문구가 없어요."}), 400
     conn.execute(
-        "UPDATE message_templates SET body=?, is_custom=0, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        "UPDATE message_templates SET body=%s, is_custom=0, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
         (default_body, tpl_id),
     )
     if tp["code"] == "CARE_OVERDUE":
         col = "msg_plain" if tp["tone"] == "plain" else "msg_soft"
-        conn.execute(f"UPDATE studios SET {col}=? WHERE id=?", (default_body, tp["studio_id"]))
+        conn.execute(f"UPDATE studios SET {col}=%s WHERE id=%s", (default_body, tp["studio_id"]))
     conn.commit()
-    updated = dict(conn.execute("SELECT * FROM message_templates WHERE id=?", (tpl_id,)).fetchone())
-    conn.close()
+    updated = dict(conn.execute("SELECT * FROM message_templates WHERE id=%s", (tpl_id,)).fetchone())
     return jsonify(updated)
 
 
@@ -4177,14 +3971,12 @@ def log_contact():
     if member_id:
         conn = get_conn()
         if not get_owned(conn, "members", member_id, g.studio["id"]):
-            conn.close()
             return jsonify({"error": "회원을 찾을 수 없어요."}), 404
         conn.execute(
-            "INSERT INTO contact_logs (member_id, channel, reason, sent_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO contact_logs (member_id, channel, reason, sent_at) VALUES (%s, %s, %s, %s)",
             (member_id, channel, reason, now_kst().isoformat(timespec="seconds")),
         )
         conn.commit()
-        conn.close()
     return jsonify({"ok": True})
 
 
@@ -4197,20 +3989,19 @@ def backup_json():
     payload = {
         "exported_at": now_kst().isoformat(timespec="seconds"),
         "studio": studio_dict(studio),
-        "classes": [dict(r) for r in conn.execute("SELECT * FROM classes WHERE studio_id=?", (sid,)).fetchall()],
-        "members": [dict(r) for r in conn.execute("SELECT * FROM members WHERE studio_id=?", (sid,)).fetchall()],
-        "passes": [dict(r) for r in conn.execute("SELECT p.* FROM passes p JOIN members m ON m.id=p.member_id WHERE m.studio_id=?", (sid,)).fetchall()],
-        "trial_bookings": [dict(r) for r in conn.execute("SELECT * FROM trial_bookings WHERE studio_id=?", (sid,)).fetchall()],
-        "renewal_requests": [dict(r) for r in conn.execute("SELECT * FROM renewal_requests WHERE studio_id=?", (sid,)).fetchall()],
-        "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=?", (sid,)).fetchall()],
-        "attendance_cancellations": [dict(r) for r in conn.execute("SELECT * FROM attendance_cancellations WHERE studio_id=?", (sid,)).fetchall()],
-        "closure_extensions": [dict(r) for r in conn.execute("SELECT * FROM closure_extensions WHERE studio_id=?", (sid,)).fetchall()],
-        "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=?", (sid,)).fetchall()],
-        "pass_products": [dict(r) for r in conn.execute("SELECT * FROM pass_products WHERE studio_id=?", (sid,)).fetchall()],
-        "payments": [dict(r) for r in conn.execute("SELECT * FROM payments WHERE studio_id=?", (sid,)).fetchall()],
-        "photo_count": conn.execute("SELECT COUNT(*) FROM studio_photos WHERE studio_id=?", (sid,)).fetchone()[0],
+        "classes": [dict(r) for r in conn.execute("SELECT * FROM classes WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "members": [dict(r) for r in conn.execute("SELECT * FROM members WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "passes": [dict(r) for r in conn.execute("SELECT p.* FROM passes p JOIN members m ON m.id=p.member_id WHERE m.studio_id=%s ORDER BY p.id", (sid,)).fetchall()],
+        "trial_bookings": [dict(r) for r in conn.execute("SELECT * FROM trial_bookings WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "renewal_requests": [dict(r) for r in conn.execute("SELECT * FROM renewal_requests WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "attendance_logs": [dict(r) for r in conn.execute("SELECT * FROM attendance_logs WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "attendance_cancellations": [dict(r) for r in conn.execute("SELECT * FROM attendance_cancellations WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "closure_extensions": [dict(r) for r in conn.execute("SELECT * FROM closure_extensions WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "message_templates": [dict(r) for r in conn.execute("SELECT * FROM message_templates WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "pass_products": [dict(r) for r in conn.execute("SELECT * FROM pass_products WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "payments": [dict(r) for r in conn.execute("SELECT * FROM payments WHERE studio_id=%s ORDER BY id", (sid,)).fetchall()],
+        "photo_count": conn.execute("SELECT COUNT(*) AS n FROM studio_photos WHERE studio_id=%s", (sid,)).fetchone()["n"],
     }
-    conn.close()
     return jsonify(payload)
 
 

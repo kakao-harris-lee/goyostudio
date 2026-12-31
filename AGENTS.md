@@ -23,26 +23,27 @@
 - **v4.2 (태블릿·단계별 입력):** 태블릿(768px+) 강사 화면 왼쪽 메뉴·2열 카드, 강사 입력(스튜디오 만들기·설정·수업 개설·회원 추가)을 한 화면 한 질문 위자드로 전환
 - **v4.3 (스튜디오·강사 소개):** 로그인 없이 보는 소개 페이지(`?mode=about`, 소개글·사진·링크·주간 시간표·위치 안내), 강사 설정 탭에서 글·링크·사진 관리
 - **v5 (출시 준비):** `goyostudio.kr` 배포(HTTPS로 넘김, 주소는 `goyostudio.kr/<스튜디오 코드>/`), SQLite 유지, 서비스는 docker compose로 띄움(`compose.yaml`), 강사 로그인을 이메일+비밀번호로 전환(개설 때 이메일 필수, 스튜디오 코드는 주소용), 작업 범위와 순서는 `docs/04_launch_readiness.md`
+- **v5.2 (DB 전환):** SQLite를 Supabase Postgres로 바꿈(SQLite는 MVP용이었음). 백업·복원은 Supabase 기능을 쓰고, 직접 만든 백업·복원·마이그레이션 코드는 지움. 사진을 Supabase Storage로 옮기는 일과 배포 구성 정리가 이어짐
 - **v5.1 (프런트엔드 이전, v5와 함께 진행):** 로고·색·글꼴을 정하고 옛 `frontend/`를 React + Astryx 앱(`web/`)으로 옮김, 모든 화면을 옮긴 뒤 한 번에 전환하고 `frontend/`는 삭제, 작업 범위와 순서는 `docs/05_frontend_astryx.md`
 
 ## 3. 기술 스택 및 규칙 (Python 웹앱)
-- **Backend:** Flask 3.x + SQLite3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
+- **Backend:** Flask 3.x + psycopg 3 (`backend/app.py`, `backend/database.py`, `backend/seed.py`)
 - **Frontend:** `web/` — Vite + React 19 + TypeScript + Astryx 0.7.36(`goyo` 테마). Flask가 빌드 결과(`web/dist`)를 내준다. 옛 `frontend/`(Vanilla HTML/CSS/JS)는 v5.1 전환에서 지웠고, "빌드 도구 없이 정적 서빙"은 MVP 단계의 규칙이었다. 주소(`/<코드>/<화면>?tab=…`, 옛 `?mode=…&studio=…`도 읽음), 저장 키, API 호출 방식은 `docs/05_frontend_astryx.md` 3장대로 지킨다.
-- **DB:** `db/schema_sqlite.sql` (16개 테이블) + `db/migrations/`(번호 붙은 마이그레이션, `PRAGMA user_version`)
-- **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`?`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
-- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나 + DB 볼륨). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 백업·정리(`jobs`)를 함께 띄운다. 80·443을 이미 다른 웹 서버가 쓰는 서버에서는 `--profile jobs`로 앱과 매일 작업만 띄우고 그 서버의 Apache가 넘긴다(서버에서 빌드하지 않고 만든 이미지를 보낸다. `ops/apache/goyostudio.kr.conf`, 절차는 `README.md`의 배포). 로컬 개발은 `python app.py` 그대로.
-- **스키마 변경:** `db/schema_sqlite.sql`을 고치고 다음 번호의 `db/migrations/NNNN_이름.sql`을 함께 더한다(한쪽만 고치면 스모크가 실패한다). 이미 있는 마이그레이션 파일은 고치지 않는다. 절차는 `README.md`.
+- **DB:** Supabase Postgres. 스키마는 `supabase/migrations/`(16개 테이블), 로컬은 `supabase start`가 띄우는 DB(`127.0.0.1:54322`), 배포는 `GOYO_DATABASE_URL`(Session pooler 주소). 앱 서버만 DB에 접속하고 브라우저는 Supabase에 직접 붙지 않는다. 날짜·시각은 ISO 문자열 `TEXT`, 참·거짓은 0/1 정수로 둔다
+- **보안/입력 검증:** SQL은 반드시 파라미터 바인딩(`%s`)만 사용. 사용자 입력은 API 단에서 필수값·타입 검증 후 명확한 한국어 오류 메시지 반환. `web/`은 JSX가 이스케이프하므로 `dangerouslySetInnerHTML`을 쓰지 않는다.
+- **실행 구조:** docker compose(`compose.yaml`의 `app` 서비스, gunicorn worker 하나. DB는 컨테이너 밖의 Supabase). 요청 제한이 프로세스 메모리에 있으므로 worker나 `app` 서비스 수를 늘리지 않는다. 배포는 `deploy` 프로필(`docker compose --profile deploy up -d --build`)로 HTTPS 프록시(`proxy`, `Caddyfile`)와 매일 정리(`jobs`)를 함께 띄운다. 80·443을 이미 다른 웹 서버가 쓰는 서버에서는 `--profile jobs`로 앱과 매일 작업만 띄우고 그 서버의 Apache가 넘긴다(서버에서 빌드하지 않고 만든 이미지를 보낸다. `ops/apache/goyostudio.kr.conf`, 절차는 `README.md`의 배포). 로컬 개발은 `supabase start` 뒤에 `python app.py`.
+- **스키마 변경:** `supabase migration new <이름>`으로 `supabase/migrations/`에 새 파일을 더한다. 이미 있는 마이그레이션 파일은 고치지 않는다. 새 테이블에는 RLS를 켠다. 절차는 `README.md`.
 
 ## 4. Slop 회피 규칙 (필수)
 - 요청되지 않은 추상화 레이어, 팩토리 패턴, 빈 인터페이스, 과도한 주석, 미사용 유틸 함수를 만들지 않는다.
 - 기존 파일의 동작하는 코드를 임의로 리팩터링하거나 포맷을 갈아엎지 않는다.
-- 새 의존성 추가 전 Python 표준 라이브러리(`sqlite3`, `datetime`, `calendar`, `os`)로 해결 가능한지 먼저 확인한다.
+- 새 의존성 추가 전 Python 표준 라이브러리(`datetime`, `calendar`, `os`)로 해결 가능한지 먼저 확인한다.
 - `web/`의 UI는 Astryx 부품과 `goyo` 테마 토큰만 쓴다. 색·간격·모서리를 화면에서 덮어쓰지 않고 테마(`web/src/themes/goyo/`)에서 바꾼다. 라우터·상태 관리·폼·아이콘 패키지는 필요가 확인된 뒤에만 넣는다.
 
 ## 5. 테스트 정책 (중복·불필요 테스트 금지)
 - 단순 getter/setter, 정적 HTML 렌더링, 프레임워크 기본 동작을 검증하는 중복 단위 테스트를 작성하지 않는다.
 - 검증은 **핵심 상태 전이**에만 집중한다:
-  1. Python 문법 검증: `python -m py_compile backend/app.py backend/database.py backend/seed.py` 및 통합 스모크 `cd backend && python smoke.py`
+  1. Python 문법 검증: `python -m py_compile backend/app.py backend/database.py backend/seed.py` 및 통합 스모크 `cd backend && python smoke.py`(로컬 DB가 떠 있어야 한다. 그 서버에 임시 데이터베이스를 만들어 쓰고 지운다)
   2. 통합 스모크 체크: `register → activate → schedule/classes → slot checkin(새벽+저녁 차감, 전후 재스캔 방지, 연강 선택, 주간 한도 초과) → trial(신청→입금보고→수락/거절→본등록 전환) → renewal(요청→승인+10만원 배지) → templates(수정/복원)`
   3. `web/`을 건드렸으면: `cd web && npm run build && npx astryx doctor --built .` (테마 빌드, 타입 검사, 번들, 소스의 Astryx 사용 점검). 프런트 단위 테스트 틀은 들이지 않는다.
 - 같은 시나리오를 여러 테스트 파일에 중복 작성하지 않는다.
@@ -52,8 +53,10 @@
 # 프런트 빌드 (web/dist가 있어야 python app.py가 화면을 내준다. Node 22)
 cd web && npm ci
 npm run build && npx astryx doctor --built .
+# 로컬 DB (Docker와 Supabase CLI 필요)
+cd .. && supabase start
 # 서버
-cd ../backend
+cd backend
 pip install -r requirements.txt
 python app.py
 # 문법 검증
@@ -61,7 +64,7 @@ python -m py_compile app.py database.py seed.py
 # 프런트를 고치는 동안: dev 서버가 /api를 python app.py로 넘긴다
 cd ../web && npm run dev
 # 컨테이너로 띄우기 (저장소 루트에서, 이미지 빌드가 web/도 빌드한다)
-docker compose up -d --build
+GOYO_DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres docker compose up -d --build
 ```
 
 ## 7. Kimi 개발 위임 및 품질 통제 프로토콜

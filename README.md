@@ -9,7 +9,7 @@ goyo-studio-mvp-v4/
 ├── AGENTS.md                  # 목표, 로드맵, Python 컨벤션, Slop 회피·테스트 원칙
 ├── README.md                  # 실행 가이드, 샘플 테스트 시나리오, API 요약
 ├── Dockerfile                 # 앱 이미지(프런트 빌드 단계 + gunicorn, worker 1개 + 스레드)
-├── compose.yaml               # `docker compose up` 구성(앱 1개, DB 볼륨), `deploy` 프로필은 프록시·매일 작업 추가
+├── compose.yaml               # `docker compose up` 구성(앱 1개), `deploy` 프로필은 프록시·매일 작업 추가
 ├── Caddyfile                  # 배포용 HTTPS 프록시 설정
 ├── .dockerignore              # 이미지 빌드에서 뺄 파일
 ├── .env.example               # compose 환경 변수 예시
@@ -17,13 +17,13 @@ goyo-studio-mvp-v4/
 │   ├── 01_plan_and_goals.md   # 최종 MVP 목표 및 기획안 (배경·전략·범위·KPI)
 │   ├── 02_prd_and_flows.md    # 최종 기능 명세서(PRD), 슬롯 출석·송금·체험 판정 로직
 │   └── 03_screen_wireframes.md# 모바일 웹(420px) 전체 화면 구성 및 동선
-├── db/
-│   ├── schema_sqlite.sql      # 새 DB 전용 SQLite 스키마, 항상 최신 모양 (16개 테이블)
-│   └── migrations/            # 기존 DB를 올리는 번호 붙은 SQL(`NNNN_이름.sql`, 0001은 동결)
+├── supabase/
+│   ├── config.jsonc           # 로컬 Supabase 설정(`supabase start`)
+│   └── migrations/            # Postgres 스키마(16개 테이블). 바꿀 때는 새 파일을 더함
 ├── backend/
-│   ├── requirements.txt       # Flask, gunicorn, Authlib, requests
-│   ├── smoke.py               # 통합 스모크(임시 DB 사용, `python smoke.py`)
-│   ├── database.py            # SQLite 연결, 초기화, 마이그레이션
+│   ├── requirements.txt       # Flask, gunicorn, Authlib, requests, psycopg
+│   ├── smoke.py               # 통합 스모크(로컬 Postgres에 임시 데이터베이스를 만들어 사용, `python smoke.py`)
+│   ├── database.py            # Postgres(Supabase) 연결
 │   ├── seed.py                # 샘플 스튜디오·시간표·회원·체험·재등록·템플릿 시드
 │   └── app.py                 # Flask REST API + 빌드된 프런트(`web/dist`) 서빙
 └── web/                       # 프런트: Vite + React 19 + TypeScript + Astryx (`goyo` 테마)
@@ -39,30 +39,36 @@ goyo-studio-mvp-v4/
 
 ## 빠른 실행 방법 (로컬 개발)
 
-서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다. 백엔드는 Python 3.11 이상이 필요합니다(마이그레이션이 쓰는 `set_authorizer(None)`).
+데이터는 Supabase의 Postgres에 둡니다. 로컬에서는 Supabase CLI가 Docker로 띄우는 DB를 씁니다. Docker를 켜 두고 CLI를 한 번 설치합니다(`brew install supabase/tap/supabase`).
+
+서버는 빌드된 프런트(`web/dist`)를 내줍니다. 처음 받은 저장소에서는 프런트를 먼저 빌드합니다(Node 22). 빌드하지 않으면 `/`가 "화면이 아직 빌드되지 않았어요"라고 답합니다. 백엔드는 Python 3.11 이상이 필요합니다.
 
 ```bash
+supabase start                      # 로컬 DB(127.0.0.1:54322)를 띄우고 supabase/migrations의 스키마를 올림
 cd web && npm ci && npm run build
 cd ../backend
 pip install -r requirements.txt
 python app.py                       # http://localhost:8000/
 ```
 
+- `GOYO_DATABASE_URL`이 없으면 위의 로컬 DB에 붙습니다. 처음 뜰 때 데모 스튜디오(`goyo-jeju`)를 만듭니다.
+- 로컬 DB를 비우고 스키마를 다시 올리려면 `supabase db reset`, 끄려면 `supabase stop`을 씁니다. 표는 http://127.0.0.1:54323 에서 볼 수 있습니다.
+
 프런트를 고치는 동안에는 `python app.py`를 띄워 둔 채 `cd web && npm run dev`를 씁니다. dev 서버가 `/api`를 8000 포트로 넘깁니다.
 
 ### Docker Compose로 실행
 
 ```bash
-docker compose up -d --build        # http://localhost:8000/
+supabase start
+GOYO_DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:54322/postgres docker compose up -d --build   # http://localhost:8000/
 docker compose exec app python manage.py list
-docker compose down                 # DB 볼륨은 남음
+docker compose down
 ```
 - 이미지 빌드가 프런트(`web/`)도 함께 빌드합니다. Node를 따로 설치하지 않아도 되고, 최종 이미지에는 빌드 결과(`web/dist`)만 들어갑니다.
 - 환경 변수를 바꾸려면 `.env.example`을 `.env`로 복사해 채웁니다. `.env`가 없어도 개발 모드로 뜹니다.
 - 포트는 기본으로 이 컴퓨터(`127.0.0.1:8000`)에만 열립니다. 바꾸려면 `GOYO_PUBLISH`를 씁니다. 이 포트는 밖에 열지 마세요. 비밀번호와 로그인 쿠키, 회원 정보가 암호화 없이 오가고, 프록시를 거치지 않은 요청은 접속 IP를 꾸밀 수 있습니다. 밖에 여는 방법은 아래 「배포」입니다.
-- DB는 named volume `data`(실제 이름은 `<프로젝트 이름>_data`)의 `/data/goyo.db`에 있습니다.
-- 스키마가 바뀐 이미지를 띄우면 시작할 때 자동으로 마이그레이션합니다(「스키마를 바꿀 때」). `docker compose down -v`는 볼륨을 지워 **DB와 볼륨 안의 백업이 모두 사라집니다.**
-- HTTPS 프록시와 매일 백업·정리는 `deploy` 프로필에만 있습니다.
+- 컨테이너는 DB를 품지 않습니다. `GOYO_DATABASE_URL`로 준 Postgres에 붙고, 내 컴퓨터의 `supabase start`에 붙일 때는 호스트 이름을 `host.docker.internal`로 씁니다.
+- HTTPS 프록시와 매일 정리는 `deploy` 프로필에만 있습니다.
 
 ### 환경 변수
 | 변수 | 설명 |
@@ -70,7 +76,8 @@ docker compose down                 # DB 볼륨은 남음
 | `GOYO_SECRET_KEY` | 로그인 세션 서명 키. 없으면 임시 키로 뜨고(재시작 시 로그인 풀림) 경고를 출력합니다. |
 | `GOYO_ENV=production` | compose에서는 `GOYO_DOMAIN`이 있으면 비워도 적용됩니다. 세션 쿠키에 `Secure`를 붙이고, `GOYO_SECRET_KEY`나 `https://`로 시작하는 `GOYO_BASE_URL`이 없으면 기동을 거부합니다. HTTPS 배포용. |
 | `GOYO_INSECURE_HTTP=1` | 인증서를 받기 전에만 씁니다. `GOYO_ENV=production`에서 `GOYO_BASE_URL`이 `http://`여도 뜨게 하고, 그때는 쿠키에 `Secure`를 붙이지 않습니다(비밀번호와 로그인 쿠키가 암호화 없이 오갑니다). 기동할 때 경고를 출력하고, 소셜 로그인 키가 함께 있으면 기동을 거부합니다. 대표 주소가 `https://`면 아무 효과가 없습니다. 운영 모드 밖에서 켜거나 `GOYO_DOMAIN`과 함께 `http://` 대표 주소를 넣으면 기동을 거부합니다. 인증서를 붙이면 지웁니다. |
-| `GOYO_DB_PATH` | SQLite DB 파일 경로. 없으면 `backend/goyo.db`, 컨테이너에서는 `/data/goyo.db`. |
+| `GOYO_DATABASE_URL` | Postgres 연결 주소. 없으면 `supabase start`의 로컬 DB(`postgresql://postgres:postgres@127.0.0.1:54322/postgres`). 배포에서는 Supabase 대시보드 Connect 화면의 Session pooler 주소(포트 5432)를 넣습니다. 비밀번호가 들어 있으니 저장소에 올리지 않습니다. |
+| `GOYO_DATA_DIR` | 매일 작업(`jobs`)이 성공 시각을 남기는 폴더. 없으면 `backend/`, 컨테이너에서는 `/data`. |
 | `GOYO_PUBLISH` | compose 전용. 호스트에 여는 주소:포트(기본 `127.0.0.1:8000`). |
 | `GOYO_DOMAIN` | compose `deploy` 전용. 프록시가 인증서를 받는 도메인(호스트 이름만). `app`에도 넘기며, 값이 있는데 `GOYO_ENV=production`이 아니면 앱이 기동을 거부합니다. |
 | `GOYO_PROXY_HOPS` | 앱이 `X-Forwarded-For`를 믿는 앞단 프록시 수(0~2, 그 밖의 값은 기동 거부). 비우면 직접 실행할 때는 0, compose에서는 `GOYO_DOMAIN`이 있을 때 1, 없을 때 0입니다. 1 이상은 `GOYO_ENV=production`이어야 뜹니다. `deploy` 구성은 프록시가 하나라 2를 쓰지 않습니다. |
@@ -234,32 +241,12 @@ Docker Engine 28 이상을 권장합니다. 그 전 버전은 `127.0.0.1`에 연
 - 데모 스튜디오(`goyo-jeju`): 로그인 없이 누구나 체험. 소개 화면에도 `noindex`가 붙습니다. 매일 처음 요청할 때 샘플 데이터로 다시 채워지므로 실제 개인정보를 넣지 마세요.
 
 ### 스키마를 바꿀 때
-1. `db/schema_sqlite.sql`(새 DB가 쓰는 최신 모양)을 고칩니다.
-2. 같은 변경을 다음 번호의 `db/migrations/NNNN_이름.sql`로 더합니다. 번호는 `0001`부터 빠짐없이 이어져야 하고(어긋나면 시작 거부), 가장 큰 번호가 현재 버전(`PRAGMA user_version`)입니다. 이미 있는 마이그레이션 파일은 고치지 않습니다.
-3. 새 파일의 SHA-256을 `backend/smoke.py`의 `MIGRATION_HASHES`에 더합니다(`shasum -a 256 db/migrations/NNNN_이름.sql`). 목록에 없는 파일이나 내용이 바뀐 옛 파일이 있으면 스모크가 실패합니다.
-4. `cd backend && python smoke.py`가 두 경로로 만든 DB의 모양이 같은지 확인합니다. 테이블·인덱스·트리거·뷰의 SQL과 열 순서를 비교하므로, `ALTER TABLE ... ADD COLUMN`으로 더한 열은 `schema_sqlite.sql`에서도 그 테이블의 마지막 열로 적습니다.
+1. `supabase migration new <이름>`으로 `supabase/migrations/`에 새 파일을 만들고 변경 SQL(`ALTER TABLE ...` 등)을 적습니다. 이미 있는 파일은 고치지 않습니다.
+2. `supabase db reset`으로 로컬 DB에 처음부터 다시 올려 보고, `cd backend && python smoke.py`를 돌립니다. 스모크는 이 폴더의 파일을 이름 순서로 모두 적용한 임시 데이터베이스에서 돕니다.
+3. 배포된 DB에는 `supabase db push`가 아직 적용하지 않은 파일만 올립니다.
 
-- 마이그레이션 파일에 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`·`SAVEPOINT`·`RELEASE`·`ROLLBACK TO`나 `PRAGMA user_version = ...`을 쓰면 거부하고 전부 되돌립니다(`CREATE TRIGGER ... BEGIN ... END`는 됩니다). 파일은 `;`로 끝나야 하고(뒤에 주석은 됩니다), 닫히지 않은 주석이 있거나 빈 파일이면 실행하지 않습니다. 파일 하나를 한 트랜잭션으로 실행하고, `foreign_keys`를 끈 채 적용한 뒤 `PRAGMA foreign_key_check`가 비어 있어야 커밋합니다.
-- SQLite의 `ALTER TABLE`로 안 되는 변경(제약·타입 변경 등)은 테이블을 다시 만듭니다.
-  1. 그 테이블에 딸린 인덱스·트리거와, 그 테이블을 읽는 뷰의 정의를 적어 둡니다. 뷰는 먼저 `DROP VIEW` 합니다.
-  2. 새 정의로 `<테이블>_new`를 만들고 `INSERT INTO <테이블>_new (...) SELECT ... FROM <테이블>`로 옮깁니다.
-  3. `AUTOINCREMENT` 테이블은 지운 행의 번호가 다시 쓰이지 않게 `DROP` 전에 `sqlite_sequence` 값을 옮깁니다(`t`를 테이블 이름으로 바꿉니다).
-     ```sql
-     INSERT INTO sqlite_sequence(name,seq) SELECT 't_new',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='t_new');
-     UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='t') WHERE name='t_new';
-     ```
-  4. `DROP TABLE <테이블>` → `ALTER TABLE <테이블>_new RENAME TO <테이블>`
-  5. 인덱스·트리거·뷰를 다시 만듭니다.
-- 서버는 시작할 때 옛 버전 DB를 발견하면 `<DB 경로>.pre-migration-v<N>.<YYYYmmdd-HHMMSS>`(한국 시각)에 백업한 뒤 차례로 적용합니다. `N`은 올리기 직전 버전이고, 한 번의 시작에서 뜨는 사본은 그 시작 직전 버전 하나입니다. 올릴 때마다 새로 뜨되, 같은 `N`의 가장 최근 사본과 내용이 같으면 새로 뜨지 않고 그 사본을 씁니다(실패해 재시작이 반복돼도 늘지 않습니다). 실패한 번호의 변경은 자동으로 되돌리고, 번호와 백업 경로를 알리며 시작을 멈춥니다. 그 앞 번호까지는 적용된 채 남습니다.
-- 적용 전 백업에는 개인정보·비밀번호 해시·신고 사유가 들어 있고 `purge`·`delete-studio`가 지우지 않습니다. 자동으로 지우지 않으므로 새 버전이 정상인 것을 확인하면 지웁니다.
-- DB 버전이 코드보다 높으면(옛 코드로 되돌린 경우) 시작하지 않습니다. 번호 붙은 마이그레이션을 넣기 전에 만든 DB도 열 수 없으니 `backend/goyo.db`를 지우고 다시 시작합니다.
-
-이미지를 옛 버전으로 되돌릴 때는 적용 전 백업(`/data/goyo.db.pre-migration-v<N>.<시각>`, `N`은 올리기 직전 버전. `/data/backups` 안이 아닙니다) 가운데 **`N`이 되돌아갈 이미지의 버전 이하인 사본 중 가장 최근 것**을 **옛 이미지로** 복원합니다. 이미지의 버전은 그 커밋의 `db/migrations`에서 가장 큰 번호입니다. 여러 단계를 올리다 중간에서 실패하면(예: 0002 성공, 0003 실패) 재시작 때 중간 버전(`v2`)의 사본이 더 생깁니다. 되돌아갈 이미지보다 높은 버전의 사본은 옛 이미지가 「파일 버전(…)은 이 코드(…)로 복원할 수 없어요」로 거절합니다. 옛 이미지는 필요하면 자기 버전까지 올립니다. 새 코드로 복원하면 곧바로 다시 올라갑니다. 적용 전 백업을 뜬 뒤에 쌓인 데이터는 사라지고, 그 뒤에 지운 것(삭제한 회원·스튜디오, 정리한 기록, 끊은 소셜 연결)과 바꾸기 전 비밀번호는 되살아납니다. 복원한 뒤 `manage.py purge`를 실행하고 그 사이의 삭제와 비밀번호 재설정을 다시 합니다. 버전 2 이미지로 되돌리면 0003이 더한 동의 기록도 사라지고, 옛 `purge`는 되살아난 1년 지난 체험 신청을 지우지 않습니다.
-
-1. `docker compose stop app`
-2. 이미지를 옛 버전으로 바꿉니다(옛 커밋을 받아 `docker compose build app`).
-3. `docker compose run --rm app python manage.py restore /data/goyo.db.pre-migration-v<N>.<시각> --yes` (파일 이름은 `docker compose run --rm app ls /data`로 확인합니다)
-4. `docker compose start app`이 아니라 `docker compose up -d app`으로 띄웁니다(새 이미지의 컨테이너가 남아 있으면 `start`는 그것을 다시 켭니다).
+- 새 테이블에는 `ENABLE ROW LEVEL SECURITY`를 붙입니다. 앱 서버만 DB에 접속하고, 정책이 없어 Supabase의 공개 키로는 행을 읽거나 쓸 수 없습니다.
+- 날짜와 시각은 ISO 문자열 `TEXT`, 참·거짓은 0/1 `BIGINT`로 둡니다. 앱이 그 형식으로 넣고 비교합니다.
 
 지금까지의 스키마·동작 변경 내역입니다.
 
@@ -307,40 +294,20 @@ python manage.py resolve-reports <코드>  # 실행 시점의 그 스튜디오 �
 python manage.py purge-reports           # 처리 90일 또는 접수 1년이 지난 신고를 지우고 건수를 출력(매일 실행용)
 python manage.py purge                   # 매일 정리: 1년 지난 결제·출석 취소 이력 삭제, 90일 방치된 입금자명 비움, 기한 지난 신고 삭제, 체험일부터 1년 지난 체험 신청 삭제(되돌릴 수 없음). 건수만 출력
 python manage.py delete-studio <코드> [--yes]  # 스튜디오와 그 데이터 전부 삭제. --yes 없이는 지울 건수만 표시. 되돌릴 수 없음, 데모는 거절
-python manage.py backup <폴더> [--keep N]  # <폴더>/goyo-YYYYmmdd-HHMMSS.db(한국 시각)를 만들고 최근 N개(기본 14)만 남김
-python manage.py restore <파일> [--yes]    # 백업 파일로 DB를 덮어씀. 서버를 멈춘 뒤 실행. --yes 없이는 덮어쓸 대상만 표시
-python manage.py daily [--check]         # 켜 둔 채 매일 backup·purge(compose의 jobs 서비스), --check는 최근 성공 확인
+python manage.py daily [--check]         # 켜 둔 채 매일 purge(compose의 jobs 서비스), --check는 최근 성공 확인
 ```
 없는 코드는 오류 메시지와 종료 코드 1이고, 데모 스튜디오는 `suspend`·`reset-password`를 거절합니다. 임시 비밀번호는 안전한 경로로 강사에게 전하고 설정 탭에서 바꾸게 안내하세요.
 
 ### 백업·복원
-- `deploy` 프로필의 `jobs`가 매일 `/data/backups`에 백업합니다(「배포」). 그 밖의 실행 방식에서는 직접 걸어야 합니다.
-- DB는 WAL 모드라 DB 파일 옆에 `-wal`·`-shm` 파일이 생깁니다. DB 파일 하나만 복사하면 최근 내용이 빠질 수 있으니 `backup` 명령을 씁니다. 서버를 켠 채 실행할 수 있습니다.
-- `backup`은 사본을 `PRAGMA integrity_check`로 확인하고(실패하면 지우고 종료 코드 1) 권한 0600으로 남깁니다. DB 파일이 없거나 고요 스튜디오 DB가 아니면 아무것도 만들지 않고 종료 코드 1입니다.
-- `restore`는 파일이 온전한 고요 스튜디오 DB이고 버전이 1 이상 현재 버전 이하인지 확인한 뒤, 지금 DB를 `<DB 경로>.before-restore`에 남기고(다음 복원 때 덮어씀) 덮어씁니다. 복원이 정상인 것을 확인하면 이 사본을 지웁니다(늦어도 14일 안). 다른 프로세스가 DB를 쓰는 중이면 덮어쓰지 않습니다. 옛 버전 파일은 이어서 마이그레이션하고, 그 마이그레이션이 실패하면 DB를 복원 전으로 되돌리고 이번 시도에서 생긴 `.pre-migration` 사본을 지웁니다.
+- 백업과 복원은 Supabase가 맡습니다. Pro 요금제는 매일 백업을 7일 동안 보관하고, 대시보드의 Database → Backups에서 복원합니다. 무료 요금제에는 자동 백업이 없습니다.
 - 복원하면 백업 뒤에 지운 기록, 삭제한 스튜디오, 바꾸기 전의 비밀번호가 되살아납니다. 복원한 뒤 `python manage.py purge`를 실행하고, 그 사이에 한 삭제와 비밀번호 재설정을 다시 합니다.
-- WAL 모드는 네트워크 파일시스템에서 쓸 수 없으므로 DB는 로컬 디스크(볼륨)에 둡니다.
-- `purge`·`delete-studio`가 「지웠지만 WAL 파일을 비우지 못했어요」를 내고 종료 코드 1로 끝나면 삭제는 반영됐지만 지운 값이 `-wal` 파일에 남아 있습니다. 서버가 한가할 때 `python manage.py purge`를 다시 실행합니다(삭제한 스튜디오는 `delete-studio`를 다시 실행해도 WAL을 비우지 않습니다).
-- 지금 DB가 손상돼 `restore`가 실패하면 서버를 멈추고 `goyo.db`·`goyo.db-wal`·`goyo.db-shm`을 다른 곳으로 옮긴 뒤 다시 실행합니다.
-- 백업 파일과 `.before-restore`·`.pre-migration-v<N>.<시각>` 사본에는 회원 정보뿐 아니라 비밀번호 해시, 신고 사유, 연결된 소셜 계정의 고유 ID가 그대로 들어 있습니다. 삭제한 스튜디오·정리한 기록도 그 전의 사본에는 남습니다. 개인정보 처리방침이 이 사본들과 서버 밖으로 옮긴 백업 사본을 14일 안에 지운다고 약속하므로, 확인을 마친 사본은 바로 지우고 밖으로 옮긴 사본도 14일이 지나면 지웁니다.
-- `--keep`은 그 폴더의 `goyo-YYYYmmdd-HHMMSS.db` 파일만 지웁니다. 다른 곳으로 옮긴 사본, 그리고 백업이나 마이그레이션 도중 강제 종료되면 DB나 백업 폴더 옆에 남을 수 있는 `*.tmp*`(옆의 `-journal`·`-wal`·`-shm` 포함)는 운영자가 확인 뒤 지워야 합니다. 저장소 폴더 안에는 두지 않습니다.
-
-Docker Compose에서는 다음과 같이 합니다.
-```bash
-docker compose exec app python manage.py backup /data/backups
-docker compose cp app:/data/backups ~/goyo-backups    # 볼륨 밖, 저장소 밖에도 보관
-
-docker compose stop app
-docker compose run --rm app python manage.py restore /data/backups/goyo-YYYYmmdd-HHMMSS.db --yes
-docker compose start app
-```
-밖에 둔 파일을 다시 넣어 복원할 때는 `docker compose cp <파일> app:/data/backups/` 뒤에 `docker compose exec -u root app chown goyo /data/backups/<파일 이름>`을 실행하고 서버를 멈춥니다.
+- 지운 개인정보도 Supabase의 백업에는 보관 기간 동안 남습니다.
 
 ### 스모크 검증
 ```bash
 cd backend && python smoke.py
 ```
-임시 DB를 쓰므로 `goyo.db`는 건드리지 않습니다. 항목별 PASS/FAIL을 출력하고 실패가 있으면 종료 코드 1을 반환합니다.
+`supabase start`로 띄운 로컬 DB가 있어야 합니다. 그 서버에 임시 데이터베이스(`goyo_smoke_<번호>`)를 만들어 쓰고 끝나면 지우므로 개발 중인 데이터는 건드리지 않습니다. 로컬이 아닌 주소에서는 돌지 않습니다. 항목별 PASS/FAIL을 출력하고 실패가 있으면 종료 코드 1을 반환합니다.
 
 `main`에 올라가는 커밋과 모든 PR에서 GitHub Actions(`.github/workflows/ci.yml`)가 Python 문법 검증과 이 스모크, 그리고 `web/`의 빌드(테마 빌드, 타입 검사, 번들)와 `astryx doctor` 점검을 돌립니다. 또 Docker 이미지를 빌드해 컨테이너가 새 프런트를 내주는지 확인합니다.
 
