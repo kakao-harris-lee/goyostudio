@@ -269,7 +269,7 @@ REMAINING_RANGE_MESSAGE = "잔여 횟수는 0회 이상 총 횟수 이하의 숫
 CLASS_NUMBER_MESSAGE = "수업 시간/정원/체험비는 숫자로 입력해 주세요."
 EXPIRED_TRIAL_MESSAGE = "입금 확인 요청이 없어 자동 취소된 신청이에요."
 DORMANT_AFTER_DAYS = 30
-CLOSURE_EXTEND_PAST_DAYS = 30
+CLOSURE_EXTEND_PAST_DAYS = 7
 CLOSURE_NOTICE_DAYS = 7
 TRIAL_KEEP_DAYS = 14
 TRIAL_NOTE_MAX = 50
@@ -1850,7 +1850,8 @@ def closure_date(value):
 def closure_plan(conn, studio_id, day):
     classes = get_classes_on_date(conn, studio_id, day, ignore_studio_closed=True)
     today = today_kst()
-    # 원래 수업이 없는 날이나 오래 지난 날을 넣어 만료일만 늘어나는 일을 막는다
+    # 원래 수업이 없는 날을 넣어 만료일만 늘어나는 일을 막는다. 지난 날은 그날 홀딩 중이었는지, 만료 뒤 다시 등록했는지
+    # 기록이 없어 가릴 수 없으므로 며칠 안으로만 받고, 화면이 대상 이름을 보여 준다
     if not classes or day < today - timedelta(days=CLOSURE_EXTEND_PAST_DAYS):
         return classes, []
     day_iso = day.isoformat()
@@ -3687,6 +3688,11 @@ def apply_pass_extension(conn, studio, member_id, title, ptype, add_count, weekl
             conn.execute(
                 "UPDATE passes SET start_date=?, used_count=0, paused_at=NULL, cancelled_at=NULL, status_before_cancel=NULL, cancel_refund_payment_id=NULL WHERE id=?",
                 (today.isoformat(), p["id"]),
+            )
+            # 같은 줄에서 새로 시작한 수강권이 취소 전의 휴무 연장을 물려받지 않게 한다
+            conn.execute(
+                "UPDATE closure_extensions SET reverted_at=? WHERE pass_id=? AND reverted_at IS NULL",
+                (now_kst().isoformat(timespec="seconds"), p["id"]),
             )
     else:
         new_end = (today + timedelta(days=add_days)).isoformat()

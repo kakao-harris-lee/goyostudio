@@ -2935,7 +2935,7 @@ def main():
     once = ends()
     _, dash = call(ca, "GET", "/api/dashboard", "studio-a")
     noted = next(m for m in dash["members"] if m["id"] == period["id"])["status"].get("closure_extended")
-    old_iso = plus(today_kst().isoformat(), -40)
+    old_iso = plus(today_kst().isoformat(), -8)
     old = call(ca, "POST", "/api/studio/closures", "studio-a", {"date": old_iso, "extend": True})[1]["extended"]
     call(ca, "DELETE", f"/api/studio/closures/{old_iso}", "studio-a")
     bad_closures = [call(ca, "POST", "/api/studio/closures", "studio-a", body)[0] for body in ({"date": "2030-02-30"}, {"date": off_iso, "extend": "yes"}, {})]
@@ -2958,6 +2958,15 @@ def main():
           and undo2["skipped"] == ["주간권"] and ends() == [base[0], renewed, base[2], base[3]] and renewed > twice[1] and undo2["studio"]["closed_dates"] == ""
           and call(ca, "GET", "/api/dashboard", "studio-a")[1]["closure_extensions"] == {off_iso: 1, off2_iso: 1},
           (base, twice, renewed, undo, after_first, undo2, ends()))
+    call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})
+    call(ca, "POST", f"/api/members/{period['id']}/pass/cancel", "studio-a", {"refund_amount": 0})
+    period_product = next(x for x in dash["products"] if x["pass_type"] == "PERIOD" and x["is_active"])
+    call(ca, "POST", f"/api/members/{period['id']}/extend", "studio-a", {"product_id": period_product["id"], "payment_method": "CARD"})
+    restarted = next(m for m in call(ca, "GET", "/api/dashboard", "studio-a")[1]["members"] if m["id"] == period["id"])["status"]
+    again = [x["id"] for x in call(ca, "POST", "/api/studio/closures", "studio-a", {"date": off_iso, "extend": True})[1]["extended"]]
+    check("취소 뒤 새로 시작한 수강권은 취소 전의 휴무 연장을 물려받지 않고 그날 연장을 새로 받는다",
+          "closure_extended" not in restarted and again == [period["id"]] and end_of(period) == plus(restarted["end_date"], 1), (restarted, again, end_of(period)))
+    call(ca, "DELETE", f"/api/studio/closures/{off_iso}?revert=1", "studio-a")
     call(ca, "DELETE", f"/api/classes/{daily['id']}", "studio-a")
 
     one_off_day = today_kst() + timedelta(days=4)

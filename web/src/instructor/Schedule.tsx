@@ -359,12 +359,17 @@ function StudioClosed({ dashboard, reload, onNotify }: ClosedProps) {
           </Text>
           {preview.already_closed && <Text color="secondary">이미 휴무일로 넣은 날이에요.</Text>}
           {preview.targets.length > 0 ? (
-            <Switch
-              label="만료일 하루 늘리기"
-              description={`그날 수강권이 유효한 ${preview.targets.length}명의 만료일이 하루 늘어요.`}
-              value={extend}
-              onChange={setExtend}
-            />
+            <VStack gap={1}>
+              <Switch
+                label="만료일 하루 늘리기"
+                description={`그날 수강권이 유효한 ${preview.targets.length}명의 만료일이 하루 늘어요.`}
+                value={extend}
+                onChange={setExtend}
+              />
+              <Text type="supporting" color="secondary">
+                {preview.targets.map((m) => m.name).join(', ')}
+              </Text>
+            </VStack>
           ) : (
             <Text type="supporting" color="secondary">
               {preview.extended_count

@@ -299,7 +299,7 @@ CREATE TABLE IF NOT EXISTS closure_extensions (
     end_date_before TEXT NOT NULL,
     end_date_after  TEXT NOT NULL,                  -- 되돌릴 때 수강권 만료일이 이 값(뒤에 얹힌 휴무 연장 포함) 그대로인지 본다
     created_at      TEXT NOT NULL,
-    reverted_at     TEXT,                           -- 휴무일을 지우며 되돌린 시각 (NULL이면 연장이 살아 있음)
+    reverted_at     TEXT,                           -- 휴무일을 지우며 되돌렸거나 취소 뒤 새 수강권으로 시작한 시각 (NULL이면 연장이 살아 있음)
     FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE,
     FOREIGN KEY (pass_id) REFERENCES passes(id) ON DELETE CASCADE,
     FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
