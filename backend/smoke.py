@@ -1320,7 +1320,7 @@ def studio_status_check():
     n1 = counted()
     used_code = [call(new_client(), "POST", "/api/studios", body={**base, "code": "chk-two", "owner_email": email_of(x)}) for x in ("chk-unused", "chk-two")]
     added = n1 - n0, counted() - n1
-    conn = database.get_conn(); stored = [r[0] for r in conn.execute("SELECT verify_channel FROM studios WHERE code IN ('chk-none', 'chk-two') ORDER BY code")]
+    conn = database.get_conn(); stored = [r[0] for r in conn.execute("SELECT verify_channel FROM studios WHERE code IN ('chk-none', 'chk-two') ORDER BY code COLLATE \"C\"")]
     stored_email = conn.execute("SELECT owner_email FROM studios WHERE code='chk-two'").fetchone()[0]; conn.close()
     check("개설 입력 검사: 휴대폰·공개 채널·이메일이 틀리면 400이고 스튜디오가 생기지 않으며, 채널은 없거나 여러 개여도 되고, 휴대폰은 숫자만·이메일은 소문자로 저장하며 이미 쓰는 이메일은 409, 이미 쓰는 코드는 이메일 가입 여부와 무관하게 같은 409, 개설 한도에는 이메일 409만 한 번 셈",
           bad == [400] * 11 and made == 0 and tuple(saved) == ("01012345678",) and good == [201, 201] and stored == ["", "\n".join(links)]
@@ -1570,7 +1570,7 @@ def retention_check():
     status, out = run_manage("purge")
     restored = call(c, "POST", f"/api/members/{mid}/pass/restore", "keep-a")[0]
     kept = (rows("SELECT name FROM members WHERE studio_id=%s AND register_depositor <> ''", sid),
-            rows("SELECT pass_title FROM renewal_requests WHERE studio_id=%s AND depositor_name <> '' ORDER BY pass_title", sid),
+            rows("SELECT pass_title FROM renewal_requests WHERE studio_id=%s AND depositor_name <> '' ORDER BY pass_title COLLATE \"C\"", sid),
             rows("SELECT name FROM trial_bookings WHERE studio_id=%s AND depositor_name <> ''", sid),
             rows("SELECT kind FROM payments WHERE studio_id=%s", sid),
             rows("SELECT COUNT(*) FROM attendance_cancellations WHERE studio_id=%s", sid))

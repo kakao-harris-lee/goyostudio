@@ -1217,7 +1217,7 @@ def search_studios():
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     conn = get_conn()
     rows = conn.execute(
-        "SELECT code, name, categories FROM studios WHERE status = 'VERIFIED' AND name ILIKE %s ESCAPE '\\' ORDER BY name ASC LIMIT 10",
+        "SELECT code, name, categories FROM studios WHERE status = 'VERIFIED' AND name ILIKE %s ESCAPE '\\' ORDER BY name COLLATE \"C\" ASC LIMIT 10",
         (like,),
     ).fetchall()
     return jsonify({"studios": [dict(r) for r in rows]})
@@ -1852,7 +1852,7 @@ def closure_plan(conn, studio_id, day):
         WHERE m.studio_id = %s AND p.status = 'ACTIVE' AND p.start_date <= %s AND p.end_date >= %s AND p.end_date < %s
           AND (COALESCE(p.pass_type, 'BOTH') != 'BOTH' OR p.used_count < p.total_count)
           AND NOT EXISTS (SELECT 1 FROM closure_extensions e WHERE e.pass_id = p.id AND e.closed_date = %s AND e.reverted_at IS NULL)
-        ORDER BY m.name, m.id
+        ORDER BY m.name COLLATE "C", m.id
         """,
         (studio_id, day_iso, day_iso, (today + timedelta(days=PASS_END_MAX_DAYS)).isoformat(), day_iso),
     ).fetchall()
