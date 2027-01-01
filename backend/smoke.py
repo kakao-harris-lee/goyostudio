@@ -1263,6 +1263,69 @@ def concurrent_approval_check():
     check("같은 재등록 요청을 동시에 두 번 승인해도 한 번만 처리됨(결제 한 줄, 횟수 한 번만 증가)", set(outcomes) == {((200, 404), 1, 20)}, outcomes)
 
 
+def rush_check():
+    setup = new_client()
+    class_id = call(setup, "GET", "/api/classes", DEMO)[1][0]["id"]
+    _, member = call(setup, "POST", "/api/members", DEMO, {"name": "동시출석", "phone": "010-4343-2000", "pass_type": "BOTH", "total_count": 10})
+    scan = lambda client: call(client, "POST", "/api/checkin", DEMO, {"member_id": member["id"], "phone_last4": "2000", "class_id": class_id, "class_id_explicit": True})
+    barrier = threading.Barrier(8)
+    results = []
+
+    def rescan():
+        client = new_client()
+        barrier.wait()
+        results.append(scan(client)[1]["check_status"])
+
+    threads = [threading.Thread(target=rescan) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    logs = query("SELECT count_deducted FROM attendance_logs WHERE member_id=%s", member["id"])
+    used = query("SELECT used_count FROM passes WHERE member_id=%s", member["id"])
+    check("같은 회원이 같은 수업을 동시에 8번 찍어도 출석은 한 줄이고 횟수는 한 번만 차감됨",
+          sorted(results) == ["DUPLICATE_SLOT"] * 7 + ["NORMAL"] and logs == [(1,)] and used == [(1,)], (results, logs, used))
+
+    demo_id, other_id = query("SELECT id FROM studios WHERE code=%s", DEMO)[0][0], query("SELECT id FROM studios WHERE code='studio-a'")[0][0]
+
+    def scan_while_locked(studio_id):
+        holder = psycopg.connect(database.DATABASE_URL)
+        database.lock_for_write(holder, studio_id)
+        done = []
+        t = threading.Thread(target=lambda: done.append(scan(new_client())[0]))
+        t.start()
+        t.join(1.5)
+        waited = t.is_alive()
+        holder.rollback(); holder.close()
+        t.join()
+        return waited, done
+
+    other, same = scan_while_locked(other_id), scan_while_locked(demo_id)
+    check("쓰기 잠금은 스튜디오별: 다른 스튜디오가 잠금을 쥐고 있어도 출석은 바로 되고, 같은 스튜디오의 잠금은 풀릴 때까지 기다림",
+          other == (False, [200]) and same == (True, [200]), (other, same))
+
+    counted = []
+    run = psycopg.Cursor.execute
+
+    def counting(self, *args, **kwargs):
+        counted.append(1)
+        return run(self, *args, **kwargs)
+
+    def queries(path):
+        counted.clear()
+        call(setup, "GET", path, DEMO)
+        return len(counted)
+
+    psycopg.Cursor.execute = counting
+    try:
+        few = [queries("/api/dashboard"), queries("/api/members"), queries(f"/api/schedule?month={today_kst():%Y-%m}")]
+        for i in range(5):
+            call(setup, "POST", "/api/members", DEMO, {"name": f"조회수{i}", "phone": f"010-4343-{2100 + i}", "pass_type": "WEEKLY", "weekly_limit": 2})
+            call(setup, "POST", "/api/classes", DEMO, {"title": f"조회수 수업{i}", "weekdays": "1,2,3,4,5,6,7", "start_time": "12:00"})
+        many = [queries("/api/dashboard"), queries("/api/members"), queries(f"/api/schedule?month={today_kst():%Y-%m}")]
+    finally:
+        psycopg.Cursor.execute = run
+    check("대시보드·회원 목록·월 시간표의 DB 조회 수는 회원과 수업이 늘어도 그대로임", few == many and many[0] <= 15 and many[1] <= 4 and many[2] <= 4, (few, many))
+
+
 def query(sql, *args):
     conn = database.get_conn()
     cur = conn.execute(sql, args)
@@ -2796,6 +2859,7 @@ def main():
     closed_studio_check()
     owner_protection_check(demo_client)
     concurrent_approval_check()
+    rush_check()
     retention_check()
     decision_guard_check()
     consent_check()

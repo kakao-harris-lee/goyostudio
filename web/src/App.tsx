@@ -93,12 +93,14 @@ export function App({ directVisit }: { directVisit: boolean }) {
     let stale = false;
     (async () => {
       try {
-        const found = await api<Studio>('/api/public/studio');
-        const products = await api<Product[]>('/api/public/products');
-        const isInstructor = await api<{ authenticated: boolean }>('/api/auth/me').then(
-          (me) => me.authenticated,
-          () => false,
-        );
+        const [found, products, isInstructor] = await Promise.all([
+          api<Studio>('/api/public/studio'),
+          api<Product[]>('/api/public/products'),
+          api<{ authenticated: boolean }>('/api/auth/me').then(
+            (me) => me.authenticated,
+            () => false,
+          ),
+        ]);
         if (stale) return;
         const { name } = found;
         storeSet(RECENT_STUDIOS_KEY, [{ code, name }, ...recentStudios().filter((r) => r.code !== code)].slice(0, 5));

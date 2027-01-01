@@ -283,6 +283,7 @@ Supabase 세 값은 배포할 때마다 워크플로가 서버의 `.env`에 넣�
 - 신고 보유 기간을 위해 `studio_reports.handled_at`(처리 시각, 비어 있으면 미처리)이 추가됐습니다. 신고 사유는 처리한 뒤 90일 또는 접수한 뒤 1년 가운데 먼저 오는 때에 지워지고, 스튜디오당 하루 10건까지만 받습니다(넘으면 429).
 - 출석 취소 이력을 위해 `attendance_cancellations`(회원·스튜디오 FK `ON DELETE CASCADE`, 날짜·수업명·원래 체크 시각·되돌린 횟수·취소 시각)가 추가됐습니다. 강사가 출석을 취소하면 이력이 남고 `GET /api/history?kind=cancellations&month=YYYY-MM`과 백업 JSON에 실립니다. `POST /api/trials/<id>/decision`은 확정 전 신청의 `ATTENDED`·`NO_SHOW`를 409로, 보강 인정은 이미 인정한 출석을 409로 거절합니다. 로그인은 접속 주소별로 10분에 30번까지입니다(넘으면 429, 「요청 제한」 참고).
 - 찾아오시는 길을 위해 `studios.addr_*`(우편번호, 도로명·지번 주소, 건물, 시·도, 시·군·구, 법정동 이름과 코드, 상세 주소)가 추가됐습니다(`20261231060000_studio_address.sql`). 주소 검색에서 고른 값만 받고, API에서는 `address` 객체 하나로 오갑니다.
+- 수업 시작 무렵에 몰리는 조회를 위해 색인 다섯 개가 추가됐습니다(`20270101000000_hot_path_indexes.sql`: `passes`·`renewal_requests`·`contact_logs`의 `member_id`, `classes`의 `studio_id`, `attendance_logs`의 스튜디오별 출석 날짜). 표와 열, API 응답은 그대로입니다.
 - `goyo-jeju`는 데모(`is_demo=1`) 스튜디오입니다. 데모 스튜디오는 날짜가 바뀌면 샘플 데이터로 다시 만들어지므로, 그 안에 쌓은 데이터는 보존되지 않습니다. 비밀번호를 바꾸면 다른 기기의 로그인은 풀립니다. 운영(`GOYO_ENV=production`)에서는 데모 스튜디오의 강사 화면에서 글이나 사진을 바꾸는 요청이 403으로 거절됩니다. 승인·출석 같은 버튼 동작, 휴무일·휴강일 추가와 삭제(`POST /api/studio/closures`·`DELETE /api/studio/closures/<date>`, `closed_dates`만 보내는 `POST /api/studio`, `is_active`·`allow_trial`·`closed_dates`만 보내는 `PUT /api/classes/<id>`), 이름·연락처·메모가 저장된 값 그대로인 회원 수정은 됩니다. 수강생 쪽 등록 카드의 메모·비상 연락처 관계·번호와 체험 신청의 메모는 받되 빈 값으로 저장하고, 이름·연락처·입금자명은 저장합니다.
 
 ### 요청 제한 (로그인 없는 경로)
