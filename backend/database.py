@@ -24,10 +24,13 @@ def get_conn():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
-def lock_for_write(conn):
+def lock_for_write(conn, studio_id=0):
     # 상태를 읽고 판단한 뒤 쓰는 사이에 같은 요청이 끼어들면 결제 줄이 두 번 생기므로, 읽기 전에 쓰기 잠금을 잡는다.
-    # 잠금은 하나뿐이라 잡은 요청끼리는 차례로 지나가고, 커밋하거나 되돌리면 풀린다
-    conn.execute("SELECT pg_advisory_xact_lock(1)")
+    # 잠금은 스튜디오마다 하나라 같은 스튜디오의 요청끼리만 차례로 지나가고, 다른 스튜디오의 출석은 기다리지 않는다.
+    # 스튜디오에 매이지 않는 일(개설, 데모 다시 만들기, 소셜 계정 연결)은 0번을 잡는다. 커밋하거나 되돌리면 풀린다
+    if conn.autocommit:
+        conn.autocommit = False
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (studio_id,))
 
 
 def purge_expired_reports(conn):
