@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import select
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -241,8 +242,8 @@ IDLE_CHECK_SEC = 30
 
 
 def check_idle_connection(conn):
-    # 확인 한 번이 DB 왕복 한 번이라, 방금 쓴 연결은 그대로 쓰고 쉬던 연결만 확인해 끊겼으면 바꾼다
-    if time.monotonic() - getattr(conn, "_goyo_used_at", 0) > IDLE_CHECK_SEC:
+    # 확인 한 번이 DB 왕복 한 번이라 방금 쓴 연결은 그대로 쓴다. 쉬던 연결과, 쉬는 사이 서버가 무언가 보낸 연결(끊김 알림)만 확인해 끊겼으면 바꾼다
+    if time.monotonic() - getattr(conn, "_goyo_used_at", 0) > IDLE_CHECK_SEC or select.select([conn.fileno()], [], [], 0)[0]:
         ConnectionPool.check_connection(conn)
 
 
@@ -1084,7 +1085,7 @@ MEMBER_EXTRAS_SQL = """
       (SELECT row_to_json(r) FROM renewal_requests r WHERE r.member_id = m.id AND r.status = 'APPROVED' ORDER BY r.id DESC LIMIT 1) AS last_renewal,
       (SELECT row_to_json(r) FROM renewal_requests r WHERE r.member_id = m.id AND r.status = 'REJECTED' ORDER BY r.id DESC LIMIT 1) AS rejected_renewal,
       (SELECT MAX(r.id) FROM renewal_requests r WHERE r.member_id = m.id) AS last_request_id
-    FROM members m WHERE m.id = ANY(%(ids)s)
+    FROM unnest(%(ids)s::bigint[]) AS m(id)
 """
 
 
@@ -2452,7 +2453,9 @@ def checkin():
         check_hhmm = now_dt.strftime("%H:%M")
         now_iso = now_dt.isoformat(timespec="seconds")
 
-    today_classes = get_classes_on_date(conn, studio, today)
+    # 잠금을 기다리는 사이 휴무일이 더해졌을 수 있어 요청 처음에 읽은 값을 쓰지 않는다
+    studio_closed = conn.execute("SELECT closed_dates FROM studios WHERE id = %s", (studio["id"],)).fetchone()["closed_dates"]
+    today_classes = classes_on_date(active_classes(conn, studio["id"]), studio_closed, today)
     selected_class = None
 
     if class_id_explicit:

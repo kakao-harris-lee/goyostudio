@@ -1306,7 +1306,9 @@ def rush_check():
     run = psycopg.Cursor.execute
 
     def counting(self, *args, **kwargs):
-        counted.append(1)
+        # 빈 문장은 풀이 쉬던 연결을 확인하는 것이라 세지 않는다
+        if args[0]:
+            counted.append(1)
         return run(self, *args, **kwargs)
 
     def queries(path):

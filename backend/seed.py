@@ -105,6 +105,9 @@ def seed_demo_data(force=False):
         conn.close()
         return
 
+    # 데모 스튜디오에서 진행 중인 출석이 끝난 뒤에 지운다. 함께 돌면 서로의 행을 기다리다 교착이 난다
+    for demo_studio in cur.execute("SELECT id FROM studios WHERE is_demo = 1 ORDER BY id").fetchall():
+        lock_for_write(conn, demo_studio["id"])
     cur.execute("DELETE FROM studios WHERE is_demo = 1")
 
     monday = today - timedelta(days=today.isoweekday() - 1)
